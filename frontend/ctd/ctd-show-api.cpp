@@ -22,6 +22,7 @@
     (at your option) any later version.
 ******************************************************************************/
 
+#include <ctd/ctd-relay.hpp>
 #include <widgets/OBSBasic.hpp>
 #include <widgets/OBSBasicStatusBar.hpp>
 
@@ -324,18 +325,8 @@ bool OBSBasic::CtdAnyOutputActive()
 	return active || verticalOutputActive();
 }
 
-/* The CTD plugin holds a CTD Relay pairing (proc ctd_relay_paired; false without the plugin or before it has one).
- * The guard is for CTD Relay's Show Profiles, which switch collections and profiles for a show; without Relay, CTD OBS
+/* The guard is for CTD Relay's Show Profiles, which switch collections and profiles for a show; without Relay, CTD OBS
  * switches like OBS Studio (Juan, 2026-11-28). */
-bool OBSBasic::CtdRelayPaired()
-{
-	calldata_t cd = {};
-	const bool found = proc_handler_call(obs_get_proc_handler(), "ctd_relay_paired", &cd);
-	const bool paired = found && calldata_bool(&cd, "paired");
-	calldata_free(&cd);
-	return paired;
-}
-
 bool OBSBasic::CtdSwitchBlocked()
 {
 	if (!CtdRelayPaired() || !CtdAnyOutputActive()) {

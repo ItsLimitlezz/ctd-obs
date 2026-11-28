@@ -19,6 +19,7 @@
 
 #include "OBSBasic.hpp"
 
+#include <ctd/ctd-relay.hpp>
 #include <qt-wrappers.hpp>
 
 #include <algorithm>

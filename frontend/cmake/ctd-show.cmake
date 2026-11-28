@@ -13,3 +13,6 @@ target_sources(
 
 # CTD OBS: the Settings ▸ CTD page (gaps 7, 19)
 target_sources(obs-studio PRIVATE ctd/ctd-settings-page.cpp)
+
+# CTD OBS: asks the CTD plugin whether CTD Relay is paired (ctd_relay_paired), for the stream service defaults
+target_sources(obs-studio PRIVATE ctd/ctd-relay.hpp)
