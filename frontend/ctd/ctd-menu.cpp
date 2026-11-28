@@ -12,8 +12,8 @@
                                           only with a plugin that has it
         CTD Settings…                     OBS Settings, on its CTD page
         Check for Updates…                CTD OBS's update check (ctd-update.cpp)
-        Advanced ▸ Plugin Manager… · Plugins from OBS Studio… · Scripts… ·
-                   WebSocket Server Settings…
+        Advanced ▸ Plugin Manager… · Plugins from OBS Studio… · Open Plugin
+                   Folder · Scripts… · WebSocket Server Settings…
 
     The menu is rebuilt each time it opens, so it follows whichever docks and
     tools the modules have registered (none of them are required).
@@ -186,6 +186,9 @@ void OBSBasic::CtdMenuRebuild()
 	QAction *stockPlugins = advanced->addAction(QTStr("CTD.Menu.StockPlugins"));
 	stockPlugins->setMenuRole(QAction::NoRole);
 	connect(stockPlugins, &QAction::triggered, this, [this]() { CtdStockPluginsNotice(false); });
+	QAction *pluginFolder = advanced->addAction(QTStr("CTD.Menu.OpenPluginFolder"));
+	pluginFolder->setMenuRole(QAction::NoRole);
+	connect(pluginFolder, &QAction::triggered, this, &OBSBasic::CtdOpenPluginFolder);
 	if (QAction *scripts = FindToolsAction(ui->menuTools, "frontend-tools", "Scripts")) {
 		advanced->addAction(scripts);
 	}

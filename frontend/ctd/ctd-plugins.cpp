@@ -16,7 +16,9 @@
     lists them here ("these belong to your regular OBS and aren't loaded in
     CTD OBS"), each with Copy into CTD OBS. CTD ▸ Advanced ▸ Plugins from
     OBS Studio… opens the same list at any time. Copying never moves, changes
-    or deletes OBS Studio's files.
+    or deletes OBS Studio's files. With none installed for OBS Studio, it
+    shows CTD OBS's own plugin folder instead; CTD ▸ Advanced ▸ Open Plugin
+    Folder opens that folder.
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -236,6 +238,69 @@ fs::path CtdPluginDir()
 #endif
 }
 
+/* Opens CTD OBS's plugin folder, creating it first if it isn't there yet */
+void OpenCtdPluginDir()
+{
+	const fs::path dir = CtdPluginDir();
+	if (dir.empty()) {
+		return;
+	}
+	std::error_code ec;
+	fs::create_directories(dir, ec);
+	QDesktopServices::openUrl(QUrl::fromLocalFile(FromPath(dir)));
+}
+
+/* No plugins installed for OBS Studio: where CTD OBS's own plugins go, and how to add one */
+void ShowCtdPluginFolder(QWidget *parent)
+{
+	QDialog dialog(parent);
+	dialog.setWindowTitle(QTStr("CTD.StockPlugins.Title"));
+	dialog.setMinimumWidth(480);
+
+	auto *layout = new QVBoxLayout(&dialog);
+
+	auto *none = new QLabel(QTStr("CTD.StockPlugins.None"), &dialog);
+	none->setTextFormat(Qt::PlainText);
+	none->setWordWrap(true);
+	layout->addWidget(none);
+
+	auto *folderLabel = new QLabel(QTStr("CTD.PluginFolder.Label"), &dialog);
+	folderLabel->setTextFormat(Qt::PlainText);
+	QFont labelFont = folderLabel->font();
+	labelFont.setBold(true);
+	folderLabel->setFont(labelFont);
+	layout->addWidget(folderLabel);
+
+	const fs::path dir = CtdPluginDir();
+	auto *path = new QLabel(&dialog);
+	path->setTextFormat(Qt::PlainText);
+	path->setText(QDir::toNativeSeparators(FromPath(dir)));
+	path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	path->setWordWrap(true);
+	layout->addWidget(path);
+
+#if defined(__APPLE__)
+	const char *howTo = "CTD.PluginFolder.HowTo.Mac";
+#elif defined(_WIN32)
+	const char *howTo = "CTD.PluginFolder.HowTo.Windows";
+#else
+	const char *howTo = "CTD.PluginFolder.HowTo";
+#endif
+	auto *text = new QLabel(QTStr(howTo), &dialog);
+	text->setTextFormat(Qt::PlainText);
+	text->setWordWrap(true);
+	layout->addWidget(text);
+
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+	QPushButton *openFolder = buttons->addButton(QTStr("CTD.PluginFolder.Open"), QDialogButtonBox::ActionRole);
+	openFolder->setEnabled(!dir.empty());
+	QObject::connect(openFolder, &QPushButton::clicked, &dialog, []() { OpenCtdPluginDir(); });
+	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+	layout->addWidget(buttons);
+
+	dialog.exec();
+}
+
 void LogStockPlugins(const std::vector<CtdStockPlugin> &plugins)
 {
 	if (plugins.empty()) {
@@ -320,15 +385,7 @@ public:
 		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
 		QPushButton *openFolder =
 			buttons->addButton(QTStr("CTD.StockPlugins.OpenFolder"), QDialogButtonBox::ActionRole);
-		connect(openFolder, &QPushButton::clicked, this, []() {
-			const fs::path dir = CtdPluginDir();
-			if (dir.empty()) {
-				return;
-			}
-			std::error_code ec;
-			fs::create_directories(dir, ec);
-			QDesktopServices::openUrl(QUrl::fromLocalFile(FromPath(dir)));
-		});
+		connect(openFolder, &QPushButton::clicked, this, []() { OpenCtdPluginDir(); });
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 		layout->addWidget(buttons);
 	}
@@ -425,10 +482,15 @@ void OBSBasic::CtdStockPluginsNotice(bool atLaunch)
 	}
 
 	if (plugins.empty()) {
-		OBSMessageBox::information(this, QTStr("CTD.StockPlugins.Title"), QTStr("CTD.StockPlugins.None"));
+		ShowCtdPluginFolder(this);
 		return;
 	}
 
 	StockPluginsDialog dialog(this, std::move(plugins));
 	dialog.exec();
+}
+
+void OBSBasic::CtdOpenPluginFolder()
+{
+	OpenCtdPluginDir();
 }

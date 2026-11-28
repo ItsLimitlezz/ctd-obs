@@ -42,8 +42,10 @@ Each plugin has **Copy into CTD OBS**:
 - Restart CTD OBS to load it. **CTD ▸ Advanced ▸ Plugin Manager** (also **Tools ▸ Plugin Manager**) turns it off again:
   untick it, restart.
 
-You can also install a plugin for CTD OBS by hand: put it in CTD OBS's folder (table above). **Open CTD OBS's Plugin
-Folder** in the list opens that folder.
+You can also install a plugin for CTD OBS by hand: put it in CTD OBS's folder (table above) and restart CTD OBS.
+**CTD ▸ Advanced ▸ Open Plugin Folder** opens that folder (and creates it if it isn't there yet), as does **Open CTD
+OBS's Plugin Folder** in the list. With no plugins installed for OBS Studio, **Plugins from OBS Studio…** shows the
+folder's path with **Open Folder** instead.
 
 ## NDI (DistroAV)
 

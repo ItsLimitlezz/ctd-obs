@@ -89,6 +89,7 @@ class AutoConfig : public QWizard {
 
 	int startingBitrate = 2500;
 	bool customServer = false;
+	bool ctdRelay = false; /* CTD OBS: customServer is the CTD Relay item (saved as "ctd_relay") */
 	bool bandwidthTest = false;
 	bool testMultitrackVideo = false;
 	bool testRegions = true;

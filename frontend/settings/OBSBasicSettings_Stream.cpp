@@ -8,6 +8,7 @@
 #include <utility/YoutubeApiWrappers.hpp>
 #endif
 #include <widgets/OBSBasic.hpp>
+#include <ctd/ctd-relay.hpp>
 
 #include <qt-wrappers.hpp>
 
@@ -30,7 +31,14 @@ enum class ListOpt : int {
 	ShowAll = 1,
 	Custom,
 	WHIP,
+	CTDRelay, /* CTD OBS: a custom server (rtmp_custom, "ctd_relay": true) that the CTD Relay dock fills in */
 };
+
+/* CTD OBS: the list's CTD Relay item */
+static bool IsCtdRelayItem(const QComboBox *service)
+{
+	return service->currentData().toInt() == (int)ListOpt::CTDRelay;
+}
 
 enum class Section : int {
 	Connect,
@@ -39,7 +47,8 @@ enum class Section : int {
 
 bool OBSBasicSettings::IsCustomService() const
 {
-	return ui->service->currentData().toInt() == (int)ListOpt::Custom;
+	const int opt = ui->service->currentData().toInt();
+	return opt == (int)ListOpt::Custom || opt == (int)ListOpt::CTDRelay; /* CTD OBS: CTD Relay is a custom server */
 }
 
 inline bool OBSBasicSettings::IsWHIP() const
@@ -119,12 +128,12 @@ void OBSBasicSettings::LoadStream1Settings()
 	}
 
 	if (is_rtmp_custom) {
-		/* CTD OBS: item 0 is CTD Relay, item 1 is plain RTMP. A new profile starts on CTD Relay. */
-		const bool plainRtmp = *obs_data_get_string(settings, "server") &&
-				       !obs_data_get_bool(settings, "ctd_relay");
-		lastServiceIdx = plainRtmp ? 1 : 0;
+		/* CTD OBS: CTD Relay when the profile says so, or when it has no server yet and the CTD plugin has a
+		 * paired CTD Relay; otherwise Custom… */
+		const bool relay = obs_data_get_bool(settings, "ctd_relay") || (!*server && CtdRelayPaired());
+		lastServiceIdx = ui->service->findData(QVariant((int)(relay ? ListOpt::CTDRelay : ListOpt::Custom)));
 		ui->service->setCurrentIndex(lastServiceIdx);
-		ui->customServer->setPlaceholderText(plainRtmp ? QString() : QTStr("CTD.Relay.Hint"));
+		ui->customServer->setPlaceholderText(relay ? QTStr("CTD.Relay.Hint") : QString());
 		lastCustomServer = ui->customServer->text();
 
 		bool use_auth = obs_data_get_bool(settings, "use_auth");
@@ -134,12 +143,19 @@ void OBSBasicSettings::LoadStream1Settings()
 		ui->authPw->setText(QT_UTF8(password));
 		ui->useAuth->setChecked(use_auth);
 	} else {
+		/* CTD OBS: CTD Relay is item 0, so OBS's "item 1" (the first entry after Custom…) is found by data. A
+		 * service that only "Show All…" lists (e.g. from an imported OBS Studio profile) is selected there. */
+		const int firstServiceIdx = ui->service->findData(QVariant((int)ListOpt::Custom)) + 1;
 		int idx = ui->service->findText(service);
+		if (idx == -1 && is_rtmp_common && service && *service) {
+			LoadServices(true);
+			idx = ui->service->findText(service);
+		}
 		if (idx == -1) {
 			if (service && *service) {
-				ui->service->insertItem(1, service);
+				ui->service->insertItem(firstServiceIdx, service);
 			}
-			idx = 1;
+			idx = firstServiceIdx;
 		}
 		ui->service->setCurrentIndex(idx);
 		lastServiceIdx = idx;
@@ -298,7 +314,7 @@ void OBSBasicSettings::SaveStream1Settings()
 	} else {
 		obs_data_set_string(settings, "server", QT_TO_UTF8(ui->customServer->text().trimmed()));
 		if (customServer) {
-			obs_data_set_bool(settings, "ctd_relay", ui->service->currentIndex() == 0);
+			obs_data_set_bool(settings, "ctd_relay", IsCtdRelayItem(ui->service));
 		}
 		obs_data_set_bool(settings, "use_auth", ui->useAuth->isChecked());
 		if (ui->useAuth->isChecked()) {
@@ -494,10 +510,24 @@ void OBSBasicSettings::LoadServices(bool showAll)
 		names.sort(Qt::CaseInsensitive);
 	}
 
-	/* CTD OBS streams to CTD Relay or a plain RTMP server. Both use the custom server form; the plugin's
-	 * CTD Relay dock fills it in. */
-	ui->service->addItem(QTStr("CTD.Relay"), QVariant((int)ListOpt::Custom));
-	ui->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.Custom"), QVariant((int)ListOpt::Custom));
+	for (QString &name : names) {
+		ui->service->addItem(name);
+	}
+
+	if (obs_is_output_protocol_registered("WHIP")) {
+		ui->service->addItem(QTStr("WHIP"), QVariant((int)ListOpt::WHIP));
+	}
+
+	if (!showAll) {
+		ui->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.ShowAll"),
+				     QVariant((int)ListOpt::ShowAll));
+	}
+
+	ui->service->insertItem(0, QTStr("Basic.AutoConfig.StreamPage.Service.Custom"), QVariant((int)ListOpt::Custom));
+
+	/* CTD OBS: CTD Relay first, above OBS's own list. It uses the custom server form; the plugin's CTD Relay dock
+	 * fills it in. */
+	ui->service->insertItem(0, QTStr("CTD.Relay"), QVariant((int)ListOpt::CTDRelay));
 
 	if (!lastService.isEmpty()) {
 		int idx = ui->service->findText(lastService);
@@ -579,7 +609,7 @@ void OBSBasicSettings::on_service_currentIndexChanged(int idx)
 		return;
 	}
 
-	ui->customServer->setPlaceholderText(idx == 0 ? QTStr("CTD.Relay.Hint") : QString());
+	ui->customServer->setPlaceholderText(IsCtdRelayItem(ui->service) ? QTStr("CTD.Relay.Hint") : QString());
 
 	ServiceChanged();
 
@@ -596,7 +626,7 @@ void OBSBasicSettings::on_service_currentIndexChanged(int idx)
 
 	if (ServiceSupportsCodecCheck() && UpdateResFPSLimits()) {
 		lastServiceIdx = idx;
-		if (idx == 0) {
+		if (IsCustomService()) { /* CTD OBS: OBS's Custom… is item 0; here it can be CTD Relay or Custom… */
 			lastCustomServer = ui->customServer->text();
 		}
 	}
@@ -1633,7 +1663,8 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 #undef WARNING_VAL
 
 	if (button == QMessageBox::No) {
-		if (lastServiceIdx == 0 && lastServiceIdx == ui->service->currentIndex()) {
+		/* CTD OBS: OBS's Custom… is item 0; here it can be CTD Relay or Custom… */
+		if (IsCustomService() && lastServiceIdx == ui->service->currentIndex()) {
 			QMetaObject::invokeMethod(ui->customServer, &QLineEdit::setText, Qt::QueuedConnection,
 						  lastCustomServer);
 		} else {
