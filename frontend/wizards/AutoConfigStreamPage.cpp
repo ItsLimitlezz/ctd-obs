@@ -18,6 +18,7 @@
 enum class ListOpt : int {
 	ShowAll = 1,
 	Custom,
+	CTDRelay, /* CTD OBS: a custom server that the CTD Relay dock fills in; same values as in AutoConfig.cpp */
 };
 
 struct QCef;
@@ -94,7 +95,8 @@ int AutoConfigStreamPage::nextId() const
 
 inline bool AutoConfigStreamPage::IsCustomService() const
 {
-	return ui->service->currentData().toInt() == (int)ListOpt::Custom;
+	const int opt = ui->service->currentData().toInt();
+	return opt == (int)ListOpt::Custom || opt == (int)ListOpt::CTDRelay; /* CTD OBS: CTD Relay is a custom server */
 }
 
 bool AutoConfigStreamPage::validatePage()
@@ -102,6 +104,7 @@ bool AutoConfigStreamPage::validatePage()
 	OBSDataAutoRelease service_settings = obs_data_create();
 
 	wiz->customServer = IsCustomService();
+	wiz->ctdRelay = ui->service->currentData().toInt() == (int)ListOpt::CTDRelay; /* CTD OBS */
 
 	const char *serverType = wiz->customServer ? "rtmp_custom" : "rtmp_common";
 
@@ -452,7 +455,8 @@ void AutoConfigStreamPage::ServiceChanged()
 		return;
 	}
 
-	ui->customServer->setPlaceholderText(ui->service->currentIndex() == 0 ? QTStr("CTD.Relay.Hint") : QString());
+	ui->customServer->setPlaceholderText(
+		ui->service->currentData().toInt() == (int)ListOpt::CTDRelay ? QTStr("CTD.Relay.Hint") : QString());
 
 	std::string service = ui->service->currentText().toStdString();
 	bool regionBased = service == "Twitch";
@@ -642,9 +646,19 @@ void AutoConfigStreamPage::LoadServices(bool showAll)
 		names.sort(Qt::CaseInsensitive);
 	}
 
-	/* CTD OBS streams to CTD Relay or a plain RTMP server. Both use the custom server form. */
-	ui->service->addItem(QTStr("CTD.Relay"), QVariant((int)ListOpt::Custom));
-	ui->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.Custom"), QVariant((int)ListOpt::Custom));
+	for (QString &name : names) {
+		ui->service->addItem(name);
+	}
+
+	if (!showAll) {
+		ui->service->addItem(QTStr("Basic.AutoConfig.StreamPage.Service.ShowAll"),
+				     QVariant((int)ListOpt::ShowAll));
+	}
+
+	ui->service->insertItem(0, QTStr("Basic.AutoConfig.StreamPage.Service.Custom"), QVariant((int)ListOpt::Custom));
+
+	/* CTD OBS: CTD Relay first, above OBS's own list. It uses the custom server form. */
+	ui->service->insertItem(0, QTStr("CTD.Relay"), QVariant((int)ListOpt::CTDRelay));
 
 	if (!lastService.isEmpty()) {
 		int idx = ui->service->findText(lastService);

@@ -18,6 +18,7 @@
 ******************************************************************************/
 
 #include "OBSBasic.hpp"
+#include <ctd/ctd-relay.hpp>
 
 constexpr std::string_view OBSServiceFileName = "service.json";
 
@@ -63,7 +64,7 @@ bool OBSBasic::LoadService()
 	}
 
 	const char *type;
-	obs_data_set_default_string(data, "type", "rtmp_custom");
+	obs_data_set_default_string(data, "type", "rtmp_common");
 	type = obs_data_get_string(data, "type");
 
 	OBSDataAutoRelease settings = obs_data_get_obj(data, "settings");
@@ -102,7 +103,14 @@ bool OBSBasic::InitService()
 		return true;
 	}
 
-	service = obs_service_create("rtmp_custom", "default_service", nullptr, nullptr);
+	/* CTD OBS: a fresh profile streams to CTD Relay when the CTD plugin has a paired Relay, else OBS's default */
+	if (CtdRelayPaired()) {
+		OBSDataAutoRelease settings = obs_data_create();
+		obs_data_set_bool(settings, "ctd_relay", true);
+		service = obs_service_create("rtmp_custom", "default_service", settings, nullptr);
+	} else {
+		service = obs_service_create("rtmp_common", "default_service", nullptr, nullptr);
+	}
 	if (!service) {
 		return false;
 	}
@@ -114,7 +122,7 @@ bool OBSBasic::InitService()
 obs_service_t *OBSBasic::GetService()
 {
 	if (!service) {
-		service = obs_service_create("rtmp_custom", NULL, NULL, nullptr);
+		service = obs_service_create("rtmp_common", NULL, NULL, nullptr);
 		obs_service_release(service);
 	}
 	return service;
