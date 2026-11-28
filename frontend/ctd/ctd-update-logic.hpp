@@ -50,6 +50,10 @@ inline constexpr char kCtdUpdateKeyCacheTime[] = "UpToDateAt";
 inline constexpr char kCtdUpdateKeyCacheVersion[] = "UpToDateVersion";
 inline constexpr char kCtdUpdateKeyCacheChannel[] = "UpToDateChannel";
 inline constexpr long long kCtdUpdateCacheSeconds = 60 * 60;
+/* after a failed or timed-out launch check: no launch check before this time (unix seconds), 30 minutes ahead, so a
+ * blocked network costs one 3 s pause, not one per launch, and GitHub's 60 requests an hour per IP last */
+inline constexpr char kCtdUpdateKeyRetryAfter[] = "RetryAfter";
+inline constexpr long long kCtdUpdateFailCooldownSeconds = 30 * 60;
 
 enum class CtdUpdateChannel { Stable, Test };
 enum class CtdUpdatePlatform { Windows, MacOS, Other };
@@ -103,6 +107,11 @@ std::map<std::string, std::string> CtdParseSha256Sums(const std::string &text);
  * channel (a clock that went backwards counts as stale) */
 bool CtdUpToDateCacheValid(long long now, long long cachedAt, const std::string &cachedVersion,
 			   const std::string &cachedChannel, const std::string &version, const std::string &channel);
+
+/* Whether the launch check is still cooling down after a failure: now is before retryAfter (the stored time).
+ * A retryAfter further ahead than the cooldown itself (the clock went back) doesn't count. The manual check
+ * ignores this. */
+bool CtdLaunchCooldownActive(long long now, long long retryAfter);
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* The update check with a hard time limit (the launch check: startup is never held up longer than the limit)       */
