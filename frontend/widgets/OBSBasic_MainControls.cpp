@@ -19,6 +19,7 @@
 
 #include "OBSBasic.hpp"
 #include "OBSBasicStats.hpp"
+#include <ctd/ctd-version.hpp>
 
 #include <dialogs/LogUploadDialog.hpp>
 #include <dialogs/OBSAbout.hpp>
@@ -48,7 +49,10 @@
 #include <qt-wrappers.hpp>
 
 #include <nlohmann/json.hpp>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QFile>
+#include <QGuiApplication>
 
 #include <sstream>
 
@@ -353,6 +357,31 @@ void OBSBasic::on_actionViewCurrentLog_triggered()
 	logView->raise();
 }
 
+void OBSBasic::on_actionCopyCurrentLog_triggered()
+{
+	/* CTD OBS: same file "View Current Log" reads */
+	char logDir[512];
+	if (GetAppConfigPath(logDir, sizeof(logDir), "ctd-obs/logs") <= 0) {
+		return;
+	}
+
+	std::string path = logDir;
+	path += "/";
+	path += App()->GetCurrentLog();
+
+	QFile file(QT_UTF8(path.c_str()));
+	if (!file.open(QIODevice::ReadOnly)) {
+		return;
+	}
+
+	QGuiApplication::clipboard()->setText(QString::fromUtf8(file.readAll()));
+}
+
+void OBSBasic::on_actionReportProblem_triggered()
+{
+	QDesktopServices::openUrl(QUrl("https://github.com/ItsLimitlezz/ctd-obs/issues/new"));
+}
+
 void OBSBasic::on_actionShowCrashLogs_triggered()
 {
 	App()->openCrashLogDirectory();
@@ -455,9 +484,12 @@ void OBSBasic::on_actionShowWhatsNew_triggered()
 
 void OBSBasic::on_actionReleaseNotes_triggered()
 {
-	QString addr("https://github.com/obsproject/obs-studio/releases");
-	QUrl url(QString("%1/%2").arg(addr, obs_get_version_string()), QUrl::TolerantMode);
-	QDesktopServices::openUrl(url);
+	/* CTD OBS: its own release page; local builds have no tag, so they get the list */
+	QString url("https://github.com/ItsLimitlezz/ctd-obs/releases");
+	if (CtdIsStableBuild() || CtdIsTestBuild()) {
+		url += QString("/tag/ctd-v%1").arg(QString::fromStdString(CtdReleaseVersionString()));
+	}
+	QDesktopServices::openUrl(QUrl(url, QUrl::TolerantMode));
 }
 
 void OBSBasic::on_actionShowSettingsFolder_triggered()

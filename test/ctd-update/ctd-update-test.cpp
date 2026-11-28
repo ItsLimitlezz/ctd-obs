@@ -399,6 +399,17 @@ static void TestCache()
 	CHECK(!CtdUpToDateCacheValid(now, now - 10, "0.10.0-test.4", "test", "0.10.0-test.5", "test")); /* updated */
 }
 
+static void TestLaunchCooldown()
+{
+	const long long now = 1800000000;
+	CHECK(CtdLaunchCooldownActive(now, now + 1));
+	CHECK(CtdLaunchCooldownActive(now, now + kCtdUpdateFailCooldownSeconds));
+	CHECK(!CtdLaunchCooldownActive(now, now));                                     /* over */
+	CHECK(!CtdLaunchCooldownActive(now, now - 10));                                /* long over */
+	CHECK(!CtdLaunchCooldownActive(now, 0));                                       /* never failed */
+	CHECK(!CtdLaunchCooldownActive(now, now + kCtdUpdateFailCooldownSeconds + 1)); /* clock went back */
+}
+
 int main()
 {
 	TestParseVersion();
@@ -408,6 +419,7 @@ int main()
 	TestSha256Sums();
 	TestRunCheck();
 	TestCache();
+	TestLaunchCooldown();
 	std::printf("%d checks, %d failed\n", checks, failures);
 	return failures == 0 ? 0 : 1;
 }

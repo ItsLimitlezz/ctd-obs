@@ -742,6 +742,7 @@
      <addaction name="actionUploadCurrentLog"/>
      <addaction name="actionUploadLastLog"/>
      <addaction name="actionViewCurrentLog"/>
+     <addaction name="actionCopyCurrentLog"/>
     </widget>
     <widget class="QMenu" name="menuCrashLogs">
      <property name="title">
@@ -754,6 +755,7 @@
     <addaction name="actionWebsite"/>
     <addaction name="actionDiscord"/>
     <addaction name="separator"/>
+    <addaction name="actionReportProblem"/>
     <addaction name="menuLogFiles"/>
     <addaction name="menuCrashLogs"/>
     <addaction name="separator"/>
@@ -1693,6 +1695,16 @@
   <action name="actionViewCurrentLog">
    <property name="text">
     <string>Basic.MainMenu.Help.Logs.ViewCurrentLog</string>
+   </property>
+  </action>
+  <action name="actionCopyCurrentLog">
+   <property name="text">
+    <string>Basic.MainMenu.Help.Logs.CopyCurrentLog</string>
+   </property>
+  </action>
+  <action name="actionReportProblem">
+   <property name="text">
+    <string>Basic.MainMenu.Help.ReportProblem</string>
    </property>
   </action>
   <action name="actionUndo">
