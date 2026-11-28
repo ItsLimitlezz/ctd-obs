@@ -22,6 +22,7 @@
     (at your option) any later version.
 ******************************************************************************/
 
+#include <ctd/ctd-relay.hpp>
 #include <widgets/OBSBasic.hpp>
 #include <widgets/OBSBasicStatusBar.hpp>
 
@@ -324,9 +325,11 @@ bool OBSBasic::CtdAnyOutputActive()
 	return active || verticalOutputActive();
 }
 
+/* The guard is for CTD Relay's Show Profiles, which switch collections and profiles for a show; without Relay, CTD OBS
+ * switches like OBS Studio (Juan, 2026-11-28). */
 bool OBSBasic::CtdSwitchBlocked()
 {
-	if (!CtdAnyOutputActive()) {
+	if (!CtdRelayPaired() || !CtdAnyOutputActive()) {
 		return false;
 	}
 
@@ -342,7 +345,7 @@ void OBSBasic::CtdUpdateSwitchMenus(bool menuOpen)
 	/* Items are only disabled while a menu is open. Closed, they stay enabled so that
 	 * obs_frontend_set_current_* (which triggers the menu action) reaches the guard in
 	 * ChangeSceneCollection / ChangeProfile instead of being silently ignored. */
-	const bool blocked = menuOpen && CtdAnyOutputActive();
+	const bool blocked = menuOpen && CtdRelayPaired() && CtdAnyOutputActive();
 	const bool enabled = !blocked;
 
 	auto update = [blocked, enabled](QMenu *menu) {
