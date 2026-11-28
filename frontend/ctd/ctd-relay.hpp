@@ -4,8 +4,9 @@
          Registered by the CTD plugin. Without the plugin, or a plugin that predates the proc, the call fails: that
          counts as not paired.
 
-   Settings ▸ Stream, the Auto-Configuration Wizard and a fresh profile's service use it to pick CTD Relay only for a
-   paired Relay, and OBS's own default otherwise. */
+   Without a paired Relay, CTD OBS behaves like OBS Studio (Juan, 2026-11-28). Users: Settings ▸ Stream, the
+   Auto-Configuration Wizard and a fresh profile's service (CTD Relay or OBS's own default), the scene collection /
+   profile switch guard for CTD Relay's Show Profiles, and which CTD docks a fresh layout shows. */
 
 #pragma once
 
