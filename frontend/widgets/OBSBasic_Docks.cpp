@@ -79,9 +79,14 @@ QDockWidget *OBSBasic::FindExtraDock(const char *name) const
 }
 
 /* CTD OBS: the vertical canvas on the right with its Scenes / Sources / Transitions docks under OBS's own (where the
- * vertical canvas puts them on its first run), CTD Relay docked right of it and visible, CTD Relay · Feeds tabbed behind Relay */
+ * vertical canvas puts them on its first run), CTD Relay docked right of it and visible, CTD Relay · Feeds tabbed behind Relay
+ * (the Relay docks only while paired with CTD Relay) */
 void OBSBasic::ResetCtdDocks()
 {
+	/* Without a CTD Relay pairing the Relay docks (CTD Relay, Feeds, Producer, Overlays) are put in their places but
+	 * hidden: a standalone CTD OBS shows OBS's own docks and the vertical canvas only. The CTD menu shows them, and
+	 * pairing (the welcome step, CTD ▸ CTD Relay) brings the CTD Relay dock up (Juan, 2026-11-28). */
+	const bool relayUsed = CtdRelayPaired();
 	QDockWidget *vertical = FindExtraDock(kCtdVerticalDock);
 	QDockWidget *relay = FindExtraDock(kCtdRelayDock);
 	QDockWidget *hub = FindExtraDock(kCtdFeedsDock);
@@ -120,7 +125,7 @@ void OBSBasic::ResetCtdDocks()
 		if (vertical) {
 			splitDockWidget(vertical, relay, Qt::Horizontal);
 		}
-		relay->setVisible(true);
+		relay->setVisible(relayUsed);
 	}
 
 	if (hub) {
@@ -129,7 +134,7 @@ void OBSBasic::ResetCtdDocks()
 		if (relay) {
 			tabifyDockWidget(relay, hub);
 		}
-		hub->setVisible(true);
+		hub->setVisible(relayUsed);
 	}
 
 	/* CTD Producer (viewers per platform, merged chat): a tab beside CTD Relay, which stays the one in front */
@@ -139,7 +144,7 @@ void OBSBasic::ResetCtdDocks()
 		if (relay) {
 			tabifyDockWidget(relay, producer);
 		}
-		producer->setVisible(true);
+		producer->setVisible(relayUsed);
 	}
 
 	/* CTD Overlays (CTD Overlay's overlays, updates, the template kit): a tab beside CTD Relay too */
@@ -149,10 +154,10 @@ void OBSBasic::ResetCtdDocks()
 		if (relay) {
 			tabifyDockWidget(relay, overlays);
 		}
-		overlays->setVisible(true);
+		overlays->setVisible(relayUsed);
 	}
 
-	if (relay) {
+	if (relay && relayUsed) {
 		relay->raise();
 		resizeDocks({relay}, {std::min(width() * 25 / 100, 340)}, Qt::Horizontal);
 	}

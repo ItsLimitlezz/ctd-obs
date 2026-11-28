@@ -1737,6 +1737,7 @@ public:
 			  bool &restartRequired);
 	bool CtdShowRefresh(std::string &error);
 	static bool CtdAnyOutputActive();
+	static bool CtdRelayPaired();
 
 	/* -------------------------------------
 	 * MARK: - CTD menu (frontend/ctd/ctd-menu.cpp)
