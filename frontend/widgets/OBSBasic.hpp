@@ -1717,6 +1717,8 @@ public:
 	/* Lists the plugins installed for OBS Studio (not loaded in CTD OBS), each with Copy into CTD OBS. atLaunch:
 	 * only logs them, and shows the list once, the first time any are found (never for automated launches). */
 	void CtdStockPluginsNotice(bool atLaunch);
+	/* Opens CTD OBS's own plugin folder (creates it if needed); CTD ▸ Advanced ▸ Open Plugin Folder */
+	void CtdOpenPluginFolder();
 
 	/* -------------------------------------
 	 * MARK: - CTD Show Profiles (frontend/ctd/ctd-show-api.cpp)
