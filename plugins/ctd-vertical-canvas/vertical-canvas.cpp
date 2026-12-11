@@ -456,9 +456,15 @@ template<typename F> static void ctd_run_on_ui_thread(F f)
 		QMetaObject::invokeMethod(app, f, Qt::BlockingQueuedConnection);
 }
 
+/* CTD: an SRT address carries its stream id (and passphrase) in the URL, with the key left empty (OBS's own rule) */
+static bool ctd_server_needs_no_key(const std::string &server)
+{
+	return server.compare(0, 6, "srt://") == 0;
+}
+
 /* CTD: void ctd_vertical_set_output(in string server, in string key, out bool success, out string error)
- * Sets the vertical canvas's stream output (custom RTMP) to server + key and saves it, without opening a dialog.
- * If the output is set but config.json can't be saved, success is true and error says so. */
+ * Sets the vertical canvas's stream output (custom RTMP, or SRT with an empty key) to server + key and saves it,
+ * without opening a dialog. If the output is set but config.json can't be saved, success is true and error says so. */
 static void ctd_vertical_set_output(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(data);
@@ -466,7 +472,7 @@ static void ctd_vertical_set_output(void *data, calldata_t *cd)
 	const char *key = calldata_string(cd, "key");
 	bool success = false;
 	std::string error;
-	if (!server || !*server || !key || !*key) {
+	if (!server || !*server || !key || (!*key && !ctd_server_needs_no_key(server))) {
 		error = "server and key are required";
 	} else {
 		const std::string s = server, k = key;
@@ -490,7 +496,8 @@ static void ctd_vertical_set_output(void *data, calldata_t *cd)
 }
 
 /* CTD: void ctd_vertical_get_output(out bool configured, out string name, out string server, out bool enabled,
- * out bool active, out string video_encoder, out bool own_encoder). Never returns the key.
+ * out bool active, out string video_encoder, out bool own_encoder). Never returns the key (nor an SRT address's query,
+ * which carries it).
  * video_encoder: the encoder id the vertical stream uses at its next start (ask libobs for its codec with
  * obs_get_encoder_codec). own_encoder: true when the vertical canvas has its own stream encoder settings ("Use main OBS
  * settings" unticked), so video_encoder is its own choice; false when it follows the profile's stream encoder (Simple
@@ -510,6 +517,9 @@ static void ctd_vertical_get_output(void *data, calldata_t *cd)
 		own_encoder = dock->OwnStreamEncoder();
 		video_encoder = dock->GetStreamVideoEncoderId();
 	});
+	/* an SRT address carries its key and passphrase after '?': never handed out */
+	if (ctd_server_needs_no_key(server) && server.find('?') != std::string::npos)
+		server.erase(server.find('?'));
 	calldata_set_bool(cd, "configured", configured);
 	calldata_set_string(cd, "name", name.c_str());
 	calldata_set_string(cd, "server", server.c_str());
@@ -9275,7 +9285,7 @@ bool CanvasDock::GetCtdStreamOutput(std::string &name, std::string &server, bool
 	if (found == streamOutputs.end()) {
 		/* not set by CTD Relay: report the first output that has a server */
 		for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
-			if (!it->stream_server.empty() && !it->stream_key.empty()) {
+			if (!it->stream_server.empty() && (!it->stream_key.empty() || ctd_server_needs_no_key(it->stream_server))) {
 				found = it;
 				break;
 			}
@@ -9287,7 +9297,7 @@ bool CanvasDock::GetCtdStreamOutput(std::string &name, std::string &server, bool
 	server = found->stream_server;
 	enabled = found->enabled;
 	active = obs_output_active(found->output);
-	return !found->stream_server.empty() && !found->stream_key.empty();
+	return !found->stream_server.empty() && (!found->stream_key.empty() || ctd_server_needs_no_key(found->stream_server));
 }
 
 void CanvasDock::UpdateMulti()
