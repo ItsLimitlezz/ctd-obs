@@ -219,6 +219,48 @@ export default async function ({ browser, base, fake, check, until, sleep }) {
   await page.evaluate(() => window.__ctx.obs.call('SetSceneItemLocked', { sceneName: 'Camera 1', sceneItemId: 2, sceneItemLocked: false }));
   await until(async () => !(await status()).includes('locked'));
 
+  // ---- groups: a click picks the group; double-click goes in; then its sources are edited in the group's space
+  const w9 = fake.plugins['w9-transforms'];
+  w9.addGroup('Camera 1');
+  check(await until(() => page.evaluate(() => window.__ed.state.all.some((i) => i.sourceName === 'Bug'))), 'groups: the editor loads what is inside a group');
+  const selScene = () => attr('data-selected-scene');
+  const bug = () => fake.state.items['Corner group'].find((i) => i.sourceName === 'Bug').sceneItemTransform;
+  await page.click('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check((await attr('data-selected')) === '10' && (await selScene()) === 'Camera 1', 'groups: a click on a group picks the group, like OBS');
+  await page.dblclick('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check(await until(async () => (await attr('data-selected')) === '1' && (await selScene()) === 'Corner group'),
+    'groups: double-click goes into the group and picks the source under the pointer');
+  const gsel = await page.evaluate(() => window.__store.get('selectedSceneItem'));
+  check(gsel.sceneName === 'Corner group' && gsel.sceneItemIds.join() === '1', 'groups: shared selection names the group as the scene (obs-websocket)');
+  check((await status()).startsWith('Corner group › Logo'), 'groups: status shows group › source');
+  await page.click('.pe-overlay', { position: { x: 1300 / k, y: 330 / k } });
+  check((await attr('data-selected')) === '2' && (await selScene()) === 'Corner group', 'groups: inside a group, a click picks another of its sources');
+  await page.uncheck('.pe-snap input');
+  await drag([1300, 330], [1350, 350], { steps: 8 });
+  check(await until(() => near(bug().positionX, 500, 2 * k + 1) && near(bug().positionY, 340, 2 * k + 1)),
+    `groups: dragging moves it in the group's space (×2 for a ×0.5 group: ${bug().positionX.toFixed(1)}, ${bug().positionY.toFixed(1)})`);
+  check(sets().slice(-1)[0].requestData.sceneName === 'Corner group', 'groups: SetSceneItemTransform names the group as the scene');
+  const bx = bug().positionX;
+  await page.focus('.pe-overlay');
+  await page.keyboard.press('ArrowRight');
+  check(await until(() => near(bug().positionX, bx + 2, 1e-6)), 'groups: nudge moves one canvas pixel (2 px in a ×0.5 group)');
+  const b0 = { ...bug() };
+  const brC = [1000 + (b0.positionX + 400) * 0.5, 100 + (b0.positionY + 300) * 0.5]; // its bottom-right on the canvas
+  await drag(brC, [brC[0] + 100, brC[1] + 50], { steps: 10 });
+  check(await until(() => bug().scaleX > 1.3 && near(bug().scaleX, bug().scaleY, 1e-6)),
+    `groups: a handle scales it, aspect kept (${bug().scaleX.toFixed(3)})`);
+  check(near(bug().positionX, b0.positionX, 1e-6) && near(bug().positionY, b0.positionY, 1e-6), 'groups: the opposite corner stays put');
+  await sleep(300);
+  await page.screenshot({ path: join(webRoot, 'test', 'out-transform-group.png') }).catch(() => {});
+  await page.evaluate(() => window.__store.set('selectedSceneItem', { sceneName: 'Corner group', sceneItemIds: [1], sceneItemId: 1 }));
+  check(await until(async () => (await attr('data-selected')) === '1' && (await selScene()) === 'Corner group'),
+    'groups: a source inside a group picked in the Sources list shows on the preview');
+  await page.keyboard.press('Escape');
+  await page.click('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check((await attr('data-selected')) === '10', 'groups: after Escape, a click picks the group again');
+  w9.removeGroup('Camera 1');
+  check(await until(() => page.evaluate(() => !window.__ed.state.all.some((i) => i.sourceName === 'Bug'))), 'groups: removing the group clears it');
+
   // screenshot: selection with a guide showing
   await page.check('.pe-snap input');
   await page.mouse.move(...at(300, 760));

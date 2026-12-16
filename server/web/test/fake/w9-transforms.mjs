@@ -38,7 +38,7 @@ export default ({ state, emit }) => {
     return i;
   };
   return {
-    state: { transformSets: 0 },
+    state: { transformSets: 0, groups: {} },
     requests: {
       GetSceneItemTransform: (d) => ({ sceneItemTransform: { ...item(d).sceneItemTransform } }),
       SetSceneItemTransform: (d) => {
@@ -53,6 +53,12 @@ export default ({ state, emit }) => {
           sceneName: d.sceneName, sceneItemId: d.sceneItemId, sceneItemTransform: { ...i.sceneItemTransform },
         });
       },
+      // a group's sources live under the group's name, like a scene (OBS groups are scenes)
+      GetGroupSceneItemList: (d) => {
+        if (!state.groups?.[d.sceneName]) throw [600, 'No group with that name'];
+        give();
+        return { sceneItems: state.items[d.sceneName] || [] };
+      },
       GetCurrentProgramScene: () => ({ currentProgramSceneName: state.program, sceneName: state.program }),
       GetCurrentPreviewScene: () => {
         if (!state.studio) throw [506, 'Studio mode is not active'];
@@ -61,6 +67,28 @@ export default ({ state, emit }) => {
     },
     helpers: {
       makeTransform,
+      // a group in `sceneName`: 'Corner group', 800×600 at (1000, 100) scaled ×0.5, top of the scene; inside it
+      // 'Logo' (400×300 at 0,0) and 'Bug' (400×300 at 400,300). Their ids (1, 2) repeat the scene's, as OBS's can.
+      addGroup(sceneName, name = 'Corner group') {
+        const items = state.items[sceneName];
+        state.groups[name] = true;
+        state.items[name] = [
+          { sceneItemId: 1, sourceName: 'Logo', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
+            sceneItemTransform: makeTransform({ sourceWidth: 400, sourceHeight: 300 }) },
+          { sceneItemId: 2, sourceName: 'Bug', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1,
+            sceneItemTransform: makeTransform({ positionX: 400, positionY: 300, sourceWidth: 400, sourceHeight: 300 }) },
+        ];
+        items.push({ sceneItemId: 10, sourceName: name, isGroup: true, sceneItemEnabled: true, sceneItemLocked: false,
+          sceneItemIndex: items.length,
+          sceneItemTransform: makeTransform({ positionX: 1000, positionY: 100, scaleX: 0.5, scaleY: 0.5, sourceWidth: 800, sourceHeight: 600 }) });
+        emit('SceneItemCreated', { sceneName, sourceName: name, sceneItemId: 10, sceneItemIndex: items.length - 1 });
+      },
+      removeGroup(sceneName, name = 'Corner group') {
+        state.items[sceneName] = state.items[sceneName].filter((i) => i.sourceName !== name);
+        delete state.items[name];
+        delete state.groups[name];
+        emit('SceneItemRemoved', { sceneName, sourceName: name, sceneItemId: 10 });
+      },
       // put a scene's items back as they start: shown, unlocked, in id order, transforms reset
       resetScene(sceneName) {
         (state.items[sceneName] || []).sort((a, b) => a.sceneItemId - b.sceneItemId).forEach((i, n) => {
