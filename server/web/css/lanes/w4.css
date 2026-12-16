@@ -1,2 +1,3 @@
 /* Lane W4's styles. Only W4 edits this file; index.html links it.
    Put rules here or @import url('../panels/<id>.css'); tokens only. */
+@import url('../settings.css'); /* Settings window, Profiles, Scene Collections */

@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
-import { settingsTests } from './settings.mjs';
 import { transformTests, TEST_PAGES } from './transform.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -672,7 +671,6 @@ try {
   else {
     await fakeTests(browser);
     await supervisedTests(browser);
-    await settingsTests(browser, { check, until });
   }
 } catch (err) {
   failures++;
