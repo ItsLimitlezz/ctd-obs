@@ -35,7 +35,32 @@ export const panel = {
           : { label: t('Switch to this scene'), icon: 'program', onselect: () => pick(s.sceneName) },
       ],
     });
-    el.append(scenes.el);
+    // while live outside Studio Mode a click cuts straight to Program: say so (dismissible, remembered per browser)
+    const HINT_KEY = 'ctd-obs-web.hint.live-click';
+    const dismissed = () => {
+      try {
+        return localStorage.getItem(HINT_KEY) === '1';
+      } catch {
+        return false;
+      }
+    };
+    const hint = h('div', { class: 'hint', id: 'scenes-live-hint', role: 'note', hidden: true },
+      ui.icon('warn', { size: 16 }),
+      h('span', {}, t('Live: a click goes straight to Program. Turn on Studio Mode to prepare scenes first.')),
+      ui.iconButton({ icon: 'close', label: t('Dismiss'), class: 'btn-sm', onclick: () => {
+        try {
+          localStorage.setItem(HINT_KEY, '1');
+        } catch {
+          // private mode: hidden for now only
+        }
+        hint.hidden = true;
+      } }));
+    const renderHint = () => {
+      const live = (store.get('stream') || {}).active || (store.get('record') || {}).active;
+      hint.hidden = !(live && !store.get('studio') && !dismissed());
+    };
+    for (const k of ['stream', 'record', 'studio']) store.on(k, renderHint);
+    el.append(hint, scenes.el);
     const render = () => scenes.update(store.get('scenes') || []);
     for (const k of ['scenes', 'program', 'preview', 'studio']) store.on(k, render);
   },

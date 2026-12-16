@@ -34,6 +34,20 @@ const auth = createAuth({
   },
 });
 
+// connection lost: say so, and pause every control (inert) until it's back
+const banner = document.getElementById('conn-banner');
+const appEl = document.getElementById('app');
+const syncBanner = () => {
+  const lost = store.get('signedIn') && store.get('connection') !== 'connected';
+  banner.hidden = !lost;
+  appEl.inert = !!lost;
+  document.getElementById('outputs').inert = !!lost;
+};
+store.on('connection', syncBanner);
+store.on('signedIn', syncBanner);
+// supervised (inside Relay Pro Max): a way back to CTD Relay, which serves this page under /obs/
+store.on('supervised', (s) => (document.getElementById('relay-back').hidden = !s));
+
 shell = mountShell({ panels: Object.values(registry), obs, store });
 mountTopbar({ obs, store, auth, help: () => shell.showHelp() });
 auth.start();

@@ -116,12 +116,12 @@
   color: var(--color-text);
 }
 .btn-danger {
-  --btn-bg: var(--color-live-strong);
-  --btn-fg: var(--color-text-on-accent);
+  --btn-bg: var(--rec);
+  --btn-fg: var(--accent-fg);
   --btn-border: transparent;
 }
 .btn-danger:hover {
-  --btn-bg: var(--color-live);
+  --btn-bg: var(--danger);
   box-shadow: var(--glow-live);
 }
 .btn-sm {
@@ -642,17 +642,17 @@
   display: none;
 }
 .pill-live {
-  --pill-fg: var(--color-text-on-accent);
-  --pill-bg: var(--color-live-strong);
-  border-color: var(--color-live);
+  --pill-fg: var(--accent-fg);
+  --pill-bg: var(--rec);
+  border-color: var(--rec);
   box-shadow: var(--glow-live);
 }
 .pill-live .icon {
   animation: pulse 1.6s ease-in-out infinite;
 }
 .pill-program {
-  --pill-fg: var(--color-live);
-  --pill-bg: var(--color-live-soft);
+  --pill-fg: var(--danger);
+  --pill-bg: var(--bg); /* solid void, so it stays >= 4.5:1 on tinted rows */
 }
 .pill-rec {
   --pill-fg: var(--color-rec);

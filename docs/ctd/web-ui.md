@@ -83,14 +83,14 @@ Sources, Mixer, Go Live/Record) stays on the main screen.
   - `stats` (GetStats), `connection` (`connecting|connected|reconnecting|offline`), `supervised`.
 - **`ctx.ui`** is the component library (below).
 - **`ctx.t(text, vars)`**: every visible string goes through it. The key is the English text, and `{name}` placeholders are filled from `vars`.
-- **`ctx.open(panelId)`** opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
+- **`ctx.open(panelId)`** (alias `ctx.openPanel`) opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
 
 Everything subscribed through ctx is undone when the panel unmounts, so a panel normally needs no `unmount`.
 
 ### Properties forms
 
 Source, filter and transition property forms all render from one shared `js/ui/properties-form.js` (lane W6), driven
-by the plugin vendor request `GetPropertiesSchema` (lane W5). Don't hand-build property forms in a panel.
+by the plugin vendor request `GetPropertiesSchema` (lane W5). It is exported as `ctx.ui.propertiesForm`; until W6 lands it is a placeholder that shows an empty state. Don't hand-build property forms in a panel.
 
 ### Settings tabs
 
@@ -127,29 +127,49 @@ tabs. A tab appears only once it fully works: never show a broken control.
 
 ## Design system: CTD Night Stage
 
-All of it is in `css/tokens.css`. The values come from the hub's Night Stage icon masters
-(`CTD-Software-Suite/Icons/OBS/OBS Dark Background.svg`) and `CONVENTIONS.md → Branding & icons`.
+All of it lives in `css/tokens.css`.
+
+### Token names for panel CSS
+
+**Panel CSS uses these names only, with no hex values and no `font-family`.** They are the same names and values as Relay
+Pro Max (W8's `docs/ctd/web-ui-review.md` Part 3), so `/obs/` inside Relay looks like one product.
+
+| group | tokens |
+|---|---|
+| ground | `--bg` (void #04070c) · `--bg-elev` (docks) · `--bg-elev-2` (rows, inputs, grid lines) · `--bg-hover` |
+| lines | `--border` (decorative only) · `--border-strong` · `--border-control` (input and button outlines, ≥ 3:1) |
+| text | `--text` (ink) · `--text-muted` · `--text-faint` (the floor for any text) |
+| accents | `--accent` (cyan: focus, selection) · `--accent-fg` (void: text on any bright fill) · `--accent-soft` · `--magenta` |
+| status | `--success` (PREVIEW, OK) · `--warn` · `--danger` (PROGRAM, destructive) · `--rec` (LIVE and REC fills) |
+| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: primary actions, the "OBS" in the wordmark) |
+| type | `--font-display` (Chakra Petch, bundled) · `--font-body` · `--font-num` (numbers, timecode and stats only) |
+| shape | `--radius`, `--radius-2`, `--radius-3`, `--radius-pill` · space `--space-1…8` (4 px steps) · `--touch` (44 px) |
+| depth | `--shadow-1…3` · `--glow-accent` · `--glow-live` · `--focus-ring` |
+| motion | `--dur-fast/med/slow` · `--ease` (all 0 under `prefers-reduced-motion`) |
+| type scale | `--text-xs/sm/md/lg/xl/2xl` · `--weight-regular/medium/bold` |
+
+`tokens.css` also defines `--color-*` aliases, which the component CSS uses internally. Prefer the names above in
+new code.
+
+### Rules
 
 - **Ground:**
-  - void `--ctd-void #04070c`;
-  - a faint grid `--ctd-grid #0b1821` every 64 px;
-  - a skewed **cyan / ink / magenta** stripe (`#39e7ff` / `#f2fbff` / `#ff00b8`) at the top right.
-- **Product gradient:** `--gradient-obs` (#0B8FB0 → #C2008C). It is used for the primary action (Start streaming, Transition, Sign in) and for the "OBS" in the wordmark.
-- **Surfaces:** `--color-surface-1…4`, lines `--color-line(-strong)`. **Text:** `--color-text` and `-dim` are AA on every surface. `-faint` is for hints only.
-- **Status** is always shown three ways (colour, icon and word), never by colour alone:
+  - void, with a faint grid in `--bg-elev-2` every 64 px;
+  - the skewed **cyan / ink / magenta** stripe, drawn once at the top right of the page.
+- **Text on bright fills** (red, green, cyan) is `--accent-fg` (void). Ink on red is only 3.4:1.
+- **Status** is always shown three ways, as colour + icon + word (`ui.statusPill`):
   - LIVE: solid red, with a pulsing icon.
-  - PROGRAM: red outline.
+  - PROGRAM: red outline on void.
   - REC: red.
   - PREVIEW: green.
   - Warnings: amber.
 - **Type:**
-  - display: **Chakra Petch Bold** (bundled, OFL; headings, pills, output buttons, tabs);
-  - body: the system sans;
-  - **mono only for numbers, timecode and stats** (`.num`, `code`).
-- **Space:** a 4 px scale (`--space-1…8`). **Radius** stays small (`--radius-1…3`), to suit the angular CTD mark.
-- **Elevation:** `--shadow-1…3`, plus `--glow-accent` and `--glow-live`. **Motion:** `--dur-fast/med/slow` and `--ease`. All of it drops to 0 under `prefers-reduced-motion`.
-- **Touch targets:** `--touch: 44px`. Compact `btn-sm` / list icon buttons grow to 44 px on coarse pointers, and the phone test checks every visible control.
-- **Focus:** a visible ring `--focus-ring` (cyan) on `:focus-visible`.
+  - display: **Chakra Petch** (headings, pills, output buttons, tabs);
+  - body: `--font-body`;
+  - `--font-num` only for numbers, timecode and stats (`.num`, `code`).
+- **Touch targets:** 44 px. Compact buttons grow to 44 px on coarse pointers, and the phone test checks every visible control.
+- **Focus:** a visible cyan ring (`--focus-ring`) on `:focus-visible`.
+- **Checks:** `node test/ux-audit.mjs` (W8's axe-core audit) must report 0 serious or critical violations.
 
 ## UX rules
 
@@ -157,6 +177,8 @@ All of it is in `css/tokens.css`. The values come from the hub's Night Stage ico
 - **Nothing can cut the show by accident:**
   - Start streaming and Stop streaming always confirm, as does Stop recording.
   - Destructive actions use `confirm({ danger: true })`.
+  - While an output is live and Studio Mode is off, the Scenes dock shows a dismissible hint that a click goes straight to Program.
+  - When the connection drops, a banner appears and every control is paused (`inert`) until the page reconnects by itself.
   - Single-key shortcuts never change Program or stop an output. The 1–9 keys put a scene on **Preview**, and only in Studio Mode.
 - Context menus mirror OBS's, and lists reorder by drag and drop.
 - Never show a broken control: hide a feature that is missing (no plugin, an unsupported request) and say why in an `empty` state.

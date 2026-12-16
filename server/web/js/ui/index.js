@@ -14,3 +14,4 @@ export { statusPill, setPill, badge } from './badge.js';
 export { meter } from './meter.js';
 export { empty, skeleton } from './empty.js';
 export * as shortcuts from './shortcuts.js';
+export { propertiesForm } from './properties-form.js';

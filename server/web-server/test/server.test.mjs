@@ -125,13 +125,14 @@ describe('supervised server', () => {
     assert.equal(ok.status, 200);
     assert.match(await ok.text(), /CTD OBS Web/);
     assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal((await get(`${w.base}/obs/app.css`, signed('GET', '/obs/'))).status, 401, 'header for another path');
+    assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/'))).status, 401, 'header for another path');
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/js/app.js'))).status, 200);
   });
   it('a replayed header is refused', async () => {
-    const h = signed('GET', '/obs/app.css');
-    assert.equal((await get(`${w.base}/obs/app.css`, h)).status, 200);
-    assert.equal((await get(`${w.base}/obs/app.css`, h)).status, 401);
+    // config.json: always there, whatever the page's own files are called
+    const h = signed('GET', '/obs/config.json');
+    assert.equal((await get(`${w.base}/obs/config.json`, h)).status, 200);
+    assert.equal((await get(`${w.base}/obs/config.json`, h)).status, 401);
   });
   it('/obs redirects to /obs/; a stripped prefix works too', async () => {
     const r = await get(`${w.base}/obs`, signed('GET', '/obs'));
