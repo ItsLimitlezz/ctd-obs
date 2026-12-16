@@ -13,6 +13,9 @@ on:
   push:
     paths-ignore:
       - '**.md'
+      # the server page and its server aren't part of the desktop app (CTD OBS Web: ctd-web.yaml tests them)
+      - 'server/web/**'
+      - 'server/web-server/**'
     branches:
       - 'ctd/**'
     tags:

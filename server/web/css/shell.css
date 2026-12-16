@@ -76,7 +76,7 @@
   min-width: 168px;
 }
 #stream-btn:not(.is-on) {
-  --btn-bg: var(--gradient-obs);
+  --btn-bg: var(--brand-gradient-strong);
   --btn-border: transparent;
   --btn-fg: var(--color-text-on-accent);
   background: var(--btn-bg);
@@ -119,6 +119,11 @@
   height: 33px;
   width: auto;
   align-self: flex-start;
+}
+.foot a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
 }
 .foot {
   padding: var(--space-4);
@@ -289,6 +294,27 @@ body.signed-in .foot {
 
 /* ---------- phone: one column, bottom tab bar ---------- */
 @media (max-width: 720px) {
+  /* LIVE / REC pills get their own row under the bar instead of pushing it wider than the phone */
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--topbar-h);
+  }
+  .outputs {
+    display: contents;
+  }
+  #stream-btn {
+    margin-left: auto;
+  }
+  .onair {
+    order: 10;
+    flex-basis: 100%;
+    justify-content: center;
+    padding-bottom: var(--space-2);
+  }
+  .onair:empty {
+    display: none;
+  }
   body::before {
     right: var(--space-4);
     width: 64px;
@@ -424,4 +450,32 @@ body.signed-in .foot {
   .toasts {
     bottom: calc(var(--tabbar-h) + var(--space-3));
   }
+}
+
+/* ---------- connection lost, way back to Relay ---------- */
+.banner {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: var(--z-topbar);
+  padding: var(--space-2) var(--space-4);
+  background: var(--warn);
+  color: var(--accent-fg);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+.app[inert],
+.outputs[inert] {
+  opacity: 0.55;
+}
+.back-link {
+  flex: none;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  min-height: var(--touch);
+  display: inline-flex;
+  align-items: center;
+}
+.back-link:hover {
+  color: var(--text);
 }

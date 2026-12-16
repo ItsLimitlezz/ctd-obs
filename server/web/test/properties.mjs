@@ -9,7 +9,10 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright';
+import { createRequire } from 'node:module';
 import { createFakeObs } from './fake-obs.mjs';
+
+const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.SHOTS;
@@ -112,6 +115,18 @@ async function suite(browser, base, fake, label, contextOpts) {
   const shot = async (name) => {
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-${name}.png`) });
   };
+  // axe (WCAG 2.2 AA, as W8's ux-audit.mjs) on the open dialog: no serious or critical violations
+  const axe = async (what) => {
+    await sleep(250);
+    if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource); // evaluate, not a script tag: the CSP holds
+    const res = await page.evaluate(async () => {
+      const r = await window.axe.run(document.querySelector('.modal') || document, {
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] },
+      });
+      return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`);
+    });
+    check(res.length === 0, t(`axe: ${what} has no serious violations${res.length ? ` (${res.join(' | ')})` : ''}`));
+  };
   const open = async (fn, ...args) => {
     await page.evaluate(([f, a]) => window.open2(f, ...a), [fn, args]);
     await page.waitForSelector(`${D} .pf-form`, { timeout: 5000 });
@@ -145,6 +160,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   });
   check(labelAbove, t('label above its control'));
   if (!phone) await shot('media-source');
+  await axe('Media Source');
 
   const before = sets().length;
   await page.click(`${row('is_local_file')} label`);
@@ -186,6 +202,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(async () => (await page.$$('.pf-fp-item')).length > 0), t('file picker lists the sandboxed folder'));
   check((await page.$$eval('.pf-fp-item', (els) => els.map((e) => e.textContent))).every((x) => !x.includes('readme.txt')), t('picker filter hides other file types'));
   check((await page.$$('.pf-chip')).length === 2, t('picker shows the server roots'));
+  await axe('file picker');
   await page.click('.pf-fp-item:has-text("overlays")');
   await page.waitForSelector('.pf-fp-item:has-text("index.html")');
   check((await page.textContent('.pf-fp-path')) === '/media/overlays', t('picker opens a folder'));
@@ -194,6 +211,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(async () => (await page.inputValue(`${row('local_file')} input`)) === '/media/overlays/index.html'), t('path box shows the picked file'));
   check(await until(async () => (await page.$(row('no_file'))) === null), t('warning goes once a file is chosen'));
   await shot('browser-source');
+  await axe('Browser Source');
   check(await closeWith('ok'), t('OK closes'));
   const ov = user('input:Overlay');
   check(ov.url === 'https://ctd.example/overlay' && ov.is_local_file === true && ov.local_file === '/media/overlays/index.html' && ov.fps_custom === true, t('deferred: OK sends every change'));
@@ -274,6 +292,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(() => user('input:Title').color1 === (0xff000000 + (0xb0 << 16) + (0x8f << 8) + 0x0b)), t('color (no alpha) keeps alpha 255'));
   check((await page.$(`${row('color1')} [data-role="alpha"]`)) === null, t('plain color has no opacity'));
   if (!phone) await shot('text');
+  await axe('Text');
   check(await closeWith('ok'), t('Text: OK'));
 
   // --- VLC: editable list of files and URLs: add, reorder, remove -------------------------------------------------------
@@ -314,6 +333,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   await page.click('.pf-fp [data-action="choose"]');
   check(await until(async () => (await page.$(row('no_images'))) === null), t('error goes once there is an image'));
   if (phone) await shot('slideshow');
+  await axe('Image Slide Show');
   check(await closeWith('ok'), t('Slides: OK'));
 
   // --- Webcam: frame_rate, checkable group, enabled flags ------------------------------------------------------------------
@@ -332,6 +352,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   await page.fill(`${row('framerate')} [data-role="num"]`, '30000');
   await page.fill(`${row('framerate')} [data-role="den"]`, '1001');
   check(await until(() => JSON.stringify(user('input:Webcam').framerate) === '{"numerator":30000,"denominator":1001}'), t('frame rate: custom saved'));
+  await axe('Webcam');
   check((await page.textContent(`${row('framerate')} .pf-fps-out`)).startsWith('29.97'), t('frame rate: shows fps'));
   await page.fill(`${row('framerate')} [data-role="den"]`, '100');
   check(await until(async () => (await page.textContent(`${row('framerate')} .pf-fps-out`)).includes('out of range')), t('frame rate: out of range flagged'));
@@ -351,6 +372,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await closeWith('ok'), t('Color Correction: OK'));
   await open('openFilterProperties', 'CTD cam A', 'Chroma Key');
   check(await page.isHidden(row('key_color')), t('Chroma Key: key colour hidden for green'));
+  await axe('Chroma Key');
   await page.selectOption(`${row('key_color_type')} select`, { label: 'Custom' });
   check(await until(() => page.isVisible(row('key_color'))), t('Chroma Key: key colour shown for custom'));
   if (!phone) await shot('chroma-key');
@@ -368,6 +390,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(() => page.isEnabled(`${row('threads')} input`)), t('x264: nested group enabled with its parent'));
   check((await page.$$(`${row('advanced')} .pf-nested`)).length === 1, t('x264: nested group rendered'));
   if (!phone) await shot('x264');
+  await axe('x264');
   check(await closeWith('ok'), t('x264: OK'));
 
   // --- service: secrets masked, reveal through RevealStreamKey, URL button --------------------------------------------------
@@ -377,6 +400,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check((await page.getAttribute(`${row('password')} input`, 'type')) === 'password', t('password masked'));
   check((await page.inputValue(`${row('key')} input`)) === '' && (await page.getAttribute(`${row('key')} input`, 'placeholder')).includes('Saved'), t('a saved key is never put in the page'));
   check(!/live_secret_key_123|hunter2-secret|•{8}/.test(await page.evaluate(() => document.querySelector('.pf-props').outerHTML)), t('no secret (or mask) in any attribute or text'));
+  await axe('Stream service');
   await page.click(`${row('key')} [data-role="reveal"]`);
   check(await until(async () => (await page.inputValue(`${row('key')} input`)) === 'live_secret_key_123'), t('Show asks RevealStreamKey'));
   check((await page.getAttribute(`${row('key')} input`, 'type')) === 'text' && (await page.getAttribute(`${row('key')} [data-role="reveal"]`, 'aria-pressed')) === 'true', t('Show reveals; button pressed'));

@@ -2,7 +2,9 @@
 //   modal({ title, body, actions, onclose }) → { el, close }
 //   confirm({ title, text, confirmLabel, danger }) → Promise<boolean>; the safe button (Cancel) has focus, so
 //     Enter or Space never confirms by accident.
-//   drawer({ title, side, mount(el) }) → { el, body, close }: a side sheet for panels and advanced settings.
+//   drawer({ title, side, mount(el), beforeClose }) → { el, body, close, request }: a side sheet for panels and
+//     advanced settings. request() is a user close: it asks beforeClose() first (false keeps the drawer open);
+//     close() closes regardless.
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -29,9 +31,9 @@ function trap(e, box) {
   }
 }
 
-function openLayer({ cls, box, label, onclose, dismissable = true }) {
+function openLayer({ cls, box, label, onclose, dismissable = true, beforeClose }) {
   const back = document.activeElement;
-  const scrim = h('div', { class: ['scrim', `scrim-${cls}`], onclick: (e) => dismissable && e.target === scrim && close() }, box);
+  const scrim = h('div', { class: ['scrim', `scrim-${cls}`], onclick: (e) => dismissable && e.target === scrim && request(false) }, box);
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-modal', 'true');
   if (label) box.setAttribute('aria-labelledby', label);
@@ -48,7 +50,22 @@ function openLayer({ cls, box, label, onclose, dismissable = true }) {
     if (back && back.focus && document.contains(back)) back.focus();
     if (onclose) onclose(result);
   }
-  const layer = { box, close, dismissable };
+  // a user-initiated close (Esc, ×, scrim, opening another panel): beforeClose() resolving false keeps it open
+  async function request(result) {
+    if (closed) return true;
+    if (beforeClose) {
+      let ok = true;
+      try {
+        ok = (await beforeClose()) !== false;
+      } catch (err) {
+        console.error(err);
+      }
+      if (!ok) return false;
+    }
+    close(result);
+    return true;
+  }
+  const layer = { box, close, request, dismissable };
   stack.push(layer);
   box.addEventListener('keydown', (e) => trap(e, box));
   layerRoot().append(scrim);
@@ -61,7 +78,7 @@ document.addEventListener('keydown', (e) => {
   if (top.dismissable) {
     e.preventDefault();
     e.stopPropagation();
-    top.close(false);
+    top.request(false);
   }
 }, true);
 
@@ -71,11 +88,11 @@ let n = 0;
 export function modal({ title, body, actions = [], onclose, size = 'md', dismissable = true }) {
   const titleId = `modal-title-${++n}`;
   const box = h('div', { class: ['modal', `modal-${size}`] },
-    h('header', { class: 'modal-head' }, h('h2', { id: titleId, class: 'modal-title' }, title),
+    h('div', { class: 'modal-head' }, h('h2', { id: titleId, class: 'modal-title' }, title),
       dismissable ? h('button', { type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': 'Close',
         onclick: () => layer.close(false) }, icon('close')) : null),
     h('div', { class: 'modal-body' }, body),
-    actions.length ? h('footer', { class: 'modal-actions' }, actions) : null);
+    actions.length ? h('div', { class: 'modal-actions' }, actions) : null);
   const layer = openLayer({ cls: 'modal', box, label: titleId, onclose, dismissable });
   const first = box.querySelector('[data-autofocus]') || box.querySelector('.modal-body ' + FOCUSABLE) || box.querySelector(FOCUSABLE);
   if (first) first.focus();
@@ -95,17 +112,17 @@ export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cance
   });
 }
 
-export function drawer({ title, mount, side = 'right', onclose, id }) {
+export function drawer({ title, mount, side = 'right', onclose, id, beforeClose }) {
   const titleId = `drawer-title-${++n}`;
   const body = h('div', { class: 'drawer-body' });
   const box = h('aside', { class: ['drawer', `drawer-${side}`], id },
-    h('header', { class: 'drawer-head' }, h('h2', { id: titleId, class: 'drawer-title' }, title),
+    h('div', { class: 'drawer-head' }, h('h2', { id: titleId, class: 'drawer-title' }, title),
       h('button', { type: 'button', class: 'btn btn-icon btn-ghost drawer-close', 'aria-label': 'Close', 'data-tip': 'Close (Esc)',
-        onclick: () => layer.close(false) }, icon('close'))),
+        onclick: () => layer.request(false) }, icon('close'))),
     body);
-  const layer = openLayer({ cls: 'drawer', box, label: titleId, onclose });
+  const layer = openLayer({ cls: 'drawer', box, label: titleId, onclose, beforeClose });
   if (mount) mount(body);
   const first = body.querySelector(FOCUSABLE) || box.querySelector('.drawer-close');
   if (first) first.focus({ preventScroll: true });
-  return { el: box, body, close: layer.close };
+  return { el: box, body, close: layer.close, request: layer.request };
 }

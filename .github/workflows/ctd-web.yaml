@@ -1,0 +1,52 @@
+name: CTD OBS Web
+# The CTD OBS Web page (server/web) and its supervised-mode server (server/web-server): browser tests against a fake
+# obs-websocket, and the server's unit tests. Node only, no OBS build: a few minutes.
+on:
+  pull_request:
+    paths:
+      - server/web/**
+      - server/web-server/**
+      - .github/workflows/ctd-web.yaml
+  push:
+    branches: ['ctd/**']
+    paths:
+      - server/web/**
+      - server/web-server/**
+      - .github/workflows/ctd-web.yaml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    name: CTD OBS Web tests 🌐
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dependencies 📦
+        run: |
+          (cd server/web/test && npm ci)
+          (cd server/web-server && npm ci)
+          (cd server/web/test && npx playwright install --with-deps chromium)
+
+      - name: Web server tests (supervised mode) 🧪
+        run: cd server/web-server && npm test
+
+      - name: Page tests (Playwright, fake obs-websocket, supervised through a signing proxy) 🧪
+        run: cd server/web/test && node run.mjs
+
+      - name: CTD panels (W10) tests (CTD Relay + Outputs to Relay, Feeds and sync, Vertical) 🧪
+        run: cd server/web/test && node w10.mjs
+
+      - name: Keep the screenshots 📸
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctd-obs-web-screenshots
+          path: server/web/test/out-*.png
+          if-no-files-found: ignore

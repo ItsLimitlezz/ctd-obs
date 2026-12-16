@@ -402,7 +402,9 @@ export function createPropertiesFake() {
       const names = FILES[path];
       if (!names) return { ok: false, error: 'No such folder' };
       const root = ROOTS.find((r) => path === r.path || path.startsWith(`${r.path}/`));
-      const patterns = d.filter ? d.filter.split(/\s+/).map((p) => p.toLowerCase().replace('*', '')) : null;
+      // the Qt filter verbatim: every *.ext in it; *.* matches all
+      const exts = d.filter ? [...d.filter.matchAll(/\*(\.[^\s;)]+)/g)].map((m) => m[1].toLowerCase()) : [];
+      const patterns = exts.length && !exts.includes('.*') ? exts : null;
       return {
         ok: true,
         path,

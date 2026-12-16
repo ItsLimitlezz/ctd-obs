@@ -1,6 +1,6 @@
 // CTD OBS Web: a file and folder picker for path properties, over the CTD plugin's sandboxed ListDirectory request.
 // The server decides which folders can be seen (its roots); the page only shows what it is given. Lane W5's contract:
-//   ListDirectory { path?, filter?, dirsOnly? } → { ok, path, parent|null, roots: [{ name, path }],
+//   ListDirectory { path?, filter? (the Qt filter, verbatim), dirsOnly? } → { ok, path, parent|null, roots: [{ name, path }],
 //                                                   entries: [{ name, path, dir, size, mtime }] }
 // It's a modal on the shell's overlay stack, so it sits above the Properties dialog and Escape closes only it.
 
@@ -105,7 +105,9 @@ export function pickPath(api, opts = {}) {
         const req = {};
         if (path) req.path = path;
         if (mode === 'directory') req.dirsOnly = true;
-        else if (patterns.length && !patterns.includes('*.*')) req.filter = patterns.join(' ');
+        // W5 takes the property's Qt filter verbatim ("Images (*.png);;All Files (*.*)"); the list is filtered here
+        // by the chosen type too
+        else if (opts.filter) req.filter = opts.filter;
         const r = await api.list(req);
         current = { path: r.path || path, entries: r.entries || [], roots: r.roots || current.roots, parent: r.parent ?? null };
         selected.clear();

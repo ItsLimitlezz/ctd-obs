@@ -68,15 +68,15 @@
   min-width: 92px;
 }
 .strip .mute.on {
-  --btn-bg: var(--color-live-soft);
-  --btn-border: var(--color-live);
-  color: var(--color-live);
+  --btn-bg: var(--danger-soft);
+  --btn-border: var(--danger);
+  color: var(--danger);
 }
 .strip.muted .meter {
   opacity: 0.4;
 }
 .strip.muted {
-  border-color: var(--color-live-soft);
+  border-color: var(--danger-soft);
 }
 
 /* transitions + controls */
@@ -101,4 +101,25 @@
 }
 #scenes .list-row .pill {
   flex: none;
+}
+
+/* the "live: a click goes to Program" hint */
+.hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--color-warn-soft);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.hint > .icon {
+  color: var(--warn);
+  flex: none;
+}
+.hint > span {
+  flex: 1;
 }

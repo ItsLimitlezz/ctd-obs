@@ -515,12 +515,12 @@ export function createPropertiesForm(obs, target, opts = {}) {
       onchange: (e) => change(p.name, e.target.value, DEBOUNCE.now),
     };
     if (textType === 'multiline') {
-      const ta = h('textarea', { ...common, class: ['input', 'pf-textarea', p.monospace && 'pf-mono'], rows: 4 });
+      const ta = h('textarea', { ...common, class: ['input', 'pf-textarea'], rows: 4 });
       ta.value = value(p.name) ?? '';
       return field(p, disabled, id, ta, { wide: true });
     }
     return field(p, disabled, id, h('input', {
-      ...common, type: 'text', class: ['input', p.monospace && 'pf-mono'], value: value(p.name) ?? '',
+      ...common, type: 'text', class: 'input', value: value(p.name) ?? '',
     }));
   }
 
@@ -1041,6 +1041,32 @@ export function createPropertiesForm(obs, target, opts = {}) {
       el.remove();
     },
   };
+}
+
+/**
+ * The shell's entry point (ctx.ui.propertiesForm, kept from W0's placeholder): a form that loads itself.
+ *   propertiesForm({ obs, target | kind, name, sourceName, filterName, outputName, audioTrack, t, onError, onChange })
+ *     kind is the placeholder's 'input'|'filter'|'transition' (the same as W5's target); for an input or filter, name
+ *     is the source's name when sourceName isn't given.
+ *   → the createPropertiesForm controller, plus `ready` (a promise that settles once the schema is shown). A load
+ *     failure is shown in the form, in words, rather than as a broken form.
+ */
+export function propertiesForm({ obs, target, kind, name, sourceName, filterName, outputName, audioTrack, ...opts } = {}) {
+  const type = target || kind;
+  const sel = { target: type };
+  if (type === 'input' || type === 'filter') sel.sourceName = sourceName || name;
+  else if (name !== undefined) sel.name = name;
+  if (filterName !== undefined) sel.filterName = filterName;
+  if (outputName !== undefined) sel.outputName = outputName;
+  if (audioTrack !== undefined) sel.audioTrack = audioTrack;
+  const form = createPropertiesForm(obs, sel, opts);
+  form.el.append(h('p', { class: 'pf-loading', role: 'status', text: 'Loading properties…' }));
+  form.ready = form.load().catch((err) => {
+    form.el.replaceChildren(h('p', { class: 'pf-info pf-info-error', role: 'alert', text: `Couldn't load the properties: ${err.message}` }));
+    throw err;
+  });
+  form.ready.catch(() => {});
+  return form;
 }
 
 export function openSafeUrl(url) {

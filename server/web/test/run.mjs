@@ -114,6 +114,7 @@ async function fakeTests(browser) {
   await signIn(page, 'wrong');
   check(await until(async () => (await page.textContent('#signin-error')).includes('Wrong password')), 'a wrong password is refused');
   check(await page.isHidden('#app'), 'nothing shown without the password');
+  check(await page.isHidden('#relay-back'), 'standalone: no "← CTD Relay" link');
 
   await signIn(page, 'test-pass');
   check(await until(() => page.isVisible('#app')), 'signed in with the right password');
@@ -156,6 +157,10 @@ async function fakeTests(browser) {
   await page.click('#pause-btn');
   check(await until(() => fake.state.paused), 'recording paused');
   check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC')), 'REC pill: colour + icon + word');
+  check(await until(() => page.isVisible('#scenes-live-hint')), 'Scenes: live hint while recording outside Studio Mode');
+  await page.click('#scenes-live-hint button');
+  check(await page.isHidden('#scenes-live-hint') && (await page.evaluate(() => localStorage.getItem('ctd-obs-web.hint.live-click'))) === '1',
+    'the hint is dismissible and remembered');
   await page.click('#record-btn');
   await answer(page, false);
   check(fake.state.recording, 'stop recording: Cancel keeps recording');
@@ -174,6 +179,8 @@ async function fakeTests(browser) {
   await answer(page, true);
   check(await until(async () => (await page.textContent('#stream-btn')).startsWith('Stop streaming')), 'streaming started');
   check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('LIVE')), 'LIVE pill while streaming');
+  check((await page.$eval('#live-pill', (e) => getComputedStyle(e).backgroundColor)) === 'rgb(255, 0, 184)', 'on air is magenta (LIVE pill)');
+  check((await page.$eval('#rec-pill', (e) => getComputedStyle(e).color).catch(() => 'none')) !== 'rgb(255, 0, 184)', 'REC is not magenta');
   check(await until(async () => (await page.textContent('#center .monitor-program figcaption')).includes('LIVE')), 'Program says LIVE');
   await page.click('#stream-btn');
   check(await page.isVisible('.modal.confirm-danger'), 'Stop streaming: a danger confirm');
@@ -199,17 +206,17 @@ async function fakeTests(browser) {
 
   // CTD Relay pairing (a drawer from the rail)
   await openNav(page, 'relay');
-  check(await until(async () => (await page.textContent('#relay-link')) === 'disconnected'), 'CTD Relay: not paired');
+  // (the full CTD Relay, Feeds, Vertical and Outputs to Relay checks are in w10.mjs)
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'disconnected'), 'CTD Relay: not paired');
   await page.click('#relay-pair');
   check(await until(async () => (await page.textContent('#toast')).includes('address first')), 'pairing needs an address first');
   await page.fill('#relay-server', 'relay.example.invalid:30080');
-  await page.click('#relay-save');
-  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'address saved');
   await page.click('#relay-pair');
+  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'Pair saves the address');
   check(await until(async () => (await page.textContent('#relay-code').catch(() => '')) === 'K7Q2-9XMA'), 'pairing code shown');
   check((await page.getAttribute('#relay-approve', 'rel')).includes('noopener'), 'approve link opens safely');
   fake.approvePairing();
-  check(await until(async () => (await page.textContent('#relay-link')) === 'connected', 4000), 'paired once approved');
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'connected', 4000), 'paired once approved');
   check(await until(() => page.isVisible('#relay-profile')), 'profile picker');
   await page.selectOption('#relay-profile', 'p1');
   check(await until(() => fake.state.relay.profileId === 'p1'), 'profile chosen');
@@ -217,9 +224,9 @@ async function fakeTests(browser) {
   // feeds and sync
   await openNav(page, 'feeds');
   check(await page.$('#relay') === null, 'closing a drawer unmounts its panel');
-  check(await until(async () => (await page.$$('#feeds tbody tr')).length === 2), 'feeds listed');
-  check((await page.textContent('#feeds tr[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
-  await page.click('#feeds tr[data-feed="CTD cam B"] button');
+  check(await until(async () => (await page.$$('#feeds li[data-feed]')).length === 2), 'feeds listed');
+  check((await page.textContent('#feeds li[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
+  await page.click('#feeds li[data-feed="CTD cam B"] button');
   check(await until(() => asked('ReconnectFeed').length === 1), 'reconnect a feed');
   const syncBtn = '#sync [data-group="stage"] button:has-text("Sync all")';
   check(await until(async () => (await page.textContent(syncBtn)) === 'Sync all (1)'), 'sync group with a waiting delay');
@@ -250,6 +257,13 @@ async function fakeTests(browser) {
   check(await until(async () => (await page.$('.drawer')) === null), 'Escape closes the drawer');
 
   await shellTests(page, fake, asked);
+
+  // the connection drops: a banner, every control paused, then back by itself
+  fake.dropClients();
+  check(await until(() => page.isVisible('#conn-banner')), 'connection lost: a banner');
+  check(await page.$eval('#app', (e) => e.inert), 'connection lost: controls are paused');
+  check(await until(() => page.isHidden('#conn-banner'), 8000), 'reconnected: banner gone');
+  check(!(await page.$eval('#app', (e) => e.inert)), 'reconnected: controls back');
 
   // reload keeps the session; sign out forgets it
   await page.reload();
@@ -390,6 +404,21 @@ async function shellTests(page, fake, asked) {
   check(JSON.stringify(results) === JSON.stringify([['GetVersion', true], ['NoSuchRequest', false], ['GetStats', true]]),
     `batch answers each request in order (${JSON.stringify(results)})`);
 
+  // a drawer whose panel has unapplied changes stays open (panel.beforeLeave → false)
+  const guarded = await page.evaluate(async () => {
+    const ui = await import('./js/ui/index.js');
+    let allow = false;
+    const d = ui.drawer({ id: 'guard-test', title: 'Guard', beforeClose: () => allow });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const stayed = !!document.getElementById('guard-test');
+    allow = true;
+    const closed = await d.request();
+    await new Promise((r) => setTimeout(r, 250));
+    return [stayed, closed, !document.getElementById('guard-test')];
+  });
+  check(JSON.stringify(guarded) === '[true,true,true]', `beforeLeave false keeps a drawer open; true closes it (${guarded})`);
+
   // reduced motion
   await page.emulateMedia({ reducedMotion: 'reduce' });
   check((await page.$eval('#record-btn', (e) => getComputedStyle(e).transitionDuration)) === '0s', 'reduced motion: no transitions');
@@ -499,6 +528,7 @@ async function supervisedTests(browser) {
   check(await until(() => fake.state.program === 'Camera 2'), 'supervised: switching scenes works');
   check(signedRequests > 3, `supervised: every request signed (${signedRequests})`);
   check(await page.$eval('.wordmark', (e) => e.complete && e.naturalWidth > 0), 'supervised: assets load under /obs/');
+  check(await page.isVisible('#relay-back') && (await page.$eval('#relay-back', (e) => e.href)) === `${base}/`, 'supervised: "← CTD Relay" goes back to Relay');
   await page.click('#rail [data-nav="relay"]');
   check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
   check(csp.length === 0, `supervised: nothing refused by the CSP${csp.length ? `: ${csp[0]}` : ''}`);

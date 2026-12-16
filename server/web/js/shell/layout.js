@@ -20,9 +20,14 @@ const save = (v) => {
   }
 };
 
-function splitter({ orientation, label, onmove, onkey, onreset }) {
+// a focusable separator needs a value (ARIA): value() → 0–100, the share of the space before the splitter
+function splitter({ orientation, label, onmove, onkey, onreset, value }) {
   const el = ui.h('div', { class: ['splitter', `splitter-${orientation}`], role: 'separator', tabindex: '0',
-    'aria-orientation': orientation === 'row' ? 'horizontal' : 'vertical', 'aria-label': label, 'data-tip': t('Drag to resize') });
+    'aria-orientation': orientation === 'row' ? 'horizontal' : 'vertical', 'aria-label': label, 'data-tip': t('Drag to resize'),
+    'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '50' });
+  const sync = () => requestAnimationFrame(() => el.setAttribute('aria-valuenow', String(Math.round(value ? value() : 50))));
+  for (const ev of ['pointerup', 'keyup', 'dblclick']) el.addEventListener(ev, sync);
+  setTimeout(sync, 0);
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
@@ -64,6 +69,10 @@ export function setupDockGrid({ workspace, docks }) {
   const rowSplit = splitter({
     orientation: 'row',
     label: t('Resize docks'),
+    value: () => {
+      const total = workspace.clientHeight || 1;
+      return 100 - (docks.getBoundingClientRect().height / total) * 100;
+    },
     onmove: (dx, dy) => {
       const cur = state.dockH || docks.getBoundingClientRect().height;
       state.dockH = Math.round(Math.max(minDock, Math.min(workspace.clientHeight * 0.7, cur - dy)));
@@ -107,6 +116,7 @@ export function setupDockGrid({ workspace, docks }) {
     a.after(splitter({
       orientation: 'col',
       label: t('Resize {a} and {b}', { a: a.dataset.title, b: b.dataset.title }),
+      value: () => (growOf(a) / (growOf(a) + growOf(b))) * 100,
       onmove: (dx) => resize(a, b, dx),
       onkey: (d) => resize(a, b, d * 16),
       onreset: () => {
