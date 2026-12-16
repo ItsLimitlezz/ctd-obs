@@ -28,7 +28,7 @@ Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (#64).
 ### Not started or follow-ups (none of these block showing Juan)
 
 - **Remux recordings** and the **auto-config bandwidth test**: not started.
-- **Audio (W3 follow-up):** lock volume, Hide all / Unhide all, a dB/% switch in Advanced Audio, 24px checkboxes.
+- **Audio (W3 follow-up):** lock volume, Hide all, a dB/% switch in Advanced Audio and 24px checkboxes are **built in ctd-obs #102 (W8 OK at 8e3fe1c, waiting to merge)**. Still open: the Advanced Audio rail item has no icon and repeats the mixer button.
 - **Rail tidy (W0/W3):** the "Advanced Audio Properties" rail item has a missing icon and a three-line label. It also duplicates the mixer's button; drop one.
 - **Relay Pro Max #6** (Lester): when the profile name is unknown, two sentences lose their object ("sends ’s landscape…"). Should-fix.
 - **W8 tooling:** `npm run ux` (axe + screenshots) exists but isn't a CI step yet.
