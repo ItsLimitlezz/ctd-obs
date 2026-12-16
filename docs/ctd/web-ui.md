@@ -47,6 +47,9 @@ CSP violation.
      grow: 1,                // dock only: its starting share of the dock row
      mount(el, { obs, store, ui, t, open }) { /* build into el */ },
      unmount() {},           // optional; ctx subscriptions are cleaned up for you
+     beforeLeave() {},       // nav only, optional: resolve false to keep the drawer open (unapplied changes)
+     when(store) {},         // nav only, optional: false hides the panel's rail/More entry (re-checked on
+                             // supervised/connection changes), e.g. store => store.get('supervised')
    };
    ```
 
@@ -140,8 +143,8 @@ Pro Max (W8's `docs/ctd/web-ui-review.md` Part 3), so `/obs/` inside Relay looks
 | lines | `--border` (decorative only) · `--border-strong` · `--border-control` (input and button outlines, ≥ 3:1) |
 | text | `--text` (ink) · `--text-muted` · `--text-faint` (the floor for any text) |
 | accents | `--accent` (cyan: focus, selection) · `--accent-fg` (void: text on any bright fill) · `--accent-soft` · `--magenta` |
-| status | `--success` (PREVIEW, OK) · `--warn` · `--danger` (PROGRAM, destructive) · `--rec` (LIVE and REC fills) |
-| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: primary actions, the "OBS" in the wordmark) |
+| status | `--on-air` (= `--magenta`: LIVE, PROGRAM) · `--rec` (REC: red) · `--success` (PREVIEW, OK) · `--warn` · `--danger`, `--danger-soft` (destructive, errors, muted) |
+| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: the "OBS" in the wordmark, accents) · `--brand-gradient-strong` (button fills under white text: the start darkened to #087a96 for AA) |
 | type | `--font-display` (Chakra Petch, bundled) · `--font-body` · `--font-num` (numbers, timecode and stats only) |
 | shape | `--radius`, `--radius-2`, `--radius-3`, `--radius-pill` · space `--space-1…8` (4 px steps) · `--touch` (44 px) |
 | depth | `--shadow-1…3` · `--glow-accent` · `--glow-live` · `--focus-ring` |
@@ -158,9 +161,10 @@ new code.
   - the skewed **cyan / ink / magenta** stripe, drawn once at the top right of the page.
 - **Text on bright fills** (red, green, cyan) is `--accent-fg` (void). Ink on red is only 3.4:1.
 - **Status** is always shown three ways, as colour + icon + word (`ui.statusPill`):
-  - LIVE: solid red, with a pulsing icon.
-  - PROGRAM: red outline on void.
-  - REC: red.
+  - LIVE: solid **magenta** with void text and a pulsing icon. On air is magenta (hub CONVENTIONS: "live scene in magenta"; Lucia, 2026-12-16).
+  - PROGRAM: magenta outline on void.
+  - REC: red (the OBS mark's record dot).
+  - Errors and destructive actions: `--danger` red, never magenta.
   - PREVIEW: green.
   - Warnings: amber.
 - **Type:**

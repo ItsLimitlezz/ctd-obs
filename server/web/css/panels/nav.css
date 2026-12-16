@@ -7,7 +7,7 @@
 }
 .state-error,
 .state-NO\ SIGNAL {
-  color: var(--color-live);
+  color: var(--danger);
 }
 .state-pairing {
   color: var(--color-warn);
