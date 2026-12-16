@@ -3,6 +3,8 @@
 // Called from run.mjs; also runs the geometry unit tests (geometry.test.mjs).
 
 import { spawnSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -282,6 +284,16 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   await page.evaluate(() => window.__transform.openTransform(window.__ctx, 'Camera 1', 2));
   check(await until(() => page.isVisible('.tf-live')), 'dialog: warns when the scene is on Program');
   check(await page.isDisabled('#tf-positionX'), 'dialog: fields locked on Program');
+  {
+    const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+    await sleep(400);
+    await page.addScriptTag({ content: axe });
+    const bad = await page.evaluate(async () => (await window.axe.run(document.querySelector('.tf-dialog'), {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+    })).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${(n.failureSummary || '').split('\n')[1] || ''}`).join(' | ')}`));
+    check(bad.length === 0, `dialog: axe finds nothing serious while locked on Program${bad.length ? ` (${bad.join('; ')})` : ''}`);
+  }
   page.once('dialog', (d) => d.accept());
   await page.click('#tf-edit-live');
   check(await until(() => page.isEnabled('#tf-positionX')), 'dialog: "Edit live" unlocks after confirming');
@@ -327,6 +339,18 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   const dOverflow = await phone.evaluate(() => document.querySelector('.tf-dialog').scrollWidth - document.querySelector('.tf-dialog').clientWidth);
   check(dOverflow <= 0, `transform phone: dialog fits (${dOverflow}px)`);
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-dialog-phone.png') }).catch(() => {});
+  // axe (WCAG 2.2 AA) on the open dialog, as W8's audit does
+  try {
+    const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+    await phone.addScriptTag({ content: axe });
+    const bad = await phone.evaluate(async () => (await window.axe.run(document.querySelector('.tf-dialog'), {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+    })).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${(n.failureSummary || '').split('\n')[1] || ''}`).join(' | ')}`));
+    check(bad.length === 0, `transform phone: axe finds nothing serious in the dialog${bad.length ? ` (${bad.join('; ')})` : ''}`);
+  } catch (err) {
+    check(false, `transform phone: axe ran (${err.message})`);
+  }
   check(perr.length === 0, `transform phone: no page errors${perr.length ? `: ${perr.join('; ')}` : ''}`);
   await phone.close();
 }
