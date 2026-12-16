@@ -106,22 +106,27 @@ export function posToDb(pos) {
 
 // ------------------------------------------------------------------ the fader
 
-// A slider drawn from divs (a range input can't carry OBS's taper and -inf).
+// A native <input type=range> (so assistive tech, touch and keyboards behave as everywhere else) whose value is the
+// fader's position along OBS's taper (0 … 1000, the bottom is -inf); aria-valuenow/-valuetext speak dB.
 // onInput(db) while dragging or on keys; onEdit() when the user wants to type a value.
+const STEPS = 1000;
 function createFader({ vertical, label, onInput, onEdit }) {
   let db = DB_MIN;
   let dragging = false;
-  const thumb = h('span', { class: 'mx-thumb' });
-  const el = h('div', {
-    class: 'mx-fader', role: 'slider', tabindex: '0', 'aria-label': label,
+  let restore = null; // the level before a click, so a double-click (to type a value) doesn't leave it moved
+  const input = h('input', {
+    type: 'range', class: 'mx-fader', min: '0', max: String(STEPS), step: '1', 'aria-label': label,
     'aria-valuemin': String(DB_MIN), 'aria-valuemax': String(DB_MAX),
     'aria-orientation': vertical ? 'vertical' : 'horizontal',
-  }, h('span', { class: 'mx-rail' }), h('span', { class: 'mx-zero', title: '0 dB' }), thumb);
+  });
+  const el = h('div', { class: 'mx-fader-wrap' }, input, h('span', { class: 'mx-zero', title: '0 dB', 'aria-hidden': 'true' }));
 
   const paint = () => {
-    el.style.setProperty('--pos', String(dbToPos(db)));
-    el.setAttribute('aria-valuenow', String(Math.round(db * 10) / 10));
-    el.setAttribute('aria-valuetext', `${fmtDb(db)} dB`);
+    const pos = dbToPos(db);
+    input.value = String(Math.round(pos * STEPS));
+    el.style.setProperty('--pos', String(pos));
+    input.setAttribute('aria-valuenow', String(Math.round(db * 10) / 10));
+    input.setAttribute('aria-valuetext', `${fmtDb(db)} dB`);
   };
   const set = (next, emit) => {
     next = Math.max(DB_MIN, Math.min(DB_MAX, next));
@@ -130,50 +135,47 @@ function createFader({ vertical, label, onInput, onEdit }) {
     paint();
     if (emit) onInput(db);
   };
-  // A drag starts on the thumb at once, or on the rail once the pointer moves; a plain click changes nothing
-  // (so a double-click can open the number field without nudging the level).
-  let rect = null;
-  let grab = 0; // where on the thumb it was taken, in px along the travel
-  let armed = null;
-  const along = (e) => (vertical ? rect.bottom - e.clientY : e.clientX - rect.left);
-  el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    rect = el.getBoundingClientRect(); // once per drag, never per frame
-    el.setPointerCapture(e.pointerId);
-    el.focus();
-    const travel = (vertical ? rect.height : rect.width) - 16;
-    const onThumb = e.target === thumb || thumb.contains(e.target);
-    if (onThumb) {
-      grab = along(e) - (8 + dbToPos(db) * travel);
-      dragging = true;
-    } else {
-      grab = 0;
-      armed = { x: e.clientX, y: e.clientY };
-    }
-  });
-  el.addEventListener('pointermove', (e) => {
-    if (armed && Math.hypot(e.clientX - armed.x, e.clientY - armed.y) > 3) {
-      armed = null;
-      dragging = true;
-    }
-    if (!dragging) return;
-    const travel = (vertical ? rect.height : rect.width) - 16;
-    const pos = Math.max(0, Math.min(1, (along(e) - grab - 8) / travel));
-    let next = posToDb(pos);
-    if (Math.abs(next) < 0.8) next = 0; // a little magnet on 0 dB
-    set(Math.round(next * 10) / 10, true);
+
+  // A click on the rail jumps the thumb there. It is only sent after 250 ms, so a double-click (to type a value)
+  // cancels it and the level on air never blips; once the pointer drags, every move is sent at once.
+  let firstMove = false;
+  let jumpTimer = 0;
+  input.addEventListener('pointerdown', () => {
+    dragging = true;
+    firstMove = true;
+    if (!restore || performance.now() - restore.at > 500) restore = { db, at: performance.now() };
   });
   const end = () => {
     dragging = false;
-    armed = null;
   };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-  el.addEventListener('dblclick', (e) => {
+  input.addEventListener('pointerup', end);
+  input.addEventListener('pointercancel', end);
+  input.addEventListener('blur', end);
+  input.addEventListener('input', () => {
+    let next = posToDb(Number(input.value) / STEPS);
+    if (Math.abs(next) < 0.8) next = 0; // a little magnet on 0 dB
+    next = Math.round(next * 10) / 10;
+    const before = db;
+    db = Math.max(DB_MIN, Math.min(DB_MAX, next));
+    paint();
+    if (db === before) return;
+    clearTimeout(jumpTimer);
+    if (firstMove) {
+      firstMove = false;
+      jumpTimer = setTimeout(() => onInput(db), 250);
+    } else onInput(db);
+  });
+  input.addEventListener('dblclick', (e) => {
     e.preventDefault();
+    clearTimeout(jumpTimer);
+    if (restore && restore.db !== db) {
+      db = restore.db;
+      paint();
+    }
+    restore = null;
     onEdit();
   });
-  el.addEventListener('keydown', (e) => {
+  input.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 0.1 : e.ctrlKey || e.metaKey ? 5 : 1;
     const at = Math.round(db * 10) / 10;
     let next = null;
@@ -185,13 +187,14 @@ function createFader({ vertical, label, onInput, onEdit }) {
     else if (e.key === 'End') next = 0;
     else if (e.key === 'Enter' || e.key === 'F2') return (e.preventDefault(), onEdit());
     if (next == null) return;
-    e.preventDefault();
+    e.preventDefault(); // dB steps, not the slider's own position steps
     if (next <= -60 && (e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'PageDown') && db <= -60) next = DB_MIN;
     set(Math.round(next * 10) / 10, true);
   });
   paint();
   return {
     el,
+    input,
     get db() {
       return db;
     },
@@ -285,7 +288,7 @@ function createStrip(mixer, name, vol, muted) {
     s.el.dataset.input = next;
     s.title.textContent = next;
     s.title.title = next;
-    s.fader.el.setAttribute('aria-label', `${next} ${tr('volume')}`);
+    s.fader.input.setAttribute('aria-label', `${next} ${tr('volume')}`);
     s.paintReadout();
     s.setMuted(s.muted);
     s.gear.setAttribute('aria-label', `${tr('Settings for')} ${next}`);
@@ -612,15 +615,15 @@ function mount(el, ctx) {
   function openAdvanced() {
     ctx.open('advanced-audio');
   }
-  // the registry imports this file, so it is loaded lazily; Properties/Filters show once their panels exist
-  let registry = {};
-  import('./index.js').then((m) => (registry = m)).catch(() => {});
-  const has = (id) => Object.values(registry).some((p) => p && p.id === id);
   mixer.menuFor = (s, anchor) => {
-    // Properties and Filters belong to other lanes' panels: offered only once those panels are registered
+    // Properties (W6) and Filters, Copy Filters, Paste Filters (W2) come from their lanes' ctx.ui helpers, with this input's name
     const items = [];
-    if (has('properties')) items.push({ label: tr('Properties'), icon: 'settings', onselect: () => ctx.open('properties') });
-    if (has('filters')) items.push({ label: tr('Filters'), icon: 'filters', onselect: () => ctx.open('filters') });
+    if (typeof ctx.ui.openSourceProperties === 'function') {
+      items.push({ label: tr('Properties'), icon: 'settings', onselect: () => ctx.ui.openSourceProperties(ctx, s.name) });
+    }
+    if (typeof ctx.ui.filterMenuItems === 'function') {
+      items.push(...ctx.ui.filterMenuItems(ctx, { sourceName: s.name, sourceType: 'input' }));
+    }
     items.push(
       { label: tr('Rename'), onselect: () => rename(s) },
       { label: mixer.hidden.has(s.name) ? tr('Unhide') : tr('Hide'), icon: 'eye-off', onselect: () => mixer.setHiddenFor(s.name, !mixer.hidden.has(s.name)) },

@@ -2,7 +2,7 @@
 export default async function ({ page, phone, fake, check, until, sleep }) {
   const strip = (n) => `#mixer .strip[data-input="${n}"]`;
   check(await until(async () => (await page.$$('#mixer .strip')).length === 2), 'W3: the mixer lists the inputs with audio');
-  check(await page.isVisible(`${strip('Mic')} .mx-fader[role=slider]`), 'W3: each strip has a fader');
+  check(await page.isVisible(`${strip('Mic')} input.mx-fader[type=range]`), 'W3: each strip has a fader');
 
   // the gear menu opens Advanced Audio Properties (a nav panel in a drawer)
   await page.click(`${strip('Mic')} .mx-gear`);

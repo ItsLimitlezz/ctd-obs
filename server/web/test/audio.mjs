@@ -107,7 +107,7 @@ async function mixerTests(browser) {
   const names = await page.$$eval('.mx-name', (els) => els.map((e) => e.textContent));
   check(names.join() === 'Mic,CTD cam A', `strips in OBS order (${names})`);
   const fader = page.locator(`${strip('Mic')} .mx-fader`);
-  check((await fader.getAttribute('aria-valuenow')) === '-6' && (await fader.getAttribute('role')) === 'slider', 'fader is a slider at -6 dB');
+  check((await fader.getAttribute('aria-valuenow')) === '-6' && (await fader.getAttribute('type')) === 'range', 'fader is a native range input at -6 dB');
   check((await page.textContent(`${strip('Mic')} .mx-db`)) === '-6.0 dB', 'dB readout');
   check((await fader.getAttribute('aria-label')) === 'Mic volume', 'fader has an accessible name');
 
@@ -190,7 +190,7 @@ async function mixerTests(browser) {
   // ---- gear menu
   await page.click(`${strip('Mic')} .mx-gear`);
   const items = await page.$$eval('.menu-item', (els) => els.map((e) => e.textContent));
-  check(items.join('|').replace(/\s+/g, ' ') === 'Rename|Hide|Advanced Audio Properties', `menu has its items; Properties and Filters wait for their panels (${items.join('|')})`);
+  check(items.join('|').replace(/\s+/g, ' ') === 'Properties|Filters|Copy Filters|Paste Filters|Rename|Hide|Advanced Audio Properties', `menu has OBS's items, Properties and the Filters entries from their lanes (${items.join('|')})`);
   await page.keyboard.press('Escape');
   check(await until(async () => (await page.$$('.menu')).length === 0), 'Escape closes the menu');
 
@@ -490,7 +490,7 @@ async function layoutTests(browser) {
   const page = await open(browser, fake, server, { ctxOpts: { reducedMotion: 'reduce' } });
   await until(async () => (await page.$$('.mx-strip')).length === 8);
   await page.locator(`${strip('Mic')} .mx-fader`).focus();
-  const ring = await page.$eval(`${strip('Mic')} .mx-fader .mx-thumb`, (e) => getComputedStyle(e).boxShadow);
+  const ring = await page.$eval(`${strip('Mic')} .mx-fader`, (e) => getComputedStyle(e, '::-webkit-slider-thumb').boxShadow);
   check(ring !== 'none' && ring.includes('rgb'), `the focused fader shows a focus ring (${ring.slice(0, 40)})`);
   fake.plugins['w3-audio'].metersAll({ magnitude: 0.3, peak: 0.5 });
   await sleep(200);

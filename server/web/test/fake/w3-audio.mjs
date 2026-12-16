@@ -26,9 +26,9 @@ export default ({ state, emit, vendorEvent }) => {
     if (!i.audio) throw [604, 'The specified input does not support audio'];
     return i;
   };
-  const guard = (type, fn) => (d) => {
+  const guard = (type, fn) => (d, api, next) => {
     if (refuse.delete(type)) throw [500, 'refused'];
-    return fn(d);
+    return fn(d, api, next);
   };
   const monoSupported = () => {
     if (!state.monoSupported) throw [100, 'No such vendor request'];
@@ -36,8 +36,11 @@ export default ({ state, emit, vendorEvent }) => {
 
   return {
     state: { monoSupported: true },
+    capabilities: { requests: ['GetInputMono', 'SetInputMono'] }, // announced in GetCapabilities
     requests: {
-      SetInputVolume: guard('SetInputVolume', (d) => {
+      // renaming an input (SetInputName) is W1's: it renames the source everywhere
+      SetInputVolume: guard('SetInputVolume', (d, api, next) => {
+        if (!find(d.inputName)) return next(d);
         const i = audioInput(d.inputName);
         if (!(d.inputVolumeDb >= -100 && d.inputVolumeDb <= 26)) throw [402, 'inputVolumeDb is out of range'];
         i.volumeDb = d.inputVolumeDb;
@@ -47,13 +50,6 @@ export default ({ state, emit, vendorEvent }) => {
         const i = audioInput(d.inputName);
         i.muted = !!d.inputMuted;
         emit('InputMuteStateChanged', { inputName: i.inputName, inputMuted: i.muted });
-      },
-      SetInputName: (d) => {
-        const i = find(d.inputName);
-        if (!i) throw [600, 'No input was found'];
-        if (find(d.newInputName)) throw [601, 'A source with that name already exists'];
-        i.inputName = d.newInputName;
-        emit('InputNameChanged', { oldInputName: d.inputName, inputName: d.newInputName });
       },
       GetInputAudioBalance: (d) => ({ inputAudioBalance: audioInput(d.inputName).balance }),
       SetInputAudioBalance: guard('SetInputAudioBalance', (d) => {
