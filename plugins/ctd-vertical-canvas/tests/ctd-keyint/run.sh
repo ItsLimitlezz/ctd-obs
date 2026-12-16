@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CTD: checks the vertical stream's keyframe rule (ctd_stream_keyint_sec in vertical-canvas.hpp) against real libobs
-# obs_data: 2 s when no value is set (an encoder default of 0 doesn't count), the user's own value otherwise, and never
-# 0 (auto) for an output that feeds CTD Relay. Not part of the plugin build. Needs g++ and a libobs build, as for
+# obs_data: for an output that feeds CTD Relay, 2 s when no value is set (an encoder default of 0 doesn't count) and
+# never 0 (auto); without CTD Relay, the user's own value or 0 (leave the encoder's default) and nothing saved. Not part of the plugin build. Needs g++ and a libobs build, as for
 # tests/ctd-encoder-refs (see its run.sh header for the cmake line); no display needed.
 #
 #   OBS_SRC=<ctd-obs or obs-studio 33.0.1> OBS_BUILD=<build> tests/ctd-keyint/run.sh

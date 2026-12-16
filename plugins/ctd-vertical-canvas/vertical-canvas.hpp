@@ -34,18 +34,21 @@
 #define VIRTUAL_CAMERA_MAIN 1
 #define VIRTUAL_CAMERA_BOTH 2
 
-/* CTD: the vertical stream's keyframe interval when the user hasn't set one (CTD Relay and Twitch want 2 s) */
+/* CTD: the vertical stream's keyframe interval while an output feeds CTD Relay and the user hasn't set one (Relay needs
+ * 2 s keyframes) */
 #define CTD_DEFAULT_KEYINT_SEC 2
 
-/* CTD: the keyframe interval (s) the vertical stream uses with encoder settings `settings` (nullptr = none set): the
- * user's own value, else 2 s. When an output feeds CTD Relay, never 0 (auto): Relay needs 2 s keyframes.
+/* CTD: the keyframe interval (s) the vertical stream uses with encoder settings `settings` (nullptr = none set).
+ * While an output feeds CTD Relay: the user's own value, else 2 s, never 0 (auto). Otherwise the user's own value, or
+ * 0 when none is set: the encoder's own default, as in Aitum Vertical (nothing changes the stream unless the user feeds
+ * CTD Relay). Callers write keyint_sec only when this is > 0, so a 0 leaves the settings as they are.
  * keyint_sec is the property OBS's encoders share (x264, NVENC, QSV, AMF, VideoToolbox, VA-API, AV1). */
 static inline int ctd_stream_keyint_sec(obs_data_t *settings, bool feeds_relay)
 {
-	if (!settings || !obs_data_has_user_value(settings, "keyint_sec")) {
-		return CTD_DEFAULT_KEYINT_SEC;
+	int keyint = 0;
+	if (settings && obs_data_has_user_value(settings, "keyint_sec")) {
+		keyint = (int)obs_data_get_int(settings, "keyint_sec");
 	}
-	const int keyint = (int)obs_data_get_int(settings, "keyint_sec");
 	return (keyint <= 0 && feeds_relay) ? CTD_DEFAULT_KEYINT_SEC : keyint;
 }
 

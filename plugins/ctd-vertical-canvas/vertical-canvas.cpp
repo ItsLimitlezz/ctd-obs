@@ -1,5 +1,6 @@
 #include "vertical-canvas.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <list>
@@ -591,17 +592,16 @@ static void get_scene(void *data, calldata_t *cd)
 	}
 }
 
+/* CTD: the vertical canvas follows the landscape scene (Juan, 2026-12-16), so apps can't switch it. The proc stays
+ * registered so callers of the upstream name don't fail to find it, but it does nothing and says so once in the log. */
 static void switch_scene(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(data);
-	const auto width = calldata_int(cd, "width");
-	const auto height = calldata_int(cd, "height");
-	QString scene = QString::fromUtf8(calldata_string(cd, "scene"));
-	for (const auto &it : canvas_docks) {
-		if ((width && it->GetCanvasWidth() != width) || (height && it->GetCanvasHeight() != height)) {
-			continue;
-		}
-		QMetaObject::invokeMethod(it, "SwitchScene", Q_ARG(QString, scene));
+	UNUSED_PARAMETER(cd);
+	static std::atomic_bool logged{false};
+	if (!logged.exchange(true)) {
+		blog(LOG_INFO,
+		     "[CTD] vertical: aitum_vertical_switch_scene ignored: the vertical canvas follows the landscape scene");
 	}
 }
 
@@ -614,19 +614,14 @@ void vendor_request_version(obs_data_t *request_data, obs_data_t *response_data,
 	obs_data_set_bool(response_data, "success", true);
 }
 
+/* CTD: the vertical canvas follows the landscape scene (Juan, 2026-12-16), so apps can't switch it. The request stays
+ * registered so clients that send it get a clear answer instead of "unknown request". current_scene and get_scenes
+ * still read the vertical scenes. */
 void vendor_request_switch_scene(obs_data_t *request_data, obs_data_t *response_data, void *)
 {
-	const char *scene_name = obs_data_get_string(request_data, "scene");
-	if (!scene_name || !strlen(scene_name)) {
-		obs_data_set_string(response_data, "error", "'scene' not set");
-		obs_data_set_bool(response_data, "success", false);
-		return;
-	}
-	for (const auto &it : canvas_docks) {
-		QMetaObject::invokeMethod(it, "SwitchScene", Q_ARG(QString, QString::fromUtf8(scene_name)));
-	}
-
-	obs_data_set_bool(response_data, "success", true);
+	UNUSED_PARAMETER(request_data);
+	obs_data_set_string(response_data, "error", "the vertical canvas follows the landscape scene; it can't be switched");
+	obs_data_set_bool(response_data, "success", false);
 }
 
 /* CTD: obs-websocket runs vendor requests on its own threads, but the docks' scene lists and current scene belong to
@@ -6463,10 +6458,14 @@ obs_encoder_t *CanvasDock::GetStreamVideoEncoder()
 		}
 	}
 
-	/* CTD: CTD Relay (and Twitch) want a 2 s keyframe interval, like CTD OBS's main stream: 2 s when no value is set.
-	 * A user's explicit value is kept, except 0 (auto) while an enabled output feeds CTD Relay (also when it comes
-	 * from the main profile's streamEncoder.json). video_settings is a copy here, so nothing is saved. */
-	obs_data_set_int(video_settings, "keyint_sec", ctd_stream_keyint_sec(video_settings, HasCtdRelayOutput(true)));
+	/* CTD: CTD Relay needs a 2 s keyframe interval, like CTD OBS's main stream when it goes to Relay. Only while an
+	 * enabled output feeds CTD Relay: 2 s when no value is set or the value is 0 (auto), also when it comes from the
+	 * main profile's streamEncoder.json. Otherwise the settings are left as they are (the encoder's own default).
+	 * video_settings is a copy here, so nothing is saved. */
+	const int keyint = ctd_stream_keyint_sec(video_settings, HasCtdRelayOutput(true));
+	if (keyint > 0) {
+		obs_data_set_int(video_settings, "keyint_sec", keyint);
+	}
 
 	obs_encoder_t *se = nullptr;
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
@@ -7150,19 +7149,23 @@ void CanvasDock::stream_output_stop(void *data, calldata_t *calldata)
 	obs_data_set_string(e, "last_error", last_error ? last_error : "");
 	d->SendVendorEvent("streaming_stopped", e);
 	obs_data_release(e);
-	QString stream_server;
-	QString stream_key;
+	/* CTD: streamOutputs belongs to the UI thread (SetCtdStreamOutput, Settings and LoadStreamOutputs add, remove and
+	 * change entries there). This runs on the output's thread, so the entry is looked up on the UI thread instead of
+	 * walking the vector here, where a push_back could reallocate it under us. The output pointer is only compared,
+	 * never used. Called on the UI thread (a synchronous stop), it runs at once, as before. */
 	obs_output_t *t = (obs_output_t *)calldata_ptr(calldata, "output");
-	for (auto it = d->streamOutputs.begin(); it != d->streamOutputs.end(); ++it) {
-		if (it->output == t) {
-			stream_server = QString::fromUtf8(it->stream_server);
-			stream_key = QString::fromUtf8(it->stream_key);
-			it->stopping = true;
+	QMetaObject::invokeMethod(d, [d, t, code, arg_last_error]() {
+		QString stream_server;
+		QString stream_key;
+		for (auto it = d->streamOutputs.begin(); it != d->streamOutputs.end(); ++it) {
+			if (it->output == t) {
+				stream_server = QString::fromUtf8(it->stream_server);
+				stream_key = QString::fromUtf8(it->stream_key);
+				it->stopping = true;
+			}
 		}
-	}
-
-	QMetaObject::invokeMethod(d, "OnStreamStop", Q_ARG(int, code), Q_ARG(QString, arg_last_error),
-				  Q_ARG(QString, stream_server), Q_ARG(QString, stream_key));
+		d->OnStreamStop(code, arg_last_error, stream_server, stream_key);
+	});
 }
 
 void CanvasDock::DestroyVideo()
@@ -9191,14 +9194,17 @@ bool CanvasDock::HasCtdRelayOutput(bool enabled_only) const
 	return false;
 }
 
-/* CTD: store the own stream encoder's keyframe interval as an explicit value: 2 s when none is set, never 0 (auto)
- * while an output feeds CTD Relay. Before, the 2 s default lived only in the Settings field and at stream start, so a
- * saved 0 or a missing value reached Relay as "auto". */
+/* CTD: while an output feeds CTD Relay, store the own stream encoder's keyframe interval as an explicit value: 2 s
+ * when none is set, never 0 (auto). Before, the 2 s default lived only in the Settings field and at stream start, so a
+ * saved 0 or a missing value reached Relay as "auto". Without a CTD Relay output nothing is written. */
 void CanvasDock::KeepCtdKeyint()
 {
-	if (stream_encoder_settings) {
-		obs_data_set_int(stream_encoder_settings, "keyint_sec",
-				 ctd_stream_keyint_sec(stream_encoder_settings, HasCtdRelayOutput(false)));
+	if (!stream_encoder_settings) {
+		return;
+	}
+	const int keyint = ctd_stream_keyint_sec(stream_encoder_settings, HasCtdRelayOutput(false));
+	if (keyint > 0) {
+		obs_data_set_int(stream_encoder_settings, "keyint_sec", keyint);
 	}
 }
 
@@ -9227,7 +9233,8 @@ std::string CanvasDock::GetStreamVideoEncoderId() const
 }
 
 /* CTD: the keyframe interval (s) the vertical stream uses with "Use main OBS settings": the profile's (Advanced output
- * mode, streamEncoder.json) or 2 s, as GetStreamVideoEncoder applies it */
+ * mode, streamEncoder.json), else 2 s while an output feeds CTD Relay, else 0 (the encoder's default, shown as auto),
+ * as GetStreamVideoEncoder applies it */
 int CanvasDock::GetProfileStreamKeyintSec() const
 {
 	config_t *config = obs_frontend_get_profile_config();
