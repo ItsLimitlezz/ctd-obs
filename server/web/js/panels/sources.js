@@ -1,16 +1,13 @@
 // Sources dock: the items of the scene being edited (Preview in Studio Mode, else Program), top first.
 // Eye and lock buttons, drag to reorder, and a right-click menu like OBS's.
 
-import { filterMenuItems } from './filters.js';
-
 export const panel = {
   id: 'sources',
   title: 'Sources',
   icon: 'sources',
   area: 'dock',
   order: 20,
-  mount(el, ctx) {
-    const { obs, store, ui, t } = ctx;
+  mount(el, { obs, store, ui, t }) {
     const { h } = ui;
     const sourcesScene = () => (store.get('studio') && store.get('preview') ? store.get('preview') : store.get('program'));
     const sceneLabel = h('span', { id: 'sources-scene', class: 'dock-sub' });
@@ -57,8 +54,6 @@ export const panel = {
           { label: t('Move Down'), icon: 'down', disabled: at >= last, onselect: () => moveTo(i, at + 1) },
           { label: t('Move to Top'), disabled: at <= 0, onselect: () => moveTo(i, 0) },
           { label: t('Move to Bottom'), disabled: at >= last, onselect: () => moveTo(i, last) },
-          '-',
-          ...filterMenuItems(ctx, { sourceName: i.sourceName, sourceType: i.isGroup ? 'scene' : 'input' }),
         ];
       },
     });

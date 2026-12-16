@@ -17,9 +17,19 @@
 //
 // Every bit of text from OBS goes in as text, never as HTML.
 
-import * as ui from '../ui/index.js';
+// the ui modules themselves, not ../ui/index.js: that re-exports js/ui/lanes/w2.js, which re-exports this file
+import { h, append } from '../ui/dom.js';
+import { icon } from '../ui/icons.js';
+import { button, iconButton } from '../ui/button.js';
+import { field } from '../ui/form.js';
+import { list } from '../ui/list.js';
+import { openMenu, closeMenu } from '../ui/context-menu.js';
+import { modal, confirm } from '../ui/overlay.js';
+import { toast, attempt } from '../ui/toast.js';
+import { statusPill, badge } from '../ui/badge.js';
+import { empty, skeleton } from '../ui/empty.js';
 
-const { h, icon } = ui;
+const ui = { h, append, icon, button, iconButton, field, list, openMenu, closeMenu, modal, confirm, toast, attempt, statusPill, badge, empty, skeleton };
 const FILTER_EVENTS = [
   'SourceFilterCreated', 'SourceFilterRemoved', 'SourceFilterNameChanged', 'SourceFilterListReindexed',
   'SourceFilterEnableStateChanged', 'SourceFilterSettingsChanged',
@@ -321,6 +331,29 @@ const setClip = (ctx, list) => {
   if (ctx?.store?.set) ctx.store.set(CLIP_KEY, list);
 };
 
+// What the server says about filter kinds (W5's plugin request GetKinds {target:'filter'}): display name and the
+// audio/video/async flags OBS sorts its two lists by. Without it (an older plugin), the table above.
+const kindMeta = new Map(); // kind -> { displayName, audio, video, async, deprecated }
+export function infoOf(kind) {
+  const base = kindInfo(kind);
+  const m = kindMeta.get(kind);
+  if (!m) return base;
+  // OBS: audio filters and async video filters go under Audio/Video Filters; the rest are effects
+  return { ...base, name: m.displayName || base.name, section: m.audio || m.async ? 'av' : 'fx',
+    audio: !!m.audio, video: !!m.video, async: !!m.async, obsolete: !!m.deprecated || base.obsolete };
+}
+async function loadKindMeta(obs) {
+  try {
+    const r = await obs.vendor('GetKinds', { target: 'filter', includeDeprecated: true });
+    if (!Array.isArray(r.kinds)) return false;
+    kindMeta.clear();
+    for (const k of r.kinds) kindMeta.set(k.kind, k);
+    return true;
+  } catch {
+    return false; // no such request on this plugin
+  }
+}
+
 // kinds this server failed to create (a GPU or desktop feature it doesn't have)
 const unavailableKinds = new Set();
 
@@ -334,15 +367,15 @@ function pasteMessage(ctx, { added, skipped }, sourceName) {
   return skipped.length ? `${msg}. ${tr(ctx, 'Skipped (not for this source): {names}', { names: skipped.join(', ') })}` : msg;
 }
 
-async function pasteCore(ctx, { sourceName, sourceType, hasAudio, hasVideo, taken, kinds }) {
+async function pasteCore(ctx, { sourceName, sourceType, hasAudio, hasVideo, isAsync, taken, kinds }) {
   const names = [...taken];
   const skipped = [];
   let added = 0;
   let last = null;
   for (const item of getClip(ctx)) {
-    const info = kindInfo(item.filterKind);
-    // as OBS: audio and async video filters only on inputs with sound / a picture; effects need a picture
-    const fits = info.section === 'av' ? sourceType === 'input' && (info.audio ? hasAudio : hasVideo) : hasVideo;
+    const info = infoOf(item.filterKind);
+    // as OBS: audio filters on inputs with sound, async video filters on async inputs; effects need a picture
+    const fits = info.section === 'av' ? sourceType === 'input' && (info.audio ? hasAudio : hasVideo && isAsync !== false) : hasVideo;
     if (!fits || unavailableKinds.has(item.filterKind) || (kinds.length && !kinds.includes(item.filterKind))) {
       skipped.push(item.filterName);
       continue;
@@ -365,9 +398,16 @@ async function pasteCore(ctx, { sourceName, sourceType, hasAudio, hasVideo, take
 const hasAudioOf = (obs, name) => obs.call('GetInputMute', { inputName: name }).then(() => true, () => false);
 const isNoPicture = (err) => err && (err.code === 602 || err.code === 702 || /video|render/i.test(err.message || ''));
 
-// does a source have sound, a picture? (a scene: a picture; in OBS's Filters it has no sound of its own)
+// does a source have sound, a picture, async video? W5's GetSourceCaps reads OBS's output flags; without it, guess
+// from GetInputMute and a tiny screenshot (isAsync then unknown). A scene: a picture, and no sound in OBS's Filters.
 async function sourceCaps(obs, sourceName, sourceType) {
-  if (sourceType === 'scene') return { hasAudio: false, hasVideo: true };
+  if (sourceType === 'scene') return { hasAudio: false, hasVideo: true, isAsync: false };
+  try {
+    const c = await obs.vendor('GetSourceCaps', { sourceName });
+    if (c && c.ok) return { hasAudio: !!c.audio, hasVideo: !!c.video, isAsync: !!c.async };
+  } catch {
+    // an older plugin
+  }
   const [hasAudio, hasVideo] = await Promise.all([
     hasAudioOf(obs, sourceName),
     obs.call('GetSourceScreenshot', { sourceName, imageFormat: 'jpg', imageWidth: 8 }).then(() => true, (err) => !isNoPicture(err)),
@@ -398,6 +438,7 @@ export async function pasteFilters(ctx, { sourceName, sourceType = 'input' }) {
     ctx.obs.call('GetSourceFilterList', { sourceName }),
     ctx.obs.call('GetSourceFilterKindList').catch(() => ({ sourceFilterKinds: [] })),
   ]);
+  if (!kindMeta.size) await loadKindMeta(ctx.obs);
   return pasteCore(ctx, { sourceName, sourceType: type, ...caps,
     taken: (list.filters || []).map((f) => f.filterName), kinds: kindList.sourceFilterKinds || [] });
 }
@@ -510,8 +551,12 @@ class FiltersWindow {
     window.addEventListener('keydown', this.menuEsc, true);
     this.listen();
     this.updatePasteButton();
-    if (this.sourceType === 'input') this.hasAudio = await hasAudioOf(this.obs, this.sourceName);
-    await Promise.all([this.loadKinds(), this.loadFilters()]);
+    const caps = await sourceCaps(this.obs, this.sourceName, this.sourceType);
+    this.hasAudio = caps.hasAudio;
+    this.hasVideo = caps.hasVideo;
+    this.isAsync = caps.isAsync; // undefined: not known (older plugin)
+    await this.loadKinds(); // first: the lists need to know which kinds this server has
+    await this.loadFilters();
     this.refreshPreview();
     this.timer = setInterval(() => this.refreshPreview(), PREVIEW_MS);
     return this;
@@ -592,6 +637,12 @@ class FiltersWindow {
     clearInterval(this.timer);
     clearTimeout(this.reloadTimer);
     if (current === this) current = null;
+    // the opener's row may have been redrawn while the window was open: put the focus on its new copy
+    setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const name = CSS.escape(this.sourceName);
+      document.querySelector(`#filters-sources li[data-source="${name}"], #sources li[data-source="${name}"], #scenes li[data-scene="${name}"]`)?.focus();
+    }, 200);
   }
 
   // ---------------- data
@@ -606,6 +657,7 @@ class FiltersWindow {
   }
 
   async loadKinds() {
+    await loadKindMeta(this.obs);
     try {
       this.kinds = (await this.obs.call('GetSourceFilterKindList')).sourceFilterKinds || [];
     } catch {
@@ -652,7 +704,7 @@ class FiltersWindow {
   // ---------------- what goes where
 
   sectionOf(f) {
-    return kindInfo(f.filterKind).section;
+    return infoOf(f.filterKind).section;
   }
 
   sectionsShown() {
@@ -663,9 +715,9 @@ class FiltersWindow {
 
   kindsFor(section) {
     return this.kinds
-      .map((kind) => ({ kind, info: kindInfo(kind) }))
+      .map((kind) => ({ kind, info: infoOf(kind) }))
       .filter(({ info }) => !info.obsolete && info.section === section)
-      .filter(({ info }) => (section === 'av' ? (info.audio ? this.hasAudio : this.hasVideo) : true))
+      .filter(({ info }) => (section === 'av' ? (info.audio ? this.hasAudio : this.hasVideo && this.isAsync !== false) : true))
       .sort((a, z) => a.info.name.localeCompare(z.info.name));
   }
 
@@ -696,7 +748,7 @@ class FiltersWindow {
 
   renderRow(f) {
     const t = this.t;
-    const info = kindInfo(f.filterKind);
+    const info = infoOf(f.filterKind);
     const on = !!f.filterEnabled;
     return [
       // on/off: colour + icon + word
@@ -765,7 +817,7 @@ class FiltersWindow {
         text: this.filters.length ? t('Its properties show here.') : t('Use Add filter to put one on this source.') }));
       return;
     }
-    const info = kindInfo(f.filterKind);
+    const info = infoOf(f.filterKind);
     const missing = this.missing(f);
     const formHost = h('div', { class: 'flt-form' });
     // ui.append skips null (replaceChildren would print "null")
@@ -792,11 +844,12 @@ class FiltersWindow {
       return;
     }
     host.replaceChildren(ui.skeleton({ lines: 3 }));
-    const shared = await loadSharedForm();
+    const mount = typeof this.ctx.ui?.mountFilterProperties === 'function' ? this.ctx.ui.mountFilterProperties
+      : (await loadSharedForm())?.mountFilterProperties;
     if (this.closed || f.filterName !== this.selected || !host.isConnected) return;
-    if (shared) {
+    if (mount) {
       try {
-        this.form = await shared.mountFilterProperties(host, this.ctx, this.sourceName, f.filterName);
+        this.form = await mount(host, this.ctx, this.sourceName, f.filterName);
         if (this.closed || f.filterName !== this.selected) this.settleForm();
         return;
       } catch {
@@ -848,10 +901,20 @@ class FiltersWindow {
 
   // ---------------- doing
 
-  select(name, focus = false) {
+  async select(name, focus = false) {
     if (name === this.selected && this.detailFor === name) {
       if (focus) this.focusRow(name);
       return;
+    }
+    // W6's form saves as you go; settle() rejects when OBS refused a value: stay on this filter so it can be fixed
+    if (this.form && this.form.settle) {
+      try {
+        await this.form.settle();
+      } catch {
+        this.renderLists();
+        ui.toast(this.t('Fix the property marked in “{name}” first.', { name: this.detailFor || '' }), 'error');
+        return;
+      }
     }
     this.flushSettings();
     this.selected = name;
@@ -881,7 +944,7 @@ class FiltersWindow {
   // a name for the new filter: OBS's own name for the kind, numbered if taken
   askName(kind) {
     const t = this.t;
-    const info = kindInfo(kind);
+    const info = infoOf(kind);
     return new Promise((resolve) => {
       const input = h('input', { type: 'text', class: 'input flt-new-name', value: uniqueName(t(info.name), this.filters.map((f) => f.filterName)),
         autocomplete: 'off', spellcheck: false, 'data-autofocus': '' });
@@ -914,7 +977,7 @@ class FiltersWindow {
   }
 
   async add(kind) {
-    const info = kindInfo(kind);
+    const info = infoOf(kind);
     const name = await this.askName(kind);
     if (!name || this.closed) return;
     try {
@@ -1118,7 +1181,7 @@ class FiltersWindow {
     if (!getClip(this.ctx).length) return { added: 0, skipped: [] };
     this.flushSettings();
     const r = await pasteCore(this.ctx, {
-      sourceName: this.sourceName, sourceType: this.sourceType, hasAudio: this.hasAudio, hasVideo: this.hasVideo || this.sectionsShown().fx,
+      sourceName: this.sourceName, sourceType: this.sourceType, hasAudio: this.hasAudio, hasVideo: this.hasVideo || this.sectionsShown().fx, isAsync: this.isAsync,
       taken: this.filters.map((f) => f.filterName), kinds: this.kinds,
     });
     if (r.last) this.selected = r.last;
