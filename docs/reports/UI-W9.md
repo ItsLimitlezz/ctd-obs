@@ -46,3 +46,14 @@
   - `run.mjs`: 184 passed, 0 failed.
   - `ux-audit.mjs --strict`: 0 serious or critical issues. The one minor finding was already there before my changes.
 - Still waiting on W1 to add the Sources menu items (`transformMenuItems`) and to set the shared selection when a row is selected.
+
+## Merged (06:09 UTC)
+- PR #73 is merged into `ctd/f7-web`, with CI "CTD OBS Web tests" green on 7189ed6a5.
+- After the merge with the latest `ctd/f7-web`:
+  - Conflicts are resolved. `core/obsws.js` uses W0's `EVENTS_TRANSFORM`, and `fake-obs.mjs` keeps W10's additions alongside mine.
+  - Transform is registered in the nav (`panels/index.js`, with a new `transform` icon).
+  - The "On Program" dot uses `--on-air`.
+- W8's review (OK, nothing blocking):
+  - should-fixes 1 to 3 are done: the shared `btn-primary` instead of the gradient, 44 px switches, and tokens only.
+  - Nice-to-have 4 is still open: keep an "Editing Program (live)" chip visible while Edit live is on, even with a source selected. The status line only says so when nothing is selected. Suggested as a small follow-up.
+- File ownership with W1 (#74) is agreed: W9 owns transform.js, preview-editor.js, geometry.js and scene-transforms.js, and W1's Sources menu imports them.
