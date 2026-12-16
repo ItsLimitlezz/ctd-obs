@@ -28,3 +28,8 @@ void CtdHeadlessStartWatchdog();
 class QWidget;
 /* Shows the main window at startup: minimized in headless mode, as usual otherwise */
 void CtdShowMainWindow(QWidget *window);
+
+/* Quits for SIGTERM in headless mode (UI thread): stops streaming, recording, the replay buffer and the virtual
+ * camera, waits until they have stopped (at most 15 s), saves, and closes the main window as SIGINT does. Stopping
+ * the outputs first matters: a plugin still holding a running output when modules unload can hang the shutdown. */
+void CtdHeadlessQuit();

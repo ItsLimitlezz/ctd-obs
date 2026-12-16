@@ -102,13 +102,22 @@ jobs:
           npx playwright install --with-deps chromium
           node run.mjs --url http://127.0.0.1:8080 --password "$CTD_OBS_PASSWORD"
 
-      - name: Stop cleanly and start again
+      - name: Stop cleanly while recording, and start again
         run: |
+          # a recording left running: docker stop must finish it and quit CTD OBS cleanly
+          "$RUNNER_TEMP/venv/bin/python" server/test/e2e.py \
+            --url http://127.0.0.1:8080 \
+            --recordings-dir "$RUNNER_TEMP/recordings" \
+            --cleanup --leave-recording
           docker stop -t 60 "$CONTAINER"
           code=$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")
           docker logs "$CONTAINER" 2>&1 | tail -n 15
           if [ "$code" != "0" ]; then
             echo "::error::the container exited with $code after docker stop"
+            exit 1
+          fi
+          if docker logs "$CONTAINER" 2>&1 | grep -q "CTD OBS didn't quit"; then
+            echo "::error::CTD OBS didn't quit on SIGTERM and was killed"
             exit 1
           fi
           since=$(date -u +%Y-%m-%dT%H:%M:%SZ)

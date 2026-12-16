@@ -18,6 +18,7 @@
 #include "OBSApp.hpp"
 
 #include <components/Multiview.hpp>
+#include <ctd/ctd-headless.hpp>
 #include <dialogs/LogUploadDialog.hpp>
 #include <plugin-manager/PluginManager.hpp>
 #include <utility/CrashHandler.hpp>
@@ -1954,6 +1955,13 @@ void OBSApp::processSigTerm()
 	::recv(sigTermFileDescriptor[1], &tmp, sizeof(tmp), 0);
 
 	sigTermNotifier->setEnabled(true);
+
+	/* CTD OBS: headless mode (CTD OBS Server, `docker stop`): stop the outputs, wait for them, then close the main
+	 * window as SIGINT does (frontend/ctd/ctd-headless.cpp) */
+	if (CtdHeadless()) {
+		CtdHeadlessQuit();
+		return;
+	}
 
 #ifndef __APPLE__
 	OBSBasic *main = OBSBasic::Get();

@@ -15,11 +15,15 @@
 
 #include "ctd-headless.hpp"
 
+#include <widgets/OBSBasic.hpp>
+
+#include <obs-frontend-api.h>
 #include <util/base.h>
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -175,4 +179,74 @@ void CtdShowMainWindow(QWidget *window)
 	} else {
 		window->show();
 	}
+}
+
+namespace {
+
+constexpr int kQuitPollMs = 200;
+constexpr qint64 kQuitWaitMs = 15000;
+
+bool OutputsActive()
+{
+	return obs_frontend_streaming_active() || obs_frontend_recording_active() ||
+	       obs_frontend_replay_buffer_active() || obs_frontend_virtualcam_active();
+}
+
+} // namespace
+
+void CtdHeadlessQuit()
+{
+	static bool quitting = false;
+	if (quitting) {
+		return;
+	}
+	quitting = true;
+
+	const bool active = OutputsActive();
+	blog(LOG_INFO, "[CTD] headless: quitting (SIGTERM)%s", active ? ", stopping the outputs first" : "");
+	if (obs_frontend_streaming_active()) {
+		obs_frontend_streaming_stop();
+	}
+	if (obs_frontend_recording_active()) {
+		obs_frontend_recording_stop();
+	}
+	if (obs_frontend_replay_buffer_active()) {
+		obs_frontend_replay_buffer_stop();
+	}
+	if (obs_frontend_virtualcam_active()) {
+		obs_frontend_stop_virtualcam();
+	}
+
+	auto close = []() {
+		if (OBSBasic *main = OBSBasic::Get()) {
+			main->saveAll();
+			main->close();
+		} else {
+			qApp->quit();
+		}
+	};
+	if (!active) {
+		close();
+		return;
+	}
+
+	QTimer *timer = new QTimer(qApp);
+	timer->setInterval(kQuitPollMs);
+	QElapsedTimer *waited = new QElapsedTimer();
+	waited->start();
+	QObject::connect(timer, &QTimer::timeout, qApp, [timer, waited, close]() {
+		const bool stillActive = OutputsActive();
+		if (stillActive && waited->elapsed() < kQuitWaitMs) {
+			return;
+		}
+		if (stillActive) {
+			blog(LOG_WARNING, "[CTD] headless: outputs still active after %lld s; quitting anyway",
+			     static_cast<long long>(kQuitWaitMs / 1000));
+		}
+		timer->stop();
+		timer->deleteLater();
+		delete waited;
+		close();
+	});
+	timer->start();
 }

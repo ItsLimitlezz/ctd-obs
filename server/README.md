@@ -27,7 +27,7 @@ public release, and Juan decides when that happens.
 
 ```sh
 mkdir -p recordings
-docker run -d --name ctd-obs \
+docker run -d --name ctd-obs --stop-timeout 40 \
   -v ctd-obs:/config -v "$PWD/recordings":/recordings \
   -p 127.0.0.1:8080:8080 \
   ctd-obs-server
@@ -81,7 +81,7 @@ Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the
 `--ctd-headless` (or `CTD_OBS_HEADLESS=1`; the image sets both): no splash, first-run welcome, setup wizard, update
 check, crash prompt (`--disable-shutdown-check`), stock plugins notice or missing files dialog; the main window starts
 minimized on the virtual screen; and any modal window that still opens is answered within a second (a message box with
-its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: answered "<title>": <text>`. Code:
+its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: answered "<title>": <text>`. A `docker stop` (SIGTERM) quits without asking, stopping any stream or recording cleanly. Code:
 `frontend/ctd/ctd-headless.cpp`.
 
 ## Tests

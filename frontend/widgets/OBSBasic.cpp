@@ -1846,6 +1846,12 @@ bool OBSBasic::isReadyToClose()
 
 bool OBSBasic::shouldPromptForClose()
 {
+	/* CTD OBS: headless mode (CTD OBS Server) quits when the container is stopped (SIGTERM); nobody is there to
+	 * confirm, and outputs still running are stopped cleanly on the way out */
+	if (CtdHeadless()) {
+		return false;
+	}
+
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
 	if (confirmOnExit && outputHandler && outputHandler->Active() && !clearingFailed) {
 		return true;

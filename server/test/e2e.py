@@ -283,6 +283,10 @@ async def run(args: argparse.Namespace) -> None:
         stopped = await obs.request("StopRecord")
         output_path = stopped.get("outputPath", "")
         check(output_path != "", "StopRecord gave no outputPath")
+        deadline = time.monotonic() + 10
+        while (await obs.request("GetRecordStatus")).get("outputActive"):
+            check(time.monotonic() < deadline, "the recording didn't stop in 10 s")
+            await asyncio.sleep(0.25)
         name = os.path.basename(output_path)
         if args.recordings_dir:
             host_path = os.path.join(args.recordings_dir, name)
@@ -303,6 +307,12 @@ async def run(args: argparse.Namespace) -> None:
 
         if args.cleanup:
             await obs.request("RemoveScene", {"sceneName": scene})
+
+        if args.leave_recording:
+            await obs.request("StartRecord")
+            await asyncio.sleep(2)
+            check((await obs.request("GetRecordStatus")).get("outputActive") is True, "the recording didn't start")
+            step("left a recording running (for a stop test)")
     finally:
         await obs.close()
 
@@ -337,6 +347,8 @@ def main() -> int:
     parser.add_argument("--log-file", help="CTD OBS's log file")
     parser.add_argument("--allow-unclean", action="store_true", help="don't fail on an unclean-shutdown warning")
     parser.add_argument("--cleanup", action="store_true", help="remove the test scene at the end")
+    parser.add_argument("--leave-recording", action="store_true",
+                        help="start a recording at the end and leave it running (to test a stop while recording)")
     parser.add_argument("--timeout", type=int, default=180, help="seconds to wait for the server (default 180)")
     args = parser.parse_args()
     if not args.password:
