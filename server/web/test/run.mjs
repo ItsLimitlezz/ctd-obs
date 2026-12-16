@@ -657,6 +657,24 @@ async function supervisedTests(browser) {
     'Relay shell: the pairing banner');
   check(await page.isVisible('#stream-btn') && await page.isVisible('#record-btn'), 'Relay shell: our Start streaming and recording stay');
   check(!(await page.textContent('#pro-topbar')).includes('null'), 'Relay shell: no stray "null" in the header');
+  // 1280 under Relay's header: nothing past the window's right edge (W8)
+  const fit = await page.evaluate(() => ({
+    W: window.innerWidth, sw: document.documentElement.scrollWidth,
+    docks: [...document.querySelectorAll('#docks > .dock, #center .monitor, .pe-toolbar')].map((d) => Math.round(d.getBoundingClientRect().right)),
+  }));
+  check(fit.sw <= fit.W && fit.docks.every((r) => r <= fit.W), `Relay shell: fits at 1280 (scroll ${fit.sw}, right edges ${Math.max(...fit.docks)})`);
+  // under /obs/ our stream control sends to Relay (Lester): Relay's header pill says when the show is on air
+  check((await page.textContent('#stream-btn')) === 'Send to Relay', 'Relay shell: "Send to Relay"');
+  await page.click('#stream-btn');
+  check(await until(async () => (await page.textContent('.modal.confirm .modal-title').catch(() => '')) === 'Send to Relay?'), 'Relay shell: confirm "Send to Relay?"');
+  await answer(page, true);
+  check(await until(() => fake.state.streaming), 'Relay shell: sending starts');
+  check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('SENDING')), 'Relay shell: our chip says SENDING, not LIVE');
+  check(await until(async () => (await page.textContent('#stream-btn')) === 'Stop sending'), 'Relay shell: "Stop sending"');
+  await page.click('#stream-btn');
+  check(await until(async () => (await page.textContent('.modal.confirm').catch(() => '')).includes('Hold to stop sending')), 'Relay shell: "Hold to stop sending"');
+  await answer(page, true);
+  check(await until(() => !fake.state.streaming), 'Relay shell: sending stops');
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
   check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');
