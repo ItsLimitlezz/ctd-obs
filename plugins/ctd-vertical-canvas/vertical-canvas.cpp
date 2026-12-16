@@ -563,6 +563,30 @@ static void ctd_vertical_use_profile_encoder(void *data, calldata_t *cd)
 	calldata_set_string(cd, "error", error.c_str());
 }
 
+/* CTD: void ctd_vertical_reload_scenes(out bool success, out string error)
+ * Re-reads the vertical canvas's scenes into its Scenes list, its scene picker and its per-scene hotkeys, as after a
+ * scene collection change. For scenes another plugin made on this canvas while CTD OBS runs (the CTD plugin's
+ * first-run collection in supervised mode); the canvas's program and outputs don't change. Runs on the UI thread. */
+static void ctd_vertical_reload_scenes(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	bool success = false;
+	std::string error;
+	ctd_run_on_ui_thread([&] {
+		CanvasDock *dock = ctd_vertical_dock();
+		if (!dock) {
+			error = "no vertical canvas";
+			return;
+		}
+		dock->LoadScenes();
+		success = true;
+	});
+	if (success)
+		blog(LOG_INFO, "[CTD] vertical: scenes reloaded");
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
 static void add_chapter(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(data);
@@ -940,6 +964,8 @@ bool obs_module_load(void)
 			 ctd_vertical_get_output, nullptr);
 	proc_handler_add(ph, "void ctd_vertical_use_profile_encoder(out bool success, out string error)",
 			 ctd_vertical_use_profile_encoder, nullptr);
+	proc_handler_add(ph, "void ctd_vertical_reload_scenes(out bool success, out string error)",
+			 ctd_vertical_reload_scenes, nullptr);
 
 	return true;
 }
@@ -7416,7 +7442,16 @@ void CanvasDock::LoadScenes()
 {
 	clearing = false;
 	switching = false;
-	for (uint32_t i = MAX_CHANNELS - 1; i > 0; i--) {
+	/* CTD: LoadScenes also runs on a live canvas (the Settings dialog, ctd_vertical_reload_scenes). Don't give the
+	 * audio wrapper a second output channel (its audio would be mixed twice), and don't connect the rename signals
+	 * twice. */
+	bool audio_set = false;
+	for (uint32_t i = MAX_CHANNELS - 1; i > 0 && !audio_set; i--) {
+		auto s = obs_get_output_source(i);
+		audio_set = s && s == transitionAudioWrapper;
+		obs_source_release(s);
+	}
+	for (uint32_t i = MAX_CHANNELS - 1; i > 0 && !audio_set; i--) {
 		auto s = obs_get_output_source(i);
 		if (s == nullptr) {
 			obs_set_output_source(i, transitionAudioWrapper);
@@ -7424,6 +7459,7 @@ void CanvasDock::LoadScenes()
 		}
 		obs_source_release(s);
 	}
+	DisconnectSceneRenames();
 	if (scenesCombo) {
 		scenesCombo->clear();
 	}
