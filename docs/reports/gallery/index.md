@@ -59,3 +59,15 @@ Captured from relay-pro branch `r6-server-obs-ui` on a local dev Relay with thro
 | Settings › OBS: CTD OBS on this server (running) | ![](relay/relay-settings-obs-sending-desktop.png) | ![](relay/relay-settings-obs-sending-phone.png) |
 | Settings › OBS: stopped | ![](relay/relay-settings-obs-stopped-desktop.png) | ![](relay/relay-settings-obs-stopped-phone.png) |
 | Turning it off while it's sending asks first | ![](relay/relay-confirm-off-desktop.png) | ![](relay/relay-confirm-off-phone.png) |
+
+## CTD OBS inside Relay Pro Max (`/obs/`, ctd-obs #96)
+
+Under Relay Pro Max, CTD OBS Web wears **Relay Pro's header, menu and look** (Lester's call): one product, with "CTD OBS" as a menu item. CTD OBS's own bar stays under the header with its live controls. Here, its button reads **"Send to Relay"**, and its chip reads **SENDING**: Relay's LIVE pill means the show is on air to platforms, and going live is Relay's button. The standalone page (above) keeps its own look and "Start streaming".
+
+Captured from ctd-obs #96 (e47383e, W8 OK) with the test's mocked Relay shell. Scene names are made up, and the pairing code is masked (••••). 1440×900 and 390×844 @2x.
+
+| Screen | Image |
+|---|---|
+| `/obs/` under Relay Pro, Night (most operators) | ![](obs/obs-under-relay-night-desktop.png) |
+| `/obs/` under Relay Pro, Paper (light) | ![](obs/obs-under-relay-paper-desktop.png) |
+| `/obs/` on a phone (Paper) | ![](obs/obs-under-relay-phone.png) |
