@@ -51,13 +51,14 @@ export default ({ state: st, emit }) => {
         hooks: { ...hooks, sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
       });
     },
-    GetKinds: (d) => (d.target === 'encoder'
+    // W4 answers for encoders and the rtmp_common service only; every other target goes on to the lane that owns it
+    GetKinds: (d, next) => (d.target === 'encoder'
       ? ok({ kinds: [
         { kind: 'obs_x264', displayName: 'x264', deprecated: false, codec: 'h264', type: 'video' },
         { kind: 'ffmpeg_aac', displayName: 'FFmpeg AAC', deprecated: false, codec: 'aac', type: 'audio' },
       ] })
-      : ok({ kinds: [] })),
-    GetPropertiesSchema: (d) => {
+      : next(d)),
+    GetPropertiesSchema: (d, next) => {
       if (d.target === 'service' && d.kind === 'rtmp_common') {
         const service = (d.settings && d.settings.service) || 'Twitch';
         const servers = SERVICES[service] || [];
@@ -74,16 +75,16 @@ export default ({ state: st, emit }) => {
         });
       }
       const which = d.target === 'encoder' && encoderFor(d);
-      if (!which) return refuse('no such object');
+      if (!which) return next(d);
       const e = st.encoders[which];
       return ok({ target: 'encoder', kind: e.encoderId, name: which, deferUpdate: true, properties: X264_SCHEMA(), settings: { ...e.settings }, defaults: { rate_control: 'CBR', bitrate: 2500, keyint_sec: 0, preset: 'veryfast' }, maskedKeys: [] });
     },
-    SetPropertiesSettings: (d) => {
+    SetPropertiesSettings: (d, next) => {
       const which = d.target === 'encoder' && encoderFor(d);
-      if (!which) return refuse('no such object');
+      if (!which) return next(d);
       if (outputsActive()) return refuse('the output is active');
       Object.assign(st.encoders[which].settings, d.settings || {});
-      return w4.GetPropertiesSchema(d);
+      return w4.GetPropertiesSchema(d, next);
     },
     RenameProfile: (d) => {
       if (outputsActive()) return refuse(LIVE_ERR);
@@ -166,9 +167,9 @@ export default ({ state: st, emit }) => {
     },
   };
   // an older plugin answers "No such vendor request"
-  const vendor = Object.fromEntries(Object.entries(w4).map(([name, fn]) => [name, (d) => {
+  const vendor = Object.fromEntries(Object.entries(w4).map(([name, fn]) => [name, (d, api, next) => {
     if (!st.w4vendor) throw [100, 'No such vendor request'];
-    return fn(d);
+    return fn(d, next);
   }]));
 
   return {
