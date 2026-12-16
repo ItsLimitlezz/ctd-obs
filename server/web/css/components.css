@@ -661,7 +661,7 @@
   border-color: var(--border-control);
 }
 .on-air .pill-program {
-  --pill-fg: var(--on-air);
+  --pill-fg: var(--on-air-text);
   border-color: var(--on-air);
 }
 /* status not known (connection lost): never show a stale LIVE/REC as current */

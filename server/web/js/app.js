@@ -15,6 +15,7 @@ import { installTooltips } from './ui/tooltip.js';
 import { panels } from './panels/index.js';
 import { mountShell } from './shell/shell.js';
 import { mountTopbar } from './shell/topbar.js';
+import { mountRelayShell } from './shell/relay-shell.js';
 
 const store = createStore({ connection: 'offline', signedIn: false, supervised: false, studio: false, program: '', preview: '', scenes: [] });
 const connection = createConnection(store);
@@ -47,6 +48,13 @@ store.on('connection', syncBanner);
 store.on('signedIn', syncBanner);
 // supervised (inside Relay Pro Max): a way back to CTD Relay, which serves this page under /obs/
 store.on('supervised', (s) => (document.getElementById('relay-back').hidden = !s));
+// supervised: wear Relay Pro's header and look when Relay answers GET /api/pro/shell (else keep ours)
+let relayShellAsked = false;
+store.on('supervised', (s) => {
+  if (!s || relayShellAsked) return;
+  relayShellAsked = true;
+  mountRelayShell({ ui }).then((on) => store.set('relayShell', on));
+});
 
 shell = mountShell({ panels, obs, store });
 mountTopbar({ obs, store, auth, help: () => shell.showHelp() });

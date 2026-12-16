@@ -4,7 +4,7 @@
 import * as ui from '../ui/index.js';
 import { t } from '../core/i18n.js';
 import { timecode, fmtBytes } from '../core/format.js';
-import { toggleStream, toggleRecord } from '../core/outputs.js';
+import { toggleStream, toggleRecord, streamWords } from '../core/outputs.js';
 
 const $ = (id) => document.getElementById(id);
 const { h } = ui;
@@ -42,21 +42,25 @@ export function mountTopbar({ obs, store, auth, help }) {
     // connection lost: what we last knew may be stale, so say "unknown" instead of counting on
     if (store.get('connection') !== 'connected' && store.get('signedIn')) {
       onair.replaceChildren(...[
-        s.active ? ui.statusPill('unknown', `${t('LIVE')} ?`, { id: 'live-pill', 'data-tip': t('Status unknown: reconnecting') }) : null,
+        s.active ? ui.statusPill('unknown', `${streamWords(store, t).chip} ?`, { id: 'live-pill', 'data-tip': t('Status unknown: reconnecting') }) : null,
         r.active ? ui.statusPill('unknown', `${t('REC')} ?`, { id: 'rec-pill', 'data-tip': t('Status unknown: reconnecting') }) : null,
       ].filter(Boolean));
       return;
     }
     onair.replaceChildren(...[
-      s.active ? ui.statusPill(s.reconnecting ? 'warn' : 'live', s.reconnecting ? t('RECONNECTING') : `${t('LIVE')} ${timecode(s.timecode)}`, { id: 'live-pill' }) : null,
+      s.active ? ui.statusPill(s.reconnecting ? 'warn' : 'live', s.reconnecting ? t('RECONNECTING') : `${streamWords(store, t).chip} ${timecode(s.timecode)}`, { id: 'live-pill' }) : null,
       r.active ? ui.statusPill(r.paused ? 'paused' : 'rec', `${r.paused ? t('PAUSED') : t('REC')} ${timecode(r.timecode)}`, { id: 'rec-pill', 'data-tip': fmtBytes(r.bytes) }) : null,
     ].filter(Boolean));
   };
   store.on('connection', () => renderOnair());
-  store.on('stream', (s) => {
-    stream.set(s.active ? t('Stop streaming') : t('Start streaming'), s.active);
+  const renderStream = () => {
+    const s = store.get('stream') || {};
+    const w = streamWords(store, t);
+    stream.set(s.active ? w.stop : w.start, s.active);
     renderOnair();
-  });
+  };
+  store.on('stream', renderStream);
+  store.on('supervised', renderStream, { now: false });
   store.on('record', (r) => {
     record.set(r.active ? t('Stop recording') : t('Start recording'), r.active);
     renderOnair();

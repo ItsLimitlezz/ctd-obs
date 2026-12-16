@@ -1,0 +1,589 @@
+/* Relay Pro's look for CTD OBS Web in supervised mode (js/shell/relay-shell.js adds html.relay-shell when
+   Relay answers GET /api/pro/shell). Standalone CTD OBS Web never gets the class, so nothing here applies.
+   Values are Relay's design tokens (Relay-Pro relay/web/src/styles.css :root): Night by default, Paper when
+   the system is light. Relay serves its fonts at its origin's root (/fonts/…), the same origin as /obs/.
+   Program semantics stay ours: PROGRAM neutral until on air, magenta on air, red REC, green Preview. */
+
+@font-face {
+  font-family: 'Space Mono';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/SpaceMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Space Mono';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/SpaceMono-Bold.woff2') format('woff2');
+}
+
+/* ---- tokens: Relay's names are ours already; these are Relay's values and type ---- */
+html.relay-shell {
+  --font-body: 'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-num: 'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --border-control: #566c78; /* Relay's --input-border */
+  --pro-bar-h: 56px;
+  --pro-nav-h: 40px;
+  --pro-topbar-h: calc(var(--pro-bar-h) + var(--pro-nav-h));
+  --pro-gutter: 16px;
+  --pro-profile-color: transparent;
+  --chrome-h: calc(var(--topbar-h) + var(--pro-topbar-h));
+}
+@media (prefers-color-scheme: light) {
+  /* Paper: cyan and magenta keep their fills; as text they darken */
+  html.relay-shell {
+    color-scheme: light;
+    --bg: #f2fbff;
+    --bg-elev: #ffffff;
+    --bg-elev-2: #e3eef3;
+    --bg-hover: #dbe8ee;
+    --border: #cfdbe2;
+    --border-strong: #788a95;
+    --border-control: #788a95;
+    --text: #04070c;
+    --text-muted: #4f6470;
+    --text-faint: #5d717c;
+    --accent-soft: #d4f8ff;
+    /* Relay keeps cyan fills bright on Paper and darkens cyan as text (its --accent-text). Our --accent is
+       text, focus rings and borders, so on Paper it takes the text value; the bright fill is --accent-fill. */
+    --accent: #00708a;
+    --accent-text: #00708a;
+    --accent-fill: #39e7ff;
+    --success: #0f7536; /* a shade under Relay's #12823e so green text on a green tint stays >= 4.5:1 */
+    --warn: #9a5b00;
+    --danger: #c8102e;
+    --danger-soft: rgb(200 16 46 / 8%);
+    /* on air: the fill stays Relay's magenta (dark text on it); as text it darkens (Relay's --live on Paper) */
+    --on-air-text: #b8007f;
+    --rec: #c8102e;
+    --color-surface-4: #cfe0e8;
+    --color-overlay: rgb(4 7 12 / 40%);
+    --color-text-on-accent: #ffffff;
+    --color-live-soft: rgb(184 0 127 / 8%);
+    --color-rec-soft: rgb(200 16 46 / 8%);
+    --color-preview-soft: rgb(18 130 62 / 10%);
+    --color-warn-soft: rgb(214 140 20 / 14%);
+    --color-info: #00708a;
+    --color-accent: #00708a;
+    --screen-bg: #000000;
+  }
+}
+@media (max-width: 1100px) {
+  html.relay-shell {
+    --pro-nav-h: 0px;
+  }
+}
+
+/* ---- the page under Relay's header: our grid and stripe are Relay's plain ground; our bar slims down ---- */
+html.relay-shell body {
+  background-image: none;
+}
+html.relay-shell body::before,
+html.relay-shell .topbar .brand,
+html.relay-shell #relay-back {
+  display: none;
+}
+html.relay-shell .topbar {
+  top: var(--pro-topbar-h);
+  height: 48px;
+}
+html.relay-shell {
+  --topbar-h: 48px;
+}
+html.relay-shell .app {
+  height: calc(100dvh - var(--chrome-h));
+}
+html.relay-shell .banner {
+  top: var(--chrome-h);
+}
+
+/* ---- Relay's header ---- */
+.pro-topbar {
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--z-topbar) + 1);
+  display: flex;
+  flex-direction: column;
+  height: var(--pro-topbar-h);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font: 13.5px/1.55 var(--font-body);
+  box-shadow: inset 0 -2px 0 var(--pro-profile-color);
+}
+.pro-topbar [hidden] {
+  display: none;
+}
+.pro-topbar a {
+  text-decoration: none;
+  color: inherit;
+}
+.pro-topbar button {
+  font: inherit;
+  color: inherit;
+}
+.pro-topbar :focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.pro-topbar-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 0 0;
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 var(--pro-gutter);
+  min-height: 0;
+}
+.pro-spacer {
+  flex: 1;
+}
+.pro-muted {
+  color: var(--text-muted);
+}
+.pro-small {
+  font-size: 0.85rem;
+}
+.pro-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pro-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  margin-right: var(--space-3);
+  font-family: var(--font-display);
+  font-weight: var(--weight-bold);
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pro-brand img {
+  display: block;
+  width: 26px;
+  height: 26px;
+}
+.pro-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--touch);
+  height: var(--touch);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.pro-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.pro-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--touch);
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-weight: var(--weight-bold);
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pro-btn:hover {
+  background: var(--bg-hover);
+}
+.pro-btn.pro-btn-primary {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  box-shadow: 4px 4px 0 0 var(--magenta);
+}
+
+/* the menu row */
+.pro-nav {
+  flex: none;
+  height: var(--pro-nav-h);
+  border-top: 1px solid var(--border);
+}
+.pro-nav-inner {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 var(--pro-gutter);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pro-nav-link {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-weight: var(--weight-bold);
+  font-size: 0.7rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pro-topbar .pro-nav-link {
+  color: var(--text-muted);
+}
+.pro-topbar .pro-nav-link:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.pro-topbar .pro-nav-link[aria-current='page'] {
+  color: var(--color-accent);
+  background: var(--accent-soft);
+}
+.pro-topbar .pro-nav-link:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.pro-nav-toggle,
+.pro-nav-mobile-footer {
+  display: none;
+}
+
+/* the account and profile menus */
+.pro-user-menu,
+.pro-profile-switcher {
+  position: relative;
+  flex: none;
+}
+.pro-profile-switcher {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.pro-user-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--touch);
+  padding: 0 8px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: none;
+  cursor: pointer;
+}
+.pro-user-button:hover,
+.pro-user-button[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+.pro-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--weight-bold);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+}
+.pro-user-name {
+  max-width: 140px;
+  font-size: 0.9rem;
+}
+.pro-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: var(--z-menu);
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-3);
+}
+.pro-menu-header {
+  padding: 8px 10px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.pro-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+.pro-menu-item:hover {
+  background: var(--bg-hover);
+}
+.pro-menu-item.is-danger {
+  color: var(--danger);
+}
+.pro-menu-note {
+  padding: 8px 10px;
+}
+.pro-profile-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 220px;
+  min-width: 0;
+  height: var(--touch);
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.pro-profile-button:hover,
+.pro-profile-button[aria-expanded='true'] {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.pro-profile-menu {
+  left: 0;
+  right: auto;
+  min-width: 260px;
+  max-width: min(340px, calc(100vw - 2 * var(--pro-gutter)));
+  max-height: calc(100dvh - var(--pro-topbar-h) - 16px);
+  overflow-y: auto;
+}
+.pro-profile-menu-live {
+  margin-top: 4px;
+  color: var(--on-air-text);
+  font-size: 0.85rem;
+  font-weight: var(--weight-bold);
+}
+.pro-profile-menu-item.is-current {
+  background: var(--accent-soft);
+}
+.pro-profile-menu-name {
+  flex: 1;
+}
+.pro-profile-menu-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--pro-tone);
+  font-size: 0.75rem;
+  font-weight: var(--weight-bold);
+}
+.pro-profile-menu-test {
+  display: inline-flex;
+  color: var(--warn);
+}
+.pro-profile-menu-check {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  color: var(--color-accent);
+}
+.pro-profile-menu-manage {
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+/* dots and live pills (on air is magenta, as in our page) */
+.pro-tone-neutral {
+  --pro-tone: var(--text-muted);
+}
+.pro-tone-warn {
+  --pro-tone: var(--warn);
+}
+.pro-tone-live {
+  --pro-tone: var(--on-air-text);
+}
+.pro-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pro-tone, var(--text-muted));
+}
+.pro-dot-pulse {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.pro-profile-dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.pro-profile-dot.is-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--text-faint);
+}
+.pro-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.pro-topbar .pro-live-pill {
+  color: var(--text-muted);
+}
+.pro-topbar .pro-live-pill.is-live {
+  border-color: var(--on-air);
+  background: var(--on-air);
+  color: var(--accent-fg);
+}
+.pro-live-pill.is-live .pro-dot {
+  background: var(--accent-fg);
+}
+.pro-topbar .pro-live-pill.is-warn {
+  color: var(--warn);
+}
+.pro-topbar .pro-live-pill.is-test {
+  color: var(--warn);
+  background: var(--color-warn-soft);
+}
+.pro-live-elapsed {
+  font-variant-numeric: tabular-nums;
+}
+.pro-topbar .pro-live-pill.is-live .pro-live-elapsed {
+  color: var(--accent-fg);
+}
+
+/* the pairing banner and Relay's footer */
+.pro-banners {
+  padding: var(--space-2) var(--pro-gutter) 0;
+  font: 13.5px/1.55 var(--font-body);
+}
+.pro-pairing-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.pro-pairing-banner-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pro-app-footer {
+  padding: 12px var(--pro-gutter) 20px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font: 0.85rem/1.55 var(--font-body);
+  text-align: center;
+}
+
+/* narrow screens: the menu behind its button, as in Relay */
+@media (max-width: 1100px) {
+  .pro-nav-toggle {
+    display: inline-flex;
+  }
+  .pro-nav {
+    display: none;
+    position: fixed;
+    top: var(--pro-bar-h);
+    left: 0;
+    right: 0;
+    height: auto;
+    max-height: calc(100dvh - var(--pro-bar-h));
+    overflow-y: auto;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elev);
+    box-shadow: var(--shadow-3);
+  }
+  .pro-nav.is-open {
+    display: block;
+  }
+  .pro-nav-inner {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    padding: 8px var(--pro-gutter) 16px;
+    overflow-x: visible;
+  }
+  .pro-nav-link {
+    height: 46px;
+    font-size: 1rem;
+  }
+  .pro-nav-mobile-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  .pro-user-name {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .pro-brand-text {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  /* as Relay: the brand gives way to the profile switcher */
+  .pro-brand {
+    display: none;
+  }
+  .pro-profile-button {
+    padding: 0 6px 0 9px;
+  }
+}
+@media (max-width: 720px) {
+  .pro-profile-button {
+    max-width: 130px;
+  }
+  .pro-live-summary-word {
+    display: none;
+  }
+  html.relay-shell .topbar {
+    top: var(--pro-topbar-h);
+  }
+}
