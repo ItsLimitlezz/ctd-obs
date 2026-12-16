@@ -210,3 +210,25 @@ test('writable drops read-only fields and keeps bounds legal', () => {
   const w = g.writable(T({ width: 5, height: 5, boundsWidth: 0 }));
   assert.equal(w.sourceWidth, undefined); assert.equal(w.width, undefined); assert.equal(w.boundsWidth, 1);
 });
+
+test('groups: a source inside maps through the group onto the canvas, and back', () => {
+  // a 1000×500 group at (100, 100), scaled ×0.5
+  const grp = T({ positionX: 100, positionY: 100, scaleX: 0.5, scaleY: 0.5, sourceWidth: 1000, sourceHeight: 500 });
+  const p = g.groupToCanvas(grp, 200, 100);
+  near(p.x, 200); near(p.y, 150);
+  const back = g.canvasToGroup(grp, p.x, p.y);
+  near(back.x, 200); near(back.y, 100);
+  // rotated 90°: group x runs down the canvas
+  const rot = T({ positionX: 500, positionY: 100, rotation: 90, sourceWidth: 1000, sourceHeight: 500 });
+  const q = g.groupToCanvas(rot, 100, 0);
+  near(q.x, 500); near(q.y, 200);
+  const d = g.deltaInGroup(grp, 10, -20);
+  near(d.x, 20); near(d.y, -40);
+  const r = g.deltaInGroup(rot, 0, 30);
+  near(r.x, 30); near(r.y, 0, 1e-9);
+});
+
+test('groups: boxOfPoints', () => {
+  const b = g.boxOfPoints([{ x: 3, y: 9 }, { x: -1, y: 4 }, { x: 7, y: 5 }]);
+  assert.equal(b.left, -1); assert.equal(b.right, 7); assert.equal(b.top, 4); assert.equal(b.bottom, 9); assert.equal(b.cx, 3);
+});
