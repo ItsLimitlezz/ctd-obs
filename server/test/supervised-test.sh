@@ -165,15 +165,13 @@ say "configuration error: exit 78"
 
 # A crash while stopping counts as a crash: a stand-in for OBS that aborts on SIGTERM makes the launcher exit 134
 # (128 + SIGABRT), not 0, and say so in a JSON line
-cat >"$work/abort-on-term.sh" <<'FAKE'
+# written through the image as the test's user (the test folder belongs to RUN_UID when it is set)
+docker run --rm -i -v "$work:/data" --user "$user" --entrypoint sh "$image" \
+	-c 'cat >/data/abort-on-term.sh && chmod 0755 /data/abort-on-term.sh' <<'FAKE'
 #!/bin/sh
 trap 'trap - TERM; ulimit -c 0; kill -ABRT $$' TERM
 while :; do sleep 0.2; done
 FAKE
-chmod 0755 "$work/abort-on-term.sh"
-if [ -n "$run_uid" ]; then
-	docker run --rm -v "$work:/data" --user 0 --entrypoint chown "$image" "$user" /data/abort-on-term.sh
-fi
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --name "$name" "${run_args[@]}" \
 	-e CTD_OBS_DATA_DIR=/data/obs \
