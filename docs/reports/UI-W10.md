@@ -1,6 +1,6 @@
 # UI-W10: CTD panels (2026-12-16)
 
-Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (the panels, ported onto W0's shell), #77 (W8 review fixes) and #84 (own-files layout, Outputs to Relay panel, shared primary buttons) are all in `ctd/f7-web`, each with W8 OK and green CI.
+Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (the panels, ported onto W0's shell), #77 (W8 review fixes), #84 (own-files layout, Outputs to Relay panel, shared primary buttons) and #100 (GetSupervisedState checks, one look for "Sending") are all merged, each with W8 OK and green CI. `ctd/f7-web` has since been folded into `ctd/main`.
 
 ## Delivered
 - `js/panels/relay.js`
@@ -52,6 +52,12 @@ Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (t
   - panels registered in `js/panels/lanes/w10.js`;
   - `run.mjs` untouched.
 - Tests at merge: `w10.mjs` 99/99, `run.mjs` 342/342, web-server 16/16. W0 and W8 approved.
+
+## #100 (merged into ctd/main)
+- W0's #99 shows the plugin's `GetSupervisedState` in Outputs to Relay. I reviewed it.
+- #100 adds the W10 checks: Sending, stopped by a person, error with its reason, not set up, and the fallback with no answer.
+- #100 also makes the fallback say "Sending" with the magenta live pill, so the same state looks the same either way.
+- Tests at merge: `w10.mjs` 105/105, `run.mjs` 1118/1118, web-server 18/18. W8 approved. The first image build failed on an Ubuntu mirror mid-sync and passed on one re-run.
 
 ## Open points
 1. **W6:** the shared properties form must accept kind `output` (`vertical_canvas_stream`) before the vertical Encoder settings button appears.
