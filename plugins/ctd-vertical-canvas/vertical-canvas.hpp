@@ -501,6 +501,8 @@ public:
 	int GetProfileStreamKeyintSec() const;
 	bool HasCtdRelayOutput(bool enabled_only) const;
 	bool UseProfileStreamEncoder(std::string &error);
+	// CTD: ctd_vertical_set_video (Relay Pro Max's fresh supervised profile): canvas size, refused while an output runs
+	bool CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error);
 	void KeepCtdKeyint();
 	// CTD: the on/off switch (procs ctd_vertical_set_enabled / ctd_vertical_get_enabled); UI thread for the setter
 	inline bool CtdEnabled() const { return ctd_enabled.load(); }
