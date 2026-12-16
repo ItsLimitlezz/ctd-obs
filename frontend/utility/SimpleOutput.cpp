@@ -1,5 +1,7 @@
 #include "SimpleOutput.hpp"
 
+#include <ctd/ctd-relay.hpp>
+
 #include <utility/audio-encoders.hpp>
 #include <utility/StartMultiTrackVideoStreamingGuard.hpp>
 #include <widgets/OBSBasic.hpp>
@@ -327,8 +329,12 @@ void SimpleOutput::Update()
 
 	obs_data_set_string(videoSettings, "rate_control", "CBR");
 	obs_data_set_int(videoSettings, "bitrate", videoBitrate);
-	/* CTD OBS: CTD Relay and the platforms it sends to want a keyframe every 2 s */
-	obs_data_set_int(videoSettings, "keyint_sec", 2);
+	/* CTD OBS: CTD Relay and the platforms it sends to want a keyframe every 2 s. Only when the stream goes to CTD
+	 * Relay or CTD OBS is paired with it; otherwise the encoder's own default, as in OBS Studio. A recording that uses
+	 * the stream encoder ("Same as stream") follows the stream. */
+	if (CtdStreamFeedsRelay(main->GetService())) {
+		obs_data_set_int(videoSettings, "keyint_sec", 2);
+	}
 
 	if (advanced) {
 		obs_data_set_string(videoSettings, "x264opts", custom);
