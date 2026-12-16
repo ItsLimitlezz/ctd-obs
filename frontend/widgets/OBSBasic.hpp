@@ -457,6 +457,9 @@ private:
 
 	/* CTD OBS: the docks of CTD OBS's built-in modules are laid out like OBS's own */
 	bool ctdDocksFreshLayout = false;
+	/* CTD OBS F8: the active profile was just created clean, so it gets Apple's hardware encoder (Apple Silicon) */
+	bool ctdNewProfile = false;
+	void CTDApplyNewProfileEncoders();
 	static bool IsCtdBuiltInDock(const QString &name);
 	QDockWidget *FindExtraDock(const char *name) const;
 	void ResetCtdDocks();
