@@ -5,7 +5,7 @@ const isCtd = (o) => /ctd|vertical|landscape/i.test(o.outputName) || /ctd/i.test
 
 function stateOf(o, st) {
   if (st && st.outputReconnecting) return { cls: 'warn', icon: '↻', text: 'RECONNECTING' };
-  if (o.outputActive) return { cls: 'live', icon: '●', text: 'ACTIVE' };
+  if (o.outputActive || (st && st.outputActive)) return { cls: 'live', icon: '●', text: 'ACTIVE' };
   return { cls: 'off', icon: '○', text: 'IDLE' };
 }
 
@@ -28,7 +28,7 @@ export const panel = {
     const card = (o, st) => {
       const state = stateOf(o, st);
       const size = o.outputWidth && o.outputHeight ? `${o.outputWidth}×${o.outputHeight}` : '';
-      const bits = [size, o.outputKind || '', st && o.outputActive ? `${fmt.timecode(st.outputTimecode)}` : '', st && o.outputActive ? `${st.outputSkippedFrames || 0} dropped` : '']
+      const bits = [size, o.outputKind || '', st && st.outputActive ? `${fmt.timecode(st.outputTimecode)}` : '', st && st.outputActive ? `${st.outputSkippedFrames || 0} dropped` : '']
         .filter(Boolean);
       return h('li', { class: `w7-output ${state.cls}`, 'data-output': o.outputName },
         h('span', { class: 'w7-output-name' }, o.outputName),
@@ -38,7 +38,7 @@ export const panel = {
 
     async function load() {
       const { outputs = [] } = await obs.call('GetOutputList');
-      const full = await Promise.all(outputs.map(async (o) => [o, o.outputActive ? await obs.call('GetOutputStatus', { outputName: o.outputName }).catch(() => null) : null]));
+      const full = await Promise.all(outputs.map(async (o) => [o, await obs.call('GetOutputStatus', { outputName: o.outputName }).catch(() => null)]));
       const ctd = full.filter(([o]) => isCtd(o));
       const other = full.filter(([o]) => !isCtd(o));
       ctdList.replaceChildren(...ctd.map(([o, st]) => card(o, st)));

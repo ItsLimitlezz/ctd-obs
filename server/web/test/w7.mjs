@@ -121,7 +121,7 @@ try {
   check(Math.abs(rb - wBefore) < 1, 'Stream and Record buttons are the same fixed width');
   check(await page.$eval(`${C} [data-stat=bitrate]`, (e) => getComputedStyle(e).fontFamily.includes('Space Mono')), 'numbers are in Space Mono');
   check(await until(async () => /kb\/s|Mb\/s/.test(await page.textContent(`${C} [data-stat=bitrate]`)) && !(await page.textContent(`${C} [data-stat=bitrate]`)).startsWith('0 '), 6000), 'bitrate shown from bytes sent');
-  fake.state.dropped = 3;
+  fake.state.dropped = 30;
   fake.state.congestion = 0.5;
   check(await until(async () => (await page.textContent(`${C} [data-stat=dropped]`)).startsWith('2.0%')), 'dropped frames % shown');
   check(await until(async () => (await page.textContent(`${C} [data-stat=congestion]`)).startsWith('Medium')), 'congestion in words');
@@ -325,6 +325,8 @@ try {
   check(await until(async () => await page.isHidden(`${T} [data-role=tbar]`)), 'no T-bar once Studio Mode is off');
 
   // ============================================================ Stats
+  fake.state.verticalStream = 'stopped';
+  fake.state.dropped = undefined;
   await openNav(page, 'stats');
   const ST = '#drawer-stats';
   check(await until(async () => (await page.textContent(`${ST} [data-stat=cpu]`)) === '12.5%'), 'stats: CPU');
@@ -336,22 +338,25 @@ try {
   check((await page.textContent(`${ST} [data-stat=missed]`)).startsWith('3 / 1000'), 'stats: missed frames (render lag)');
   check((await page.textContent(`${ST} [data-row=cpu] .w7-flag`)).includes('OK'), 'stats: a status word beside the number');
   check(await until(async () => (await page.textContent(`${ST} [data-stat=network]`)) === 'Not streaming'), 'stats: network drops when not streaming');
-  check((await page.$$(`${ST} [data-output]`)).length === 4, 'stats: every output listed');
+  check((await page.$$(`${ST} [data-output]`)).length === 2, 'stats: every output listed');
   fake.state.streaming = true;
-  check(await until(async () => (await page.textContent(`${ST} [data-stat=network]`)).includes('/ 150'), 6000), 'stats: network drops while streaming');
-  check(await until(async () => /kb\/s|Mb\/s/.test(await page.textContent(`${ST} [data-output=adv_stream]`)), 7000), 'stats: per-output bitrate');
+  check(await until(async () => (await page.textContent(`${ST} [data-stat=network]`)).includes('/ 1500'), 6000), 'stats: network drops while streaming');
+  check(await until(async () => /kb\/s|Mb\/s/.test(await page.textContent(`${ST} [data-output=simple_stream]`)), 7000), 'stats: per-output bitrate');
   fake.state.streaming = false;
 
   // ============================================================ Outputs
   await openNav(page, 'outputs');
   const O = '#drawer-outputs';
-  check(await until(async () => (await page.$$(`${O} [data-role=ctd-outputs] li`)).length === 2), 'outputs: the CTD outputs (landscape, vertical)');
-  check((await page.textContent(`${O} [data-output="CTD vertical"]`)).includes('1080×1920'), 'outputs: vertical size');
-  check((await page.textContent(`${O} [data-output="CTD vertical"]`)).includes('IDLE'), 'outputs: state in words');
-  fake.state.outputs[3].active = true;
-  check(await until(async () => (await page.textContent(`${O} [data-output="CTD vertical"]`)).includes('ACTIVE'), 5000), 'outputs: state follows OBS');
-  fake.state.outputs[3].active = false;
-  check((await page.$$(`${O} [data-role=other-outputs] li`)).length === 2, 'outputs: the other outputs are listed apart');
+  const V = `${O} [data-output=vertical_canvas_stream]`;
+  check(await until(async () => (await page.$$(`${O} [data-role=ctd-outputs] li`)).length === 1), 'outputs: the CTD vertical output');
+  check((await page.textContent(V)).includes('1080×1920'), 'outputs: vertical size');
+  check((await page.textContent(V)).includes('IDLE'), 'outputs: state in words');
+  fake.state.verticalStream = 'live';
+  check(await until(async () => (await page.textContent(V)).includes('ACTIVE'), 5000), 'outputs: state follows OBS');
+  fake.state.verticalStream = 'reconnecting';
+  check(await until(async () => (await page.textContent(V)).includes('RECONNECTING'), 5000), 'outputs: reconnecting says so');
+  fake.state.verticalStream = 'stopped';
+  check((await page.$$(`${O} [data-role=other-outputs] li`)).length === 1, 'outputs: the other outputs are listed apart');
 
   // ============================================================ Logs
   await openNav(page, 'logs');

@@ -76,7 +76,7 @@
   min-width: 168px;
 }
 #stream-btn:not(.is-on) {
-  --btn-bg: var(--gradient-obs);
+  --btn-bg: var(--brand-gradient-strong);
   --btn-border: transparent;
   --btn-fg: var(--color-text-on-accent);
   background: var(--btn-bg);

@@ -15,3 +15,4 @@ export { panel as studio } from './studio.js';
 export { panel as stats } from './stats.js';
 export { panel as logs } from './logs.js';
 export { panel as outputs } from './outputs.js';
+export { panel as transform } from './transform.js';
