@@ -242,6 +242,47 @@ describe('health in Relay Pro Max (the plugin reports its outputs)', () => {
   });
 });
 
+describe('health in Relay Pro Max: software rendering', () => {
+  it('/healthz says renderer and rendererName once the plugin reports them, and nothing else', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'live' });
+      let body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.landscape === 'live' ? b : null;
+      });
+      assert.equal(body.renderer, undefined, 'not reported: left out');
+      assert.equal(body.rendererName, undefined);
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'software', rendererName: 'llvmpipe (LLVM 19.1.7, 256 bits)\n' + 'x'.repeat(200) });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer ? b : null;
+      });
+      assert.equal(body.renderer, 'software');
+      assert.ok(body.rendererName.startsWith('llvmpipe (LLVM 19.1.7, 256 bits) x'), 'one printable line');
+      assert.equal(body.rendererName.length, 120);
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'quantum', rendererName: 'nope' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer === undefined ? b : null;
+      });
+      assert.equal(body.rendererName, undefined, 'an unknown value: left out');
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'gpu', rendererName: 'NVIDIA GeForce RTX 4070/PCIe/SSE2' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer === 'gpu' ? b : null;
+      });
+      assert.equal(body.rendererName, 'NVIDIA GeForce RTX 4070/PCIe/SSE2');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
 describe('health while CTD OBS is down', () => {
   it('starting during the grace time, then crashed; still 200 while the page can serve', async () => {
     const env = { CTD_OBS_WS_PORT: '1', CTD_OBS_WS_PASSWORD_FILE: passwordFile };

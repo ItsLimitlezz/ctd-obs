@@ -10,10 +10,12 @@ export default () => {
       GetSupervisedState: (d, _api, next) => (current ? current : next(d)),
     },
     helpers: {
-      // set({ landscape: 'live', vertical: 'stopped' }) or set(null)
-      set(states) {
+      // set({ landscape: 'live', vertical: 'stopped' }) or set(null); extra fields (renderer, rendererName) go
+      // into the answer as they are
+      set(states, extra = {}) {
         current = states
           ? {
+              ...extra,
               supervised: true,
               outputs: Object.fromEntries(
                 Object.entries(states).map(([k, state]) => [k, { set: state !== 'unset', state, paused_by_user: state === 'stopped', sending: state === 'live', reason: '' }]),
