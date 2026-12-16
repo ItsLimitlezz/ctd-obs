@@ -141,6 +141,9 @@ function pasteMessage(ctx, { added, skipped }, sourceName) {
   return skipped.length ? `${msg}. ${tr(ctx, 'Skipped (not for this source): {names}', { names: skipped.join(', ') })}` : msg;
 }
 
+// a paste that skipped some filters still worked: info; nothing pasted at all: error
+const pasteTone = ({ added, skipped }) => (!skipped.length ? 'ok' : added ? 'info' : 'error');
+
 async function pasteCore(ctx, { sourceName, sourceType, hasAudio, hasVideo, isAsync, taken, kinds }) {
   const names = [...taken];
   const skipped = [];
@@ -240,7 +243,7 @@ async function pasteFiltersToast(ctx, { sourceName, sourceType }) {
   if (!hasCopiedFilters(ctx)) return ui.toast(tr(ctx, 'No filters copied yet. Use Copy Filters first.'), 'info');
   try {
     const r = await pasteFilters(ctx, { sourceName, sourceType });
-    ui.toast(pasteMessage(ctx, r, sourceName), r.skipped.length ? 'error' : 'ok');
+    ui.toast(pasteMessage(ctx, r, sourceName), pasteTone(r));
   } catch (err) {
     ui.toast(`${tr(ctx, 'Paste Filters')}: ${err.message}`, 'error');
   }
@@ -892,7 +895,7 @@ class FiltersWindow {
     });
     if (r.last) this.selected = r.last;
     await this.loadFilters();
-    ui.toast(pasteMessage(this.ctx, r, this.sourceName), r.skipped.length ? 'error' : 'ok');
+    ui.toast(pasteMessage(this.ctx, r, this.sourceName), pasteTone(r));
     return r;
   }
 
