@@ -11,7 +11,10 @@
 //   openFilters(ctx, { sourceName, sourceType: 'input' | 'scene' });
 // or, from anywhere without importing this module (Sources and Scenes context menus, the Mixer's menu):
 //   document.dispatchEvent(new CustomEvent('ctd:open-filters', { detail: { sourceName, sourceType } }));
-// The event works once the panel is mounted.
+// Copy Filters / Paste Filters for the same menus (no window; a toast says what happened):
+//   'ctd:copy-filters' { sourceName }   'ctd:paste-filters' { sourceName, sourceType }
+//   or copyFilters(ctx, { sourceName }), pasteFilters(ctx, { sourceName, sourceType }), hasCopiedFilters(ctx) to grey out Paste.
+// The events work once the panel is mounted.
 //
 // Every bit of text from OBS goes in with textContent, never as HTML.
 
@@ -307,8 +310,11 @@ function ask(ctx, { title, body, label, value, ok, danger, validate }) {
 }
 
 // ------------------------------------------------------------------ the settings form
-// W6's shared ui/properties-form.js draws it once it lands; until then (or if it can't), the fallback below.
-// Contract asked of W6: renderPropertiesForm(host, { properties, settings, defaults, kind, onChange(key, value), t })
+// The schema: W5's plugin request GetPropertiesSchema (OBS's own property list for the filter) when the server has it,
+// else the kind table above plus the settings' own types (obs-websocket 5 has no property list for filters).
+// The form: W6's shared ui/properties-form.js once it lands; the fallback below until then (or if it can't).
+// Asked of W6: renderPropertiesForm(host, { schema, properties, settings, defaults, kind, onChange(key, value), onButton(name), t })
+// where schema is W5's response (or null) and properties are this file's simplified form of it.
 let sharedForm; // undefined: not tried; null: not there
 async function loadSharedForm() {
   if (sharedForm !== undefined) return sharedForm;
@@ -338,22 +344,72 @@ export function formProperties(kind, settings, defaults) {
   return props;
 }
 
-function fallbackForm(host, { properties, settings, defaults, onChange, t }) {
+// W5's plugin schema (GetPropertiesSchema) as this form's properties: OBS's own property list, with visible/enabled
+export function schemaToProps(properties = []) {
+  const out = [];
+  for (const p of properties) {
+    if (p.visible === false) continue;
+    const base = { key: p.name, label: p.description || p.name, help: p.longDescription || '', disabled: p.enabled === false };
+    switch (p.type) {
+      case 'bool': out.push({ ...base, type: 'bool' }); break;
+      case 'int':
+      case 'float':
+        out.push({ ...base, type: 'number', min: p.min, max: p.max, step: p.step ?? (p.type === 'int' ? 1 : 0.01),
+          unit: (p.suffix || '').trim(), slider: p.numberType === 'slider' });
+        break;
+      case 'text':
+        if (p.textType === 'info') out.push({ ...base, type: 'info' });
+        else out.push({ ...base, type: 'text', multiline: p.textType === 'multiline', password: p.textType === 'password' });
+        break;
+      case 'path': out.push({ ...base, type: 'text', path: true, help: base.help || 'A path on the server.' }); break;
+      case 'list':
+        out.push({ ...base, type: 'list', items: (p.items || []).map((i) => [i.value, i.name, i.enabled === false]), editable: p.listType === 'editable' });
+        break;
+      case 'color':
+      case 'color_alpha': out.push({ ...base, type: 'color' }); break;
+      case 'button': out.push({ ...base, type: 'button' }); break;
+      case 'group': out.push({ ...base, type: 'group', props: schemaToProps(p.properties || []) }); break;
+      // font, editable list, frame rate: nothing sensible to edit here yet; say so instead of a broken control
+      default: out.push({ ...base, type: 'unsupported' });
+    }
+  }
+  return out;
+}
+
+function fallbackForm(host, { properties, settings, defaults, onChange, onButton, maskedKeys = [], t }) {
   const value = (p) => (settings[p.key] !== undefined ? settings[p.key] : defaults[p.key]);
-  const rows = properties.map((p) => {
+  const help = (p, id) => (p.help ? h('p', { class: 'flt-help', id: `${id}-help` }, t(p.help)) : null);
+  const described = (p, id) => (p.help ? `${id}-help` : null);
+  const field = (p) => {
     const id = `flt-p-${p.key}`;
     const v = value(p);
+    const disabled = !!p.disabled;
     let control;
-    if (p.type === 'bool') {
-      control = h('input', { id, type: 'checkbox', checked: !!v, onchange: (e) => onChange(p.key, e.target.checked) });
-      return h('div', { class: 'flt-field check' }, control, h('label', { for: id }, t(p.label)));
+    if (p.type === 'group') {
+      return h('fieldset', { class: 'flt-group', disabled },
+        h('legend', {}, t(p.label)), ...p.props.map(field));
     }
+    if (p.type === 'info') return h('p', { class: 'flt-info' }, t(p.label));
+    if (p.type === 'unsupported') {
+      return h('div', { class: 'flt-field' }, h('span', { class: 'flt-label' }, t(p.label)),
+        h('p', { class: 'flt-help' }, t('This setting is edited in CTD OBS on a desktop. It stays as it is.')));
+    }
+    if (p.type === 'button') {
+      return h('div', { class: 'flt-field' }, h('button', { type: 'button', id, class: 'flt-btn', disabled, 'aria-describedby': described(p, id),
+        onclick: () => onButton && onButton(p.key) }, t(p.label)), help(p, id));
+    }
+    if (p.type === 'bool') {
+      control = h('input', { id, type: 'checkbox', checked: !!v, disabled, 'aria-describedby': described(p, id), onchange: (e) => onChange(p.key, e.target.checked) });
+      return h('div', { class: 'flt-field' }, h('div', { class: 'flt-check' }, control, h('label', { for: id }, t(p.label))), help(p, id));
+    }
+    const label = h('label', { for: id }, t(p.label), p.unit ? h('span', { class: 'flt-unit' }, ` (${p.unit})`) : null);
     if (p.type === 'number') {
-      const num = h('input', { id, type: 'number', class: 'flt-input num', step: String(p.step ?? 'any'), value: v ?? '',
+      const num = h('input', { id, type: 'number', class: 'flt-input num', step: String(p.step ?? 'any'), value: v ?? '', disabled,
+        'aria-describedby': described(p, id),
         ...(p.min !== undefined ? { min: String(p.min) } : {}), ...(p.max !== undefined ? { max: String(p.max) } : {}) });
       let range = null;
-      if (p.min !== undefined && p.max !== undefined) {
-        range = h('input', { type: 'range', min: String(p.min), max: String(p.max), step: String(p.step ?? 1), value: v ?? p.min,
+      if (p.min !== undefined && p.max !== undefined && p.slider !== false) {
+        range = h('input', { type: 'range', min: String(p.min), max: String(p.max), step: String(p.step ?? 1), value: v ?? p.min, disabled,
           'aria-label': t(p.label), tabindex: '-1' });
         range.addEventListener('input', () => {
           num.value = range.value;
@@ -365,25 +421,34 @@ function fallbackForm(host, { properties, settings, defaults, onChange, t }) {
         if (range) range.value = num.value;
         onChange(p.key, Number(num.value));
       });
-      return h('div', { class: 'flt-field' }, h('label', { for: id }, t(p.label), p.unit ? h('span', { class: 'flt-unit' }, ` (${p.unit})`) : null),
-        h('div', { class: 'flt-num' }, range, num));
+      return h('div', { class: 'flt-field' }, label, h('div', { class: 'flt-num' }, range, num), help(p, id));
     }
     if (p.type === 'color') {
-      control = h('input', { id, type: 'color', class: 'flt-color', value: obsColorToHex(v ?? 0xffffffff),
+      control = h('input', { id, type: 'color', class: 'flt-color', value: obsColorToHex(v ?? 0xffffffff), disabled, 'aria-describedby': described(p, id),
         oninput: (e) => onChange(p.key, hexToObsColor(e.target.value, value(p) ?? 0xff000000)) });
-      return h('div', { class: 'flt-field' }, h('label', { for: id }, t(p.label)), control);
+      return h('div', { class: 'flt-field' }, label, control, help(p, id));
     }
     if (p.type === 'list') {
-      control = h('select', { id, class: 'flt-input', onchange: (e) => {
+      control = h('select', { id, class: 'flt-input', disabled, 'aria-describedby': described(p, id), onchange: (e) => {
         const item = p.items.find(([val]) => String(val) === e.target.value);
         onChange(p.key, item ? item[0] : e.target.value);
-      } }, p.items.map(([val, label]) => h('option', { value: String(val), selected: String(val) === String(v) }, t(label))));
-      return h('div', { class: 'flt-field' }, h('label', { for: id }, t(p.label)), control);
+      } }, p.items.map(([val, text, off]) => h('option', { value: String(val), selected: String(val) === String(v), disabled: !!off }, t(text))));
+      return h('div', { class: 'flt-field' }, label, control, help(p, id));
     }
-    control = h('input', { id, type: 'text', class: 'flt-input', value: v ?? '', spellcheck: false });
-    control.addEventListener('change', () => onChange(p.key, control.value));
-    return h('div', { class: 'flt-field' }, h('label', { for: id }, t(p.label)), control);
-  });
+    // text and paths; a masked key (a secret) is never put in the page: empty, with "set" shown, and sent only if typed
+    const masked = maskedKeys.includes(p.key);
+    if (p.multiline) control = h('textarea', { id, class: 'flt-input', rows: '4', disabled, spellcheck: false, 'aria-describedby': described(p, id) }, v ?? '');
+    else {
+      control = h('input', { id, type: masked || p.password ? 'password' : 'text', class: 'flt-input', disabled, spellcheck: false,
+        autocomplete: 'off', value: masked ? '' : v ?? '', placeholder: masked ? t('Set (hidden)') : '', 'aria-describedby': described(p, id) });
+    }
+    control.addEventListener('change', () => {
+      if (masked && !control.value) return;
+      onChange(p.key, control.value);
+    });
+    return h('div', { class: 'flt-field' }, label, control, help(p, id));
+  };
+  const rows = properties.map(field);
   host.replaceChildren(...(rows.length ? rows : [h('p', { class: 'flt-dim' }, t('This filter has no settings.'))]));
 }
 
@@ -396,8 +461,91 @@ const setClip = (ctx, list) => {
   if (ctx?.store && typeof ctx.store.set === 'function') ctx.store.set('filters.clipboard', list);
 };
 
+// the plugin has no GetPropertiesSchema (an older CTD OBS): don't ask again
+let noSchemaRequest = false;
+// what a schema shows: which properties, visible/enabled, and their choices (not their values)
+const schemaSig = (schema) => JSON.stringify((schema.properties || []).map(function walk(p) {
+  return [p.name, p.type, p.visible, p.enabled, p.description, (p.items || []).map((i) => [i.value, i.name, i.enabled]), (p.properties || []).map(walk)];
+}));
+
 // kinds this server failed to create (a GPU or desktop feature it doesn't have)
 const unavailableKinds = new Set();
+
+// ------------------------------------------------------------------ copy and paste, with or without the window
+
+function pasteMessage(ctx, { added, skipped }) {
+  const msg = `${tr(ctx, 'Pasted')} ${added} ${added === 1 ? tr(ctx, 'filter') : tr(ctx, 'filters')}`;
+  return skipped.length ? `${msg}; ${tr(ctx, 'skipped (not for this source)')}: ${skipped.join(', ')}` : msg;
+}
+
+async function pasteCore(ctx, obs, { sourceName, sourceType, hasAudio, hasVideo, taken, kinds }) {
+  const names = [...taken];
+  const skipped = [];
+  let added = 0;
+  let last = null;
+  for (const item of getClip(ctx)) {
+    const info = kindInfo(item.filterKind);
+    // as OBS: audio and async video filters only on inputs that have sound / a picture; effects need a picture
+    const fits = info.section === 'av' ? sourceType === 'input' && (info.audio ? hasAudio : hasVideo) : hasVideo;
+    if (!fits || unavailableKinds.has(item.filterKind) || (kinds.length && !kinds.includes(item.filterKind))) {
+      skipped.push(item.filterName);
+      continue;
+    }
+    const filterName = uniqueName(item.filterName, names);
+    try {
+      await obs.call('CreateSourceFilter', { sourceName, filterName, filterKind: item.filterKind, filterSettings: item.filterSettings });
+      if (!item.filterEnabled) await obs.call('SetSourceFilterEnabled', { sourceName, filterName, filterEnabled: false });
+      names.push(filterName);
+      added++;
+      last = filterName;
+    } catch (err) {
+      if (err.code === 700) unavailableKinds.add(item.filterKind);
+      skipped.push(item.filterName);
+    }
+  }
+  return { added, skipped, last };
+}
+
+// does an input have sound, a picture? (a scene: a picture, no sound of its own in OBS's Filters)
+async function sourceCaps(obs, sourceName, sourceType) {
+  if (sourceType === 'scene') return { hasAudio: false, hasVideo: true };
+  const [hasAudio, hasVideo] = await Promise.all([
+    obs.call('GetInputMute', { inputName: sourceName }).then(() => true, () => false),
+    obs.call('GetSourceScreenshot', { sourceName, imageFormat: 'jpg', imageWidth: 8 })
+      .then(() => true, (err) => !(err.code === 602 || /video/i.test(err.message || ''))),
+  ]);
+  return { hasAudio, hasVideo };
+}
+
+export function hasCopiedFilters(ctx) {
+  return getClip(ctx).length > 0;
+}
+
+// Copy Filters (Sources, Scenes and Mixer menus): every filter of the source; resolves to how many
+export async function copyFilters(ctx, { sourceName }) {
+  const r = await ctx.obs.call('GetSourceFilterList', { sourceName });
+  const list = [...(r.filters || [])].sort((a, z) => a.filterIndex - z.filterIndex)
+    .map((f) => ({ filterName: f.filterName, filterKind: f.filterKind, filterEnabled: f.filterEnabled, filterSettings: { ...f.filterSettings } }));
+  setClip(ctx, list);
+  if (current) current.updatePasteButton();
+  return list.length;
+}
+
+// Paste Filters: what was copied, onto this source; resolves to { added, skipped }
+export async function pasteFilters(ctx, { sourceName, sourceType = 'input' }) {
+  const type = sourceType === 'scene' ? 'scene' : 'input';
+  if (current && current.sourceName === sourceName) {
+    await current.paste();
+    return null;
+  }
+  const [caps, list, kindList] = await Promise.all([
+    sourceCaps(ctx.obs, sourceName, type),
+    ctx.obs.call('GetSourceFilterList', { sourceName }),
+    ctx.obs.call('GetSourceFilterKindList').catch(() => ({ sourceFilterKinds: [] })),
+  ]);
+  return pasteCore(ctx, ctx.obs, { sourceName, sourceType: type, ...caps,
+    taken: (list.filters || []).map((f) => f.filterName), kinds: kindList.sourceFilterKinds || [] });
+}
 
 // ------------------------------------------------------------------ the window
 
@@ -471,6 +619,9 @@ class FiltersWindow {
     this.dialog.showModal();
     this.listen();
     this.updatePasteButton();
+    if (this.sourceType === 'input') {
+      this.hasAudio = await this.obs.call('GetInputMute', { inputName: this.sourceName }).then(() => true, () => false);
+    }
     await Promise.all([this.loadKinds(), this.loadFilters()]);
     this.refreshPreview();
     this.timers.push(setInterval(() => this.refreshPreview(), PREVIEW_MS));
@@ -479,7 +630,7 @@ class FiltersWindow {
 
   buildSection(id, title) {
     const t = this.t;
-    const list = h('ul', { class: 'flt-list', role: 'listbox', 'aria-label': title, tabindex: '-1' });
+    const list = h('ul', { class: 'flt-list', 'aria-label': title });
     const menu = h('div', { class: 'flt-menu', role: 'menu', hidden: true, 'aria-label': t('Add a filter') });
     const addBtn = h('button', { type: 'button', class: 'flt-btn add', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
       onclick: () => this.toggleMenu(id) }, icon('plus'), h('span', {}, t('Add')));
@@ -671,7 +822,7 @@ class FiltersWindow {
 
   renderLists() {
     // never redraw under a finger: an OBS event mid-drag waits until the drop
-    if (this.dragging) {
+    if (this.dragging || this.renaming) {
       this.redrawAfterDrag = true;
       return;
     }
@@ -707,13 +858,15 @@ class FiltersWindow {
     const grip = h('span', { class: 'flt-grip', 'aria-hidden': 'true', title: t('Drag to reorder') }, icon('grip'));
     grip.addEventListener('pointerdown', (e) => this.startDrag(e, f));
     const li = h('li', {
-      role: 'option', 'aria-selected': String(selected), tabindex: selected ? '0' : '-1', 'data-filter': f.filterName,
+      'data-filter': f.filterName,
       class: `flt-item${selected ? ' selected' : ''}${on ? '' : ' disabled'}${missing ? ' missing' : ''}`,
       onclick: () => this.select(f.filterName),
       ondblclick: () => this.rename(f),
     }, grip, toggle,
-    h('span', { class: 'flt-name' }, h('span', { class: 'flt-name-text' }, f.filterName),
-      h('small', { class: 'flt-kind' }, t(info.name))),
+    // the row's own button chooses the filter (a list of buttons: no controls nested in an option)
+    h('button', { type: 'button', class: 'flt-name flt-pick', title: f.filterName, 'aria-current': selected ? 'true' : null,
+      'aria-label': `${f.filterName}, ${t(info.name)}, ${on ? t('on') : t('off')}${missing ? `, ${t('not available on a server')}` : ''}` },
+    h('span', { class: 'flt-name-text' }, f.filterName), h('small', { class: 'flt-kind' }, t(info.name))),
     missing ? h('span', { class: 'flt-badge warn', title: t(NOT_ON_SERVER) }, icon('warn'), t('Not on server')) : null);
     li.dataset.index = String(index);
     return li;
@@ -750,6 +903,12 @@ class FiltersWindow {
       return;
     }
     host.replaceChildren(h('p', { class: 'flt-dim' }, this.t('Loading…')));
+    const schema = await this.schemaFor(f);
+    if (this.closed || f.filterName !== this.selected) return;
+    if (schema) {
+      await this.drawSchema(host, f, schema);
+      return;
+    }
     const defaults = await this.defaultsFor(f.filterKind);
     if (this.closed || f.filterName !== this.selected) return;
     const settings = f.filterSettings || {};
@@ -758,16 +917,76 @@ class FiltersWindow {
       f.filterSettings = { ...f.filterSettings, [key]: value };
       this.queueSettings(f.filterName, { [key]: value });
     };
+    await this.renderForm(host, { schema: null, properties, settings, defaults, kind: f.filterKind, onChange });
+  }
+
+  // W5's schema: OBS's own properties for this filter, re-read after every change (a change can show, hide or
+  // fill other properties, as OBS's modified callbacks do)
+  async drawSchema(host, f, schema) {
+    this.formSchemaSig = schemaSig(schema);
+    const onChange = (key, value) => {
+      f.filterSettings = { ...f.filterSettings, [key]: value };
+      this.queueSettings(f.filterName, { [key]: value }, host);
+    };
+    const onButton = async (property) => {
+      this.flushSettings();
+      let r;
+      try {
+        r = await this.vendor('PressPropertiesButton', { target: 'filter', sourceName: this.sourceName, filterName: f.filterName, property });
+      } catch (err) {
+        toast(this.ctx, `${this.t('Filter settings')}: ${err.message}`, true);
+        return;
+      }
+      if (!r.ok) {
+        toast(this.ctx, `${this.t('Filter settings')}: ${r.error || this.t('the button didn\'t work')}`, true);
+        return;
+      }
+      if (r.url && /^https?:\/\//i.test(r.url)) window.open(r.url, '_blank', 'noopener,noreferrer');
+      this.schemaChanged(host, f, r);
+    };
+    await this.renderForm(host, {
+      schema, properties: schemaToProps(schema.properties), settings: schema.settings || {}, defaults: schema.defaults || {},
+      maskedKeys: schema.maskedKeys || [], kind: f.filterKind, onChange, onButton,
+    });
+  }
+
+  // after a change: redraw only if what's shown changed (so a slider being dragged isn't redrawn under the finger)
+  schemaChanged(host, f, schema) {
+    if (!schema || !schema.properties || this.closed || f.filterName !== this.selected || !host.isConnected) return;
+    if (schema.settings) f.filterSettings = schema.settings;
+    if (schemaSig(schema) === this.formSchemaSig) return;
+    const focused = document.activeElement && host.contains(document.activeElement) ? document.activeElement.id : null;
+    this.drawSchema(host, f, schema).then(() => focused && document.getElementById(focused)?.focus());
+  }
+
+  async renderForm(host, opts) {
     const shared = await loadSharedForm();
     if (shared) {
       try {
-        shared.renderPropertiesForm(host, { properties, settings, defaults, kind: f.filterKind, onChange, t: this.t });
+        shared.renderPropertiesForm(host, { ...opts, t: this.t });
         return;
       } catch {
         // fall back
       }
     }
-    fallbackForm(host, { properties, settings, defaults, onChange, t: this.t });
+    fallbackForm(host, { ...opts, t: this.t });
+  }
+
+  async vendor(requestType, requestData) {
+    const r = await this.obs.call('CallVendorRequest', { vendorName: 'ctd', requestType, requestData });
+    return r.responseData || {};
+  }
+
+  // null: the plugin has no schema request (an older one), or it couldn't read this filter
+  async schemaFor(f) {
+    if (noSchemaRequest) return null;
+    try {
+      const r = await this.vendor('GetPropertiesSchema', { target: 'filter', sourceName: this.sourceName, filterName: f.filterName });
+      return r.ok && Array.isArray(r.properties) ? r : null;
+    } catch {
+      noSchemaRequest = true;
+      return null;
+    }
   }
 
   async defaultsFor(kind) {
@@ -796,11 +1015,11 @@ class FiltersWindow {
     this.selected = name;
     this.renderLists();
     this.renderDetail();
-    if (focus) this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(name)}"]`)?.focus();
+    if (focus) this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(name)}"] .flt-pick`)?.focus();
     // a phone has the settings under the lists: bring them up
     else if (matchMedia('(max-width: 760px)').matches) {
       const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      this.detail.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+      (this.hasVideo ? this.preview : this.detail).scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
     }
   }
 
@@ -808,7 +1027,7 @@ class FiltersWindow {
     this.toggleMenu(null, false);
     const info = kindInfo(kind);
     const name = await ask(this.ctx, {
-      title: this.t('Add filter'), label: this.t('Name'), ok: this.t('Add'),
+      title: this.t('Add filter'), label: this.t('Name'), ok: this.t('Add filter'),
       value: uniqueName(this.t(info.name), this.filters.map((f) => f.filterName)),
       validate: (v) => (this.filters.some((f) => f.filterName === v) ? this.t('This source already has a filter with that name.') : ''),
     });
@@ -828,27 +1047,67 @@ class FiltersWindow {
     await this.loadFilters();
   }
 
-  async rename(f) {
-    if (!f) return;
-    const name = await ask(this.ctx, {
-      title: this.t('Rename filter'), label: this.t('Name'), ok: this.t('Rename'), value: f.filterName,
-      validate: (v) => (v !== f.filterName && this.filters.some((x) => x.filterName === v) ? this.t('This source already has a filter with that name.') : ''),
+  // rename in place, in the list row: Enter or leaving the field saves, Esc cancels
+  rename(f) {
+    if (!f || this.renaming) return;
+    const li = this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"]`);
+    if (!li) return;
+    this.renaming = f.filterName;
+    const input = h('input', { type: 'text', class: 'flt-input flt-rename', value: f.filterName, spellcheck: false, autocomplete: 'off',
+      'aria-label': `${this.t('New name for')} ${f.filterName}` });
+    const err = h('span', { class: 'flt-err', role: 'alert' });
+    li.querySelector('.flt-name').replaceWith(h('span', { class: 'flt-name editing' }, input, err));
+    for (const type of ['click', 'dblclick', 'pointerdown']) input.addEventListener(type, (e) => e.stopPropagation());
+    let done = false;
+    const stop = () => {
+      done = true;
+      this.renaming = null;
+    };
+    const finish = async (commit, fromBlur = false) => {
+      if (done) return;
+      const v = input.value.trim();
+      const taken = v !== f.filterName && this.filters.some((x) => x.filterName === v);
+      if (commit && v && v !== f.filterName && !taken) {
+        stop();
+        this.flushSettings();
+        try {
+          await this.call('SetSourceFilterName', { sourceName: this.sourceName, filterName: f.filterName, newFilterName: v }, this.t('Rename'));
+          if (this.selected === f.filterName) this.selected = v;
+        } catch {
+          // the toast said why; the old name stays
+        }
+        await this.loadFilters();
+        this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(this.selected || '')}"] .flt-pick`)?.focus();
+        return;
+      }
+      if (commit && !fromBlur && (taken || !v)) {
+        err.textContent = taken ? this.t('This source already has a filter with that name.') : this.t('A name is needed.');
+        input.setAttribute('aria-invalid', 'true');
+        return;
+      }
+      stop();
+      this.renderLists();
+      this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"] .flt-pick`)?.focus();
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); // not the window's Esc
+        finish(false);
+      }
     });
-    if (!name || name === f.filterName || this.closed) return;
-    this.flushSettings();
-    try {
-      await this.call('SetSourceFilterName', { sourceName: this.sourceName, filterName: f.filterName, newFilterName: name }, this.t('Rename'));
-    } catch {
-      return;
-    }
-    if (this.selected === f.filterName) this.selected = name;
-    await this.loadFilters();
+    input.addEventListener('blur', () => finish(true, true));
+    input.focus();
+    input.select();
   }
 
   async remove(f) {
     if (!f) return;
     const ok = await ask(this.ctx, {
-      title: this.t('Remove filter?'), ok: this.t('Remove'), danger: true,
+      title: this.t('Remove filter?'), ok: this.t('Remove filter'), danger: true,
       body: `${this.t('Remove')} “${f.filterName}” ${this.t('from')} “${this.sourceName}”? ${this.t('Its settings are lost.')}`,
     });
     if (!ok || this.closed) return;
@@ -889,19 +1148,20 @@ class FiltersWindow {
     all.splice(all.indexOf(list[to]) + (to > from ? 1 : 0), 0, f);
     this.filters = all;
     this.renderLists();
-    this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"]`)?.focus();
+    this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"] .flt-pick`)?.focus();
     try {
       await this.call('SetSourceFilterIndex', { sourceName: this.sourceName, filterName: f.filterName, filterIndex }, this.t('Move'));
     } catch {
       // put it back as OBS has it
     }
     await this.loadFilters();
-    this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"]`)?.focus();
+    this.dialog.querySelector(`.flt-item[data-filter="${CSS.escape(f.filterName)}"] .flt-pick`)?.focus();
   }
 
-  queueSettings(filterName, data) {
+  queueSettings(filterName, data, schemaHost) {
     const p = this.pendingSettings.get(filterName) || { data: {} };
     Object.assign(p.data, data);
+    if (schemaHost) p.schemaHost = schemaHost;
     clearTimeout(p.timer);
     p.timer = setTimeout(() => this.sendSettings(filterName), SETTINGS_DEBOUNCE_MS);
     this.pendingSettings.set(filterName, p);
@@ -913,7 +1173,12 @@ class FiltersWindow {
     clearTimeout(p.timer);
     this.pendingSettings.delete(filterName);
     try {
-      await this.obs.call('SetSourceFilterSettings', { sourceName: this.sourceName, filterName, filterSettings: p.data, overlay: true });
+      if (p.schemaHost) {
+        const r = await this.vendor('SetPropertiesSettings', { target: 'filter', sourceName: this.sourceName, filterName, settings: p.data });
+        if (!r.ok) throw new Error(r.error || 'not saved');
+        const f = this.filters.find((x) => x.filterName === filterName);
+        if (f) this.schemaChanged(p.schemaHost, f, r);
+      } else await this.obs.call('SetSourceFilterSettings', { sourceName: this.sourceName, filterName, filterSettings: p.data, overlay: true });
     } catch (err) {
       toast(this.ctx, `${this.t('Filter settings')}: ${err.message}`, true);
     }
@@ -925,7 +1190,7 @@ class FiltersWindow {
 
   async defaults(f) {
     const ok = await ask(this.ctx, {
-      title: this.t('Reset to defaults?'), ok: this.t('Defaults'),
+      title: this.t('Reset to defaults?'), ok: this.t('Reset to defaults'),
       body: `${this.t('Put every setting of')} “${f.filterName}” ${this.t('back to its default.')}`,
     });
     if (!ok || this.closed) return;
@@ -955,38 +1220,16 @@ class FiltersWindow {
 
   // paste what was copied onto this source: new names where taken; a kind this source can't have is skipped
   async paste() {
-    const clip = getClip(this.ctx);
-    if (!clip.length) return;
+    if (!getClip(this.ctx).length) return;
     this.flushSettings();
-    const taken = this.filters.map((f) => f.filterName);
-    const shown = this.sectionsShown();
-    let added = 0;
-    const skipped = [];
-    let last = null;
-    for (const item of clip) {
-      const info = kindInfo(item.filterKind);
-      const fits = info.section === 'av' ? (info.audio ? this.hasAudio : this.hasVideo && this.sourceType === 'input') : this.hasVideo || shown.fx;
-      if (!fits || unavailableKinds.has(item.filterKind) || (this.kinds.length && !this.kinds.includes(item.filterKind))) {
-        skipped.push(item.filterName);
-        continue;
-      }
-      const filterName = uniqueName(item.filterName, taken);
-      try {
-        await this.obs.call('CreateSourceFilter', { sourceName: this.sourceName, filterName, filterKind: item.filterKind, filterSettings: item.filterSettings });
-        if (!item.filterEnabled) await this.obs.call('SetSourceFilterEnabled', { sourceName: this.sourceName, filterName, filterEnabled: false });
-        taken.push(filterName);
-        added++;
-        last = filterName;
-      } catch (err) {
-        if (err.code === 700) unavailableKinds.add(item.filterKind);
-        skipped.push(item.filterName);
-      }
-    }
-    if (last) this.selected = last;
+    const r = await pasteCore(this.ctx, this.obs, {
+      sourceName: this.sourceName, sourceType: this.sourceType, hasAudio: this.hasAudio, hasVideo: this.hasVideo || this.sectionsShown().fx,
+      taken: this.filters.map((f) => f.filterName), kinds: this.kinds,
+    });
+    if (r.last) this.selected = r.last;
     await this.loadFilters();
     this.renderMenus();
-    const msg = `${this.t('Pasted')} ${added} ${added === 1 ? this.t('filter') : this.t('filters')}`;
-    toast(this.ctx, skipped.length ? `${msg}; ${this.t('skipped (not for this source)')}: ${skipped.join(', ')}` : msg, skipped.length > 0);
+    toast(this.ctx, pasteMessage(this.ctx, r), r.skipped.length > 0);
   }
 
   // ---------------- drag to reorder (pointer events: mouse, pen and touch)
@@ -998,25 +1241,36 @@ class FiltersWindow {
     const li = e.target.closest('.flt-item');
     const items = [...sec.list.children];
     const from = items.indexOf(li);
+    if (from < 0) return;
     const rects = items.map((x) => x.getBoundingClientRect());
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    // where the dragged row's middle is now, as a position in the list
+    const spot = (clientY) => {
+      const y = rects[from].top + rects[from].height / 2 + (clientY - startY);
+      const i = rects.findIndex((r) => y < r.bottom);
+      return i < 0 ? rects.length - 1 : i;
+    };
     let to = from;
     this.dragging = true;
     li.classList.add('dragging');
-    li.setPointerCapture?.(e.pointerId);
-    const startY = e.clientY;
-    const onMove = (ev) => {
-      const dy = ev.clientY - startY;
-      li.style.transform = `translateY(${dy}px)`;
-      const y = rects[from].top + rects[from].height / 2 + dy;
-      to = rects.findIndex((r) => y < r.bottom);
-      if (to < 0) to = rects.length - 1;
-      items.forEach((x, i) => x.classList.toggle('drop-before', i === to && to < from));
-      items.forEach((x, i) => x.classList.toggle('drop-after', i === to && to > from));
-    };
-    const onUp = () => {
-      li.removeEventListener('pointermove', onMove);
-      li.removeEventListener('pointerup', onUp);
-      li.removeEventListener('pointercancel', onUp);
+    // listen on the document: the row may not keep the pointer, and nothing may redraw it mid-drag
+    const ctl = new AbortController();
+    const opts = { signal: ctl.signal };
+    document.addEventListener('pointermove', (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      li.style.transform = `translateY(${ev.clientY - startY}px)`;
+      to = spot(ev.clientY);
+      items.forEach((x, i) => {
+        x.classList.toggle('drop-before', i === to && to < from);
+        x.classList.toggle('drop-after', i === to && to > from);
+      });
+    }, opts);
+    const end = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      ctl.abort();
+      if (ev.type === 'pointerup') to = spot(ev.clientY);
+      else to = from; // cancelled: nothing moves
       li.style.transform = '';
       li.classList.remove('dragging');
       items.forEach((x) => x.classList.remove('drop-before', 'drop-after'));
@@ -1026,12 +1280,11 @@ class FiltersWindow {
       // the filter as OBS last listed it (a reload may have come in during the drag)
       const fresh = this.filters.find((x) => x.filterName === f.filterName);
       const list = fresh ? this.inSection(this.sectionOf(fresh)) : [];
-      if (fresh && to !== list.indexOf(fresh)) this.move(fresh, 0, Math.min(to, list.length - 1));
+      if (fresh && to !== from) this.move(fresh, 0, Math.min(to, list.length - 1));
       else this.select(f.filterName, true);
     };
-    li.addEventListener('pointermove', onMove);
-    li.addEventListener('pointerup', onUp);
-    li.addEventListener('pointercancel', onUp);
+    document.addEventListener('pointerup', end, opts);
+    document.addEventListener('pointercancel', end, opts);
   }
 
   // ---------------- keyboard: arrows choose, Alt+arrows move, F2 renames, Delete removes, Esc closes a menu
@@ -1052,6 +1305,7 @@ class FiltersWindow {
       }
       return;
     }
+    if (e.target.matches?.('input, textarea, select')) return;
     const li = e.target.closest?.('.flt-item');
     if (!li) return;
     const f = this.filters.find((x) => x.filterName === li.dataset.filter);
@@ -1071,9 +1325,6 @@ class FiltersWindow {
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       this.remove(f);
-    } else if (e.key === ' ' && e.target === li) {
-      e.preventDefault();
-      this.setEnabled(f, !f.filterEnabled);
     }
   }
 }
@@ -1096,9 +1347,30 @@ export const panel = {
         if (win && d.returnFocus) win.returnFocus = d.returnFocus;
       });
     }, { signal: this.abort.signal });
+    document.addEventListener('ctd:copy-filters', async (e) => {
+      const d = e.detail || {};
+      try {
+        const count = await copyFilters(ctx, d);
+        toast(ctx, count ? `${tr(ctx, 'Copied')} ${count} ${count === 1 ? tr(ctx, 'filter') : tr(ctx, 'filters')} ${tr(ctx, 'from')} ${d.sourceName}`
+          : `${d.sourceName} ${tr(ctx, 'has no filters to copy')}`, !count);
+      } catch (err) {
+        toast(ctx, `${tr(ctx, 'Copy filters')}: ${err.message}`, true);
+      }
+    }, { signal: this.abort.signal });
+    document.addEventListener('ctd:paste-filters', async (e) => {
+      const d = e.detail || {};
+      if (!hasCopiedFilters(ctx)) return toast(ctx, tr(ctx, 'No filters copied yet. Use Copy Filters first.'), true);
+      try {
+        const r = await pasteFilters(ctx, d);
+        if (r) toast(ctx, `${pasteMessage(ctx, r)} (${d.sourceName})`, r.skipped.length > 0);
+      } catch (err) {
+        toast(ctx, `${tr(ctx, 'Paste filters')}: ${err.message}`, true);
+      }
+      return undefined;
+    }, { signal: this.abort.signal });
     const t = (x) => tr(ctx, x);
     const select = h('select', { class: 'flt-input', 'aria-label': t('Source or scene'), id: 'flt-dock-source' });
-    const openBtn = h('button', { type: 'button', class: 'flt-btn', id: 'flt-dock-open', onclick: () => {
+    const openBtn = h('button', { type: 'button', class: 'flt-btn', id: 'flt-dock-open', 'aria-haspopup': 'dialog', onclick: () => {
       const opt = select.selectedOptions[0];
       if (opt) openFilters(ctx, { sourceName: opt.value, sourceType: opt.dataset.type }).then((w) => w && (w.returnFocus = openBtn));
     } }, icon('filter'), h('span', {}, t('Edit filters')));

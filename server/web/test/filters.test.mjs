@@ -9,6 +9,11 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // FILTERS_SLOW=6: a slow CPU, like a CI runner
+  if (process.env.FILTERS_SLOW) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.FILTERS_SLOW) });
+  }
   const asked = (type) => fake.calls.filter((c) => c.requestType === type);
   const win = 'dialog.flt[open]';
   const item = (name) => `${win} .flt-item[data-filter="${name}"]`;
@@ -55,11 +60,16 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   check(await until(async () => (await names('fx')).join() === 'Crop,Color Correction'), 'filters: Move up');
   check(camA().indexOf('Crop') < camA().indexOf('Color Correction'), `filters: OBS reordered (${camA().join()})`);
   check((await names('av')).join() === 'Video Delay', 'filters: the other list is untouched');
-  await page.focus(item('Crop'));
+  await page.focus(`${item('Crop')} .flt-pick`);
   await page.keyboard.press('Alt+ArrowDown');
   check(await until(async () => (await names('fx')).join() === 'Color Correction,Crop'), 'filters: Alt+Down moves down');
-  // drag Crop above Color Correction by its grip (once the list has settled after the last move)
-  await sleep(400);
+  // drag Crop above Color Correction by its grip, once the list has settled (no reload for half a second)
+  for (let seen = -1, end = Date.now() + 5000; Date.now() < end;) {
+    const now = asked('GetSourceFilterList').length;
+    if (now === seen) break;
+    seen = now;
+    await sleep(500);
+  }
   const grip = await page.$(`${item('Crop')} .flt-grip`);
   const target = await page.$(item('Color Correction'));
   const gb = await grip.boundingBox();
@@ -82,8 +92,23 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   check((await page.inputValue('dialog.flt-ask input')) === 'Chroma Key', 'filters: named after its kind');
   await page.click('dialog.flt-ask button[type=submit]');
   check(await until(() => camA().includes('Chroma Key')), 'filters: filter created in OBS');
-  check(await until(async () => (await page.$eval(item('Chroma Key'), (e) => e.getAttribute('aria-selected'))) === 'true'), 'filters: the new filter is chosen');
-  check(await until(() => page.isVisible(`${win} #flt-p-key_color`)), 'filters: its form (with a colour picker)');
+  check(await until(async () => (await page.$eval(`${item('Chroma Key')} .flt-pick`, (e) => e.getAttribute('aria-current'))) === 'true'), 'filters: the new filter is chosen');
+  // Chroma Key comes with the plugin's schema (W5): OBS's own properties, re-read after each change
+  check(await until(() => page.isVisible(`${win} #flt-p-similarity`)), 'filters: its form from the plugin\'s schema');
+  check(asked('CallVendorRequest').some((c) => c.requestData.requestType === 'GetPropertiesSchema' && c.requestData.requestData.filterName === 'Chroma Key'),
+    'filters: schema asked for');
+  check(await page.isHidden(`${win} #flt-p-key_color`), 'filters: Key Color hidden while the key colour is green');
+  check(await page.isVisible(`${win} fieldset.flt-group legend:has-text("Advanced")`), 'filters: groups drawn');
+  check(await page.isVisible(`${win} #flt-p-opacity-help`), 'filters: help text under the field');
+  check((await page.getAttribute(`${win} #flt-p-licence_key`, 'type')) === 'password' && (await page.inputValue(`${win} #flt-p-licence_key`)) === '',
+    'filters: a masked setting is never in the page');
+  await page.selectOption(`${win} #flt-p-key_color_type`, 'custom');
+  check(await until(() => page.isVisible(`${win} #flt-p-key_color`)), 'filters: choosing Custom shows Key Color (form re-read)');
+  check(asked('CallVendorRequest').some((c) => c.requestData.requestType === 'SetPropertiesSettings'
+    && c.requestData.requestData.settings.key_color_type === 'custom'), 'filters: settings saved through the plugin');
+  check(fake.state.filters['CTD cam A'].find((f) => f.filterName === 'Chroma Key').filterSettings.key_color_type === 'custom', 'filters: OBS has it');
+  await page.click(`${win} #flt-p-reset_color`);
+  check(await until(() => page.isHidden(`${win} #flt-p-key_color`)), 'filters: a properties button works');
   // a second one gets OBS's numbered name
   await page.click(`${win} [data-section="fx"] .add`);
   await page.click(`${win} [data-kind="chroma_key_filter_v2"]`);
@@ -110,11 +135,20 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   check(await until(() => page.isHidden(`${win} [data-section="fx"] .flt-menu`)), 'filters: Esc closes the picker, not the window');
   check(await page.isVisible(win), 'filters: window still open');
 
-  // rename
+  // rename, in place in the row
   await page.click(item('Chroma Key'));
   await page.click(`${win} .flt-detail-actions button:has-text("Rename")`);
-  await until(() => page.isVisible('dialog.flt-ask[open]'));
-  await page.fill('dialog.flt-ask input', 'Green screen');
+  check(await until(() => page.isVisible(`${item('Chroma Key')} input.flt-rename`)), 'filters: rename in the row');
+  await page.fill(`${win} input.flt-rename`, 'Crop');
+  await page.keyboard.press('Enter');
+  check(await until(async () => (await page.textContent(`${win} .flt-name.editing .flt-err`)).includes('already')), 'filters: rename refuses a taken name, inline');
+  await page.keyboard.press('Escape');
+  check(await until(() => page.isHidden(`${win} input.flt-rename`)), 'filters: Esc cancels the rename');
+  check(await page.isVisible(win) && camA().includes('Chroma Key'), 'filters: …and leaves the window open and the name as it was');
+  await page.focus(`${item('Chroma Key')} .flt-pick`);
+  await page.keyboard.press('F2');
+  await until(() => page.isVisible(`${win} input.flt-rename`));
+  await page.fill(`${win} input.flt-rename`, 'Green screen');
   await page.keyboard.press('Enter');
   check(await until(() => camA().includes('Green screen') && !camA().includes('Chroma Key')), 'filters: rename');
   check(await until(() => page.isVisible(item('Green screen'))), 'filters: renamed in the list');
@@ -127,6 +161,8 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   await page.click(`${win} .flt-detail-actions button:has-text("Remove")`);
   check(await until(() => page.isVisible('dialog.flt-ask[open]')), 'filters: remove asks first');
   check((await page.textContent('dialog.flt-ask')).includes('Green screen'), 'filters: names what goes');
+  check((await page.textContent('dialog.flt-ask button.danger')) === 'Remove filter', 'filters: the button says what it does');
+  check(await page.$eval('dialog.flt-ask .flt-ask-actions', (e) => e.firstElementChild.textContent === 'Cancel'), 'filters: Cancel on the left');
   await page.click('dialog.flt-ask button:has-text("Cancel")');
   await sleep(200);
   check(camA().includes('Green screen'), 'filters: cancel keeps it');
@@ -216,6 +252,17 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   check(small === 0, `filters: every button at least 44px (${small} smaller)`);
   await page.keyboard.press('Escape');
 
+  // ---- Copy Filters / Paste Filters from a menu, without the window
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('ctd:copy-filters', { detail: { sourceName: 'CTD cam A' } })));
+  check(await until(async () => (await page.textContent('#toast')).includes('Copied 3 filters from CTD cam A')), 'filters: Copy Filters from a menu');
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('ctd:paste-filters', { detail: { sourceName: 'Lower third', sourceType: 'input' } })));
+  const lower = () => (fake.state.filters['Lower third'] || []).map((f) => f.filterName);
+  check(await until(() => lower().length === 3), `filters: Paste Filters from a menu (${lower().join()})`);
+  check(await until(async () => (await page.textContent('#toast')).includes('Pasted 3 filters')), 'filters: says what was pasted');
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('ctd:paste-filters', { detail: { sourceName: 'Camera 1', sourceType: 'scene' } })));
+  check(await until(() => (fake.state.filters['Camera 1'] || []).length === 2), 'filters: on a scene only the effect filters are pasted');
+  check(await until(async () => (await page.textContent('#toast')).includes('skipped')), 'filters: …and the rest is named as skipped');
+
   // ---- phone: full screen, one column, no sideways scrolling
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   phone.on('pageerror', (e) => errors.push(`phone: ${e.message}`));
@@ -230,6 +277,11 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
     return { w: r.width, h: r.height, sw: e.querySelector('.flt-body').scrollWidth - e.querySelector('.flt-body').clientWidth };
   });
   check(box.w === 390 && box.sw <= 0, `filters phone: full width, no sideways scrolling (${box.w}px, ${box.sw})`);
+  const order = await phone.evaluate(() => {
+    const top = (sel) => document.querySelector(sel).getBoundingClientRect().top;
+    return top('dialog.flt .flt-lists') < top('dialog.flt .flt-preview') && top('dialog.flt .flt-preview') < top('dialog.flt .flt-detail');
+  });
+  check(order, 'filters phone: the lists first, then picture and settings');
   await phone.tap(`${win} .flt-item >> nth=0`);
   check(await until(() => phone.isVisible(`${win} .flt-form`)), 'filters phone: tap shows the settings');
   await sleep(300);

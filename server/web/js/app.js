@@ -47,7 +47,7 @@ async function attempt(fn, what) {
 const panelCtx = { get obs() { return state.ws; }, store: null, ui: { toast }, t: (text) => text };
 function filtersButton(sourceName, sourceType) {
   return h('button', {
-    class: 'small filters-btn', 'aria-label': `Filters for ${sourceName}`, title: 'Filters',
+    class: 'small filters-btn', 'aria-label': `Filters for ${sourceName}`, title: 'Filters', 'aria-haspopup': 'dialog',
     onclick: (e) => {
       e.stopPropagation();
       document.dispatchEvent(new CustomEvent('ctd:open-filters', { detail: { sourceName, sourceType, returnFocus: e.currentTarget } }));

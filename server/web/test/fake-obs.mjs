@@ -99,7 +99,56 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   };
   const filterOut = (f, list) => ({ ...f, filterIndex: list.indexOf(f), filterSettings: { ...f.filterSettings } });
 
+  // W5's properties schema (ctd-obs-plugin): the fake knows chroma_key_filter_v2 only; other kinds answer ok: false,
+  // so the page's fallback form is tested too. Key Color shows only for a custom key colour (a modified callback).
+  const MASKED = ['licence_key'];
+  const chromaSchema = (sourceName, f) => {
+    const settings = { ...st.filterDefaults.chroma_key_filter_v2, ...f.filterSettings };
+    for (const k of MASKED) delete settings[k];
+    const prop = (name, type, description, extra = {}) => ({ name, type, description, longDescription: '', visible: true, enabled: true, ...extra });
+    return {
+      ok: true, target: 'filter', kind: f.filterKind, name: f.filterName, deferUpdate: false, settings,
+      defaults: { ...st.filterDefaults.chroma_key_filter_v2 }, maskedKeys: MASKED,
+      properties: [
+        prop('key_color_type', 'list', 'Key Color Type', { listType: 'list', format: 'string', items: [
+          { name: 'Green', value: 'green', enabled: true }, { name: 'Blue', value: 'blue', enabled: true },
+          { name: 'Magenta', value: 'magenta', enabled: true }, { name: 'Custom', value: 'custom', enabled: true }] }),
+        prop('key_color', 'color', 'Key Color', { visible: settings.key_color_type === 'custom' }),
+        prop('similarity', 'int', 'Similarity', { min: 1, max: 1000, step: 1, suffix: '', numberType: 'slider' }),
+        prop('smoothness', 'int', 'Smoothness', { min: 1, max: 1000, step: 1, suffix: '', numberType: 'slider' }),
+        prop('advanced', 'group', 'Advanced', { properties: [
+          prop('opacity', 'float', 'Opacity', { min: 0, max: 1, step: 0.01, suffix: '', numberType: 'slider', longDescription: '1 is fully opaque.' })] }),
+        prop('licence_key', 'text', 'Licence key', { textType: 'password' }),
+        prop('reset_color', 'button', 'Reset key color'),
+      ],
+    };
+  };
+  const schemaFilter = (d) => {
+    if (d.target !== 'filter') return { error: 'only filters in the fake' };
+    const f = (st.filters[d.sourceName] || []).find((x) => x.filterName === d.filterName);
+    if (!f) return { error: 'no such filter' };
+    if (f.filterKind !== 'chroma_key_filter_v2') return { error: 'no schema for this kind in the fake' };
+    return { f };
+  };
+
   const vendor = {
+    GetPropertiesSchema: (d) => {
+      const { f, error } = schemaFilter(d);
+      return f ? chromaSchema(d.sourceName, f) : { ok: false, error };
+    },
+    SetPropertiesSettings: (d) => {
+      const { f, error } = schemaFilter(d);
+      if (!f) return { ok: false, error };
+      f.filterSettings = { ...f.filterSettings, ...d.settings };
+      emit('SourceFilterSettingsChanged', { sourceName: d.sourceName, filterName: f.filterName, filterSettings: { ...f.filterSettings } });
+      return chromaSchema(d.sourceName, f);
+    },
+    PressPropertiesButton: (d) => {
+      const { f, error } = schemaFilter(d);
+      if (!f) return { ok: false, error };
+      if (d.property === 'reset_color') f.filterSettings = { ...f.filterSettings, key_color_type: 'green' };
+      return chromaSchema(d.sourceName, f);
+    },
     GetRelayStatus: () => st.relay,
     SetRelayServer: (d) => {
       if (!d.server) return { ok: false, error: 'server is missing' };
