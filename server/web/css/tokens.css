@@ -48,10 +48,15 @@
   --success: #23d161; /* PREVIEW, OK */
   --warn: #f2aa3c;
   --danger: #ff5a6e; /* destructive, PROGRAM outline */
-  --rec: #ff3b4e; /* LIVE and REC fills (void text on them) */
+  --rec: #ff3b4e; /* REC: the OBS mark's red record dot */
+  --on-air: var(--magenta); /* LIVE, PROGRAM: on air is magenta (hub CONVENTIONS: "live scene in magenta"); void text on it */
+  --danger-soft: rgb(255 90 110 / 14%);
   --brand-from: #0b8fb0;
   --brand-to: #c2008c;
   --brand-gradient: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  /* the same gradient for button fills under white text: the start darkened so white stays >= 4.5:1 */
+  --brand-from-strong: #087a96;
+  --brand-gradient-strong: linear-gradient(135deg, var(--brand-from-strong), var(--brand-to));
   --font-display: 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif;
   --font-body: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-num: 'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -88,9 +93,9 @@
   --color-accent-strong: var(--brand-from);
   --color-accent-soft: var(--accent-soft);
   --color-magenta: var(--magenta);
-  --color-live: var(--danger);
-  --color-live-strong: var(--rec);
-  --color-live-soft: rgb(255 59 78 / 16%);
+  --color-live: var(--on-air);
+  --color-live-strong: var(--on-air);
+  --color-live-soft: rgb(255 0 184 / 14%);
   --color-rec: var(--rec);
   --color-rec-soft: rgb(255 59 78 / 16%);
   --color-preview: var(--success);
@@ -154,7 +159,8 @@
   --shadow-2: 0 8px 24px rgb(0 0 0 / 45%);
   --shadow-3: 0 20px 60px rgb(0 0 0 / 60%);
   --glow-accent: 0 0 0 1px var(--ctd-cyan), 0 0 16px rgb(57 231 255 / 25%);
-  --glow-live: 0 0 0 1px var(--color-live), 0 0 18px rgb(255 59 78 / 35%);
+  --glow-live: 0 0 0 1px var(--on-air), 0 0 18px rgb(255 0 184 / 35%);
+  --glow-danger: 0 0 0 1px var(--danger), 0 0 18px rgb(255 90 110 / 35%);
   --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--ctd-cyan);
 
   /* --- motion --- */
