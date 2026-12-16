@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>CTD OBS Web</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand"><span class="mark">CTD</span> OBS <span class="dim">Web</span></div>
+      <div class="stats" id="stats" aria-live="polite"></div>
+      <div class="outputs" id="outputs" hidden>
+        <button id="stream-btn" class="out">Start streaming</button>
+        <button id="record-btn" class="out">Start recording</button>
+        <button id="pause-btn" class="small" hidden>Pause</button>
+        <button id="replay-btn" class="small" hidden>Save replay</button>
+        <button id="signout-btn" class="small ghost">Sign out</button>
+      </div>
+    </header>
+
+    <main id="signin" class="signin">
+      <form id="signin-form" class="card">
+        <h1>Sign in to CTD OBS</h1>
+        <p class="dim">The password is in the server's log the first time it starts, or the one set in
+          <code>CTD_OBS_PASSWORD</code>.</p>
+        <label>Password <input id="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit" id="signin-btn">Sign in</button>
+        <p id="signin-error" class="error" role="alert"></p>
+      </form>
+    </main>
+
+    <main id="app" class="app" hidden>
+      <section class="monitors">
+        <figure class="monitor" id="preview-monitor" hidden>
+          <figcaption>Preview <span id="preview-name" class="scene-name"></span></figcaption>
+          <img id="preview-img" alt="Preview" />
+        </figure>
+        <div class="transition" id="transition-box">
+          <label class="toggle"><input type="checkbox" id="studio-mode" /> Studio Mode</label>
+          <button id="transition-btn" hidden>Transition</button>
+          <select id="transition-select" aria-label="Transition"></select>
+          <label class="dur">ms <input type="number" id="transition-duration" min="0" max="20000" step="50" /></label>
+        </div>
+        <figure class="monitor program">
+          <figcaption>Program <span id="program-name" class="scene-name"></span></figcaption>
+          <img id="program-img" alt="Program" />
+        </figure>
+        <figure class="monitor vertical" id="vertical-monitor" hidden>
+          <figcaption>Vertical <span id="vertical-name" class="scene-name"></span></figcaption>
+          <img id="vertical-img" alt="Vertical program" />
+        </figure>
+      </section>
+
+      <section class="docks">
+        <div class="dock">
+          <h2>Scenes</h2>
+          <ul id="scenes" class="list"></ul>
+        </div>
+        <div class="dock">
+          <h2>Sources <span id="sources-scene" class="dim"></span></h2>
+          <ul id="sources" class="list"></ul>
+        </div>
+        <div class="dock wide">
+          <h2>Audio mixer</h2>
+          <div id="mixer"></div>
+        </div>
+        <div class="dock">
+          <h2>CTD Relay</h2>
+          <div id="relay"></div>
+        </div>
+        <div class="dock wide">
+          <h2>Feeds and sync</h2>
+          <div id="feeds"></div>
+          <div id="sync"></div>
+        </div>
+        <div class="dock">
+          <h2>Stream</h2>
+          <div id="stream-settings"></div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
