@@ -20,3 +20,11 @@ Branch `ui/w7-controls` (off `ctd/f7-web`). Files: `js/panels/{controls,transiti
 - Quick Transitions live in this browser (OBS config isn't reachable over obs-websocket).
 - "Missed frames" = renderSkippedFrames, "skipped (encoder)" = outputSkippedFrames, per OBS's Stats window.
 - `test/run.mjs` has a failure unrelated to W7 here (`ws` not installed for `server/web-server`).
+
+## After the W0 shell (PR #66 merged with #71)
+- Panels use the shell's ctx (`obs.on/onConnect/every`, `store`, `ui.confirm/toast/attempt/modal/toggle/button/statusPill`) and register in `js/panels/index.js`: `controls` and `transitions` (docks; they replace W0's smaller versions and keep its ids `#studio-mode`, `#pause-btn`, `#replay-btn`, `#transition-select`, `#transition-duration`), plus nav drawers `studio`, `stats`, `logs`, `outputs`.
+- `ui.confirm` has a `hold` option (hold 1.5 s, or type the word). The top bar and the Controls dock both call `toggleStream` / `toggleRecord` in `js/panels/_w7.js`: one confirm path. Start names the service only; Stop needs the hold. `test/run.mjs`'s `answer()` now holds the button to stop a stream.
+- `obs-state.js` stores `stream.congestion`.
+- Studio Mode: the Preview | Transition | Program monitors stay W0's `program.js`. My drawer has Duplicate scene and the swap / double-click settings. Double-click is a delegated listener in Controls on `#scenes [data-scene]` (W1's `scenes.js` is untouched); swap-off is handled in Controls.
+- CSS reads `css/tokens.css` names only (no hex, no font-family). The log view uses `--font-num` although a log isn't numbers-only; W8 may prefer otherwise.
+- Tests: `test/w7.mjs` drives the real app (130 checks); `run.mjs` 122/0; `ux-audit.mjs --strict` 0 serious. The 22 px `#studio-mode` switch input comes from W0's `ui.toggle`.
