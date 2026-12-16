@@ -99,6 +99,21 @@ else
 	obs_bin="$(command -v obs || true)"
 fi
 { [ -n "$obs_bin" ] && [ -x "$obs_bin" ]; } || fail "CTD OBS (obs) not found: set CTD_OBS_OBS_BIN"
+# The self-contained bundle (server/bundle.sh, Relay Pro Max's image): its own loader, libraries, Xvfb and data
+xvfb_bin=Xvfb
+xkb_args=()
+if [ -x "${self_dir}/lib/ld-linux-x86-64.so.2" ] && [ -x "${self_dir}/bin/Xvfb" ]; then
+	export PATH="${self_dir}/bin:${PATH}"
+	export LIBGL_DRIVERS_PATH="${self_dir}/lib/dri"
+	export __EGL_VENDOR_LIBRARY_DIRS="${self_dir}/share/glvnd/egl_vendor.d"
+	export __GLX_VENDOR_LIBRARY_NAME=mesa
+	export QT_PLUGIN_PATH="${self_dir}/lib/qt6/plugins"
+	export FONTCONFIG_FILE="${self_dir}/etc/fonts/fonts.conf"
+	export XKB_CONFIG_ROOT="${self_dir}/share/X11/xkb"
+	export XLOCALEDIR="${self_dir}/share/X11/locale"
+	xvfb_bin="${self_dir}/bin/Xvfb"
+	xkb_args=(-xkbdir "${self_dir}/share/X11/xkb")
+fi
 web_server="${CTD_OBS_WEB_SERVER:-$(first_existing "${share_dir}/web-server/server.mjs" "${self_dir}/web-server/server.mjs" || true)}"
 web_root="${CTD_OBS_WEB_ROOT:-$(first_existing "${share_dir}/web" "${self_dir}/web" || true)}"
 node_bin="${CTD_OBS_NODE:-$(command -v node || true)}"
@@ -195,11 +210,15 @@ on_signal() {
 }
 trap on_signal TERM INT
 
-# A screen in memory, on a display Xvfb picks itself (-displayfd)
+# A screen in memory, on a display Xvfb picks itself (-displayfd). X servers keep their sockets in /tmp/.X11-unix,
+# which only root may create for them: make it (sticky, world-writable, as the X packages do) when it's missing.
+if [ ! -d /tmp/.X11-unix ]; then
+	mkdir -p /tmp/.X11-unix 2>/dev/null && chmod 1777 /tmp/.X11-unix 2>/dev/null || true
+fi
 display_file="${XDG_RUNTIME_DIR}/xvfb-display"
 rm -f "$display_file"
-Xvfb -displayfd 3 -screen 0 "${CTD_OBS_SCREEN:-1920x1080x24}" -nolisten tcp -ac +extension GLX +render -noreset \
-	3>"$display_file" >/dev/null 2>&1 &
+"$xvfb_bin" -displayfd 3 -screen 0 "${CTD_OBS_SCREEN:-1920x1080x24}" -nolisten tcp -ac +extension GLX +render -noreset \
+	"${xkb_args[@]}" 3>"$display_file" >/dev/null 2>&1 &
 xvfb_pid=$!
 for _ in $(seq 1 100); do
 	[ -s "$display_file" ] && break

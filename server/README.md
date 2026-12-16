@@ -107,32 +107,47 @@ all of the above.
 
 ## Using CTD OBS in another image
 
-The Dockerfile's `ctd-obs` stage is `/opt/ctd-obs` on its own (`FROM scratch`): CTD OBS, the supervised-mode
-launcher, CTD OBS Web and its server (with `node_modules`), `share/ctd-obs-server/runtime-packages.sh` (the one list
-of runtime packages) and the licence notice sources. A product image (ctd-live-server-pro, with ctd-obs as a
-submodule at `ctd-obs/`) builds it and copies it in. The product image must be **Ubuntu 26.04** (CTD OBS links
-against its Qt, FFmpeg and glibc):
+The Dockerfile's `ctd-obs` stage (`FROM scratch`) is CTD OBS as a **self-contained bundle** (`server/bundle.sh`):
+
+- `/out/opt/ctd-obs`: CTD OBS, the browser source with CEF, the vertical canvas, obs-websocket, the supervised-mode
+  launcher (`ctd-obs-supervised.sh`, also `bin/ctd-obs-server`), CTD OBS Web and its server (with `node_modules`),
+  Xvfb and xkbcomp, Mesa's software OpenGL (llvmpipe), Qt's plugins, fonts, X keyboard data, and every shared
+  library they use down to glibc and its loader. Every ELF file is patched to load from `/opt/ctd-obs` only
+  (interpreter `/opt/ctd-obs/lib/ld-linux-x86-64.so.2`, RPATH into the bundle), so it runs on another distribution
+  as it is: nothing is needed from the image's `/usr` but `/bin/sh`, coreutils and **Node.js 20+** (for CTD OBS Web's
+  server). It must sit at `/opt/ctd-obs`.
+- `/out/usr/share/doc/ctd-obs`: the licence notices and source list (`server/NOTICES.md`, `write-notices.sh`).
+
+CI runs it on Relay Pro Max's runtime base, `node:24.21.0-bookworm-slim` (Debian 12, glibc 2.36), unchanged, as
+uid 568 (stage `bookworm-test`, `RUN_UID=568 server/test/supervised-test.sh`).
+
+From the product repository (ctd-live-server-pro, ctd-obs as a submodule at `ctd-obs/`):
 
 ```sh
-docker build --target ctd-obs -f ctd-obs/server/Dockerfile -t ctd-obs-dist \
-  --build-arg CTD_OBS_REVISION=... --build-arg CTD_OBS_PLUGIN_REVISION=... --build-arg CTD_OBS_CANVAS_REVISION=... \
+docker build --target ctd-obs -f ctd-obs/server/Dockerfile -t ctd-obs-bundle \
+  --build-arg CTD_OBS_COMMIT=$(git -C ctd-obs rev-parse --short=7 HEAD) \
+  --build-arg CTD_OBS_REVISION=$(git -C ctd-obs rev-parse HEAD) \
+  --build-arg CTD_OBS_PLUGIN_REVISION=$(git -C ctd-obs rev-parse HEAD:plugins/ctd-live-source) \
+  --build-arg CTD_OBS_CANVAS_REVISION=$(git -C ctd-obs rev-parse HEAD:plugins/ctd-vertical-canvas) \
   ctd-obs
-docker build --build-context ctd-obs=docker-image://ctd-obs-dist -t product .
+docker build --build-context ctd-obs=docker-image://ctd-obs-bundle -t product .
 ```
 
 ```dockerfile
-FROM ubuntu:26.04
-COPY --from=ctd-obs /opt/ctd-obs /opt/ctd-obs
-RUN sh /opt/ctd-obs/share/ctd-obs-server/runtime-packages.sh install \
- && set -a && . /opt/ctd-obs/share/ctd-obs-server/notices/revisions.env && set +a \
- && sh /opt/ctd-obs/share/ctd-obs-server/write-notices.sh /opt/ctd-obs/share/ctd-obs-server/notices
-# Relay Pro then runs CTD_OBS_BIN=/opt/ctd-obs/ctd-obs-supervised.sh
+FROM node:24.21.0-bookworm-slim
+COPY --from=ctd-obs /out/ /
+# Relay Pro runs CTD_OBS_BIN=/opt/ctd-obs/ctd-obs-supervised.sh; give the container 1 GB of /dev/shm
 ```
 
-`write-notices.sh` writes `/usr/share/doc/ctd-obs` (NOTICES.md, COPYING files, SOURCES.txt with the commits,
-packages.txt); `server/NOTICES.md` says what a published image must carry. The same stage also works from a parent
-context with a named context (`--build-context`) in bake or compose. amd64 for now; OBS's build spec names CEF for
-linux aarch64 too, so arm64 can follow.
+Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION`, `CTD_OBS_PLUGIN_REVISION`,
+`CTD_OBS_CANVAS_REVISION` (notices and labels); optional secret `extra_ca` (a TLS-intercepting proxy's CA, for npm).
+The build context must be the ctd-obs checkout with its submodules. In bake or compose, the same stage is a named
+context (`contexts: { ctd-obs: "target:ctd-obs" }` with the ctd-obs Dockerfile as another target). amd64 for now;
+OBS's build spec names CEF for linux aarch64 too, so arm64 can follow. The bundle is about 1 GB (CEF and LLVM are most
+of it).
+
+The standalone image's own runtime stage uses the same tree without bundling (stage `assemble`, on Ubuntu 26.04 with
+`server/runtime-packages.sh`, the one list of runtime packages, which the build checks against what the tree links).
 
 ## Security
 

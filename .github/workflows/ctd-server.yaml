@@ -176,6 +176,30 @@ jobs:
       - name: Supervised mode (Relay Pro Max)
         run: PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh "$IMAGE"
 
+      # The bundle (stage ctd-obs, server/bundle.sh) on Relay Pro Max's runtime base, node:24-bookworm-slim (Debian 12,
+      # glibc 2.36), unchanged: supervised mode as uid 568, /healthz 200, obs-websocket, a rendered landscape frame
+      - name: Build the bundle on bookworm (stage bookworm-test)
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: server/Dockerfile
+          target: bookworm-test
+          build-args: |
+            CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
+            CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
+            CTD_OBS_PLUGIN_REVISION=${{ steps.commit.outputs.plugin }}
+            CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
+          tags: ctd-obs-bookworm:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=ctd-obs-server
+
+      - name: Supervised mode from the bundle on bookworm, as uid 568
+        run: |
+          docker run --rm --entrypoint sh ctd-obs-bookworm:ci -c \
+            'cat /etc/debian_version; du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; /opt/ctd-obs/bin/obs --version'
+          RUN_UID=568 PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh ctd-obs-bookworm:ci
+
       - name: Measure (landscape 1080p30 + vertical 1080x1920, x264 veryfast, 60 s)
         run: |
           mkdir -p "$RUNNER_TEMP/media"

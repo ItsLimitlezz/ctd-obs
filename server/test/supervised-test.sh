@@ -6,6 +6,9 @@
 # SIGTERM stops it cleanly (exit 0); a configuration error exits 78.
 #
 #   server/test/supervised-test.sh <image>      (PYTHON: a python3 with `websockets`; default python3)
+#
+# RUN_UID=568: run as that user instead of the caller (Relay Pro Max's runtime user); the test files are handed to it
+# and read back through the image, and the recording file itself isn't looked at.
 set -euo pipefail
 
 image="${1:?usage: supervised-test.sh <image>}"
@@ -29,8 +32,24 @@ mkdir -p "$work/obs-config"
 chmod 0700 "$work/obs-config"
 password="$(openssl rand -hex 16)"
 (umask 0077 && printf '%s\n' "$password" >"$work/obs-config/ws-password" && openssl rand -hex 32 >"$work/obs-config/relay-identity.key")
+host_tmp="$(mktemp -d)" # the test's own files, outside the folder the container gets
+cp "$work/obs-config/relay-identity.key" "$host_tmp/identity.key" # the test signs with it
 
-run_args=(--network host --user "$(id -u):$(id -g)" --shm-size 1g --cap-drop ALL --security-opt no-new-privileges
+run_uid="${RUN_UID:-}"
+user="$(id -u):$(id -g)"
+if [ -n "$run_uid" ]; then
+	user="${run_uid}:${run_uid}"
+	docker run --rm -v "$work:/data" --user 0 --entrypoint chown "$image" -R "$user" /data
+fi
+# read a file in the test folder (owned by RUN_UID when it is set)
+read_back() {
+	if [ -n "$run_uid" ]; then
+		docker run --rm -v "$work:/data" --user "$user" --entrypoint sh "$image" -c "$1"
+	else
+		(cd "$work" && sh -c "${1//\/data/$work}")
+	fi
+}
+run_args=(--network host --user "$user" --shm-size 1g --cap-drop ALL --security-opt no-new-privileges
 	-v "$work:/data" --entrypoint /opt/ctd-obs/bin/ctd-obs-server)
 docker run -d --name "$name" "${run_args[@]}" \
 	-e CTD_OBS_DATA_DIR=/data/obs \
@@ -39,7 +58,7 @@ docker run -d --name "$name" "${run_args[@]}" \
 	-e CTD_OBS_WS_PORT="$ws_port" -e CTD_OBS_WEB_PORT="$web_port" -e CTD_OBS_WEB_BASE_PATH=/obs \
 	-e CTD_OBS_RELAY_URL=http://127.0.0.1:1 \
 	"$image" >/dev/null
-say "started (as uid $(id -u), no capabilities, loopback ports ${ws_port} and ${web_port})"
+say "started (as ${user}, no capabilities, loopback ports ${ws_port} and ${web_port})"
 
 # Ready: GET /healthz answers 200
 deadline=$((SECONDS + 180))
@@ -49,16 +68,24 @@ until [ "$(curl -s -o "$work/healthz.json" -w '%{http_code}' "http://127.0.0.1:$
 	sleep 2
 done
 say "/healthz 200: $(cat "$work/healthz.json")"
-[ "$(stat -c %a "$work/obs")" = 700 ] || die "CTD_OBS_DATA_DIR isn't 0700"
+[ "$(read_back 'stat -c %a /data/obs')" = 700 ] || die "CTD_OBS_DATA_DIR isn't 0700"
 
 # obs-websocket with the password from the file
-log_file="$(ls -t "$work"/obs/ctd-obs/logs/*.txt | head -n1)"
+{
+	echo '#!/bin/bash'
+	declare -f read_back
+	printf "run_uid='%s' user='%s' work='%s' image='%s'\n" "$run_uid" "$user" "$work" "$image"
+	echo "read_back 'cat \"\$(ls -t /data/obs/ctd-obs/logs/*.txt | head -n1)\"'"
+} >"$host_tmp/read-log.sh"
+recordings=(--recordings-dir "$work/obs/recordings")
+[ -n "$run_uid" ] && recordings=()
 CTD_OBS_PASSWORD="$password" "$python" "$here/e2e.py" --skip-http --ws-url "ws://127.0.0.1:${ws_port}" \
-	--recordings-dir "$work/obs/recordings" --expect-record-dir /data/obs/recordings \
-	--log-file "$log_file" --cleanup || die "e2e against the supervised CTD OBS"
+	"${recordings[@]}" --expect-record-dir /data/obs/recordings \
+	--log-command "bash $host_tmp/read-log.sh" \
+	--cleanup || die "e2e against the supervised CTD OBS"
 
 # The page: refused without an identity header, served with a signed one (and on the stripped path)
-"$python" - "$work/obs-config/relay-identity.key" "$web_port" <<'EOF' || die "the page and the identity header"
+"$python" - "$host_tmp/identity.key" "$web_port" <<'EOF' || die "the page and the identity header"
 import base64, hashlib, hmac, json, os, sys, time, urllib.error, urllib.request
 secret = bytes.fromhex(open(sys.argv[1]).read().strip())
 port = sys.argv[2]

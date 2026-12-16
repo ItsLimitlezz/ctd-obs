@@ -12,9 +12,13 @@
 # Stages:
 #   build       compiles CTD OBS (browser source on, CEF from OBS's own build spec) into the relocatable /opt/ctd-obs
 #   web-deps    CTD OBS Web's server's Node dependencies (server/web-server, npm ci --omit=dev)
-#   ctd-obs     /opt/ctd-obs alone: CTD OBS, the supervised-mode launcher, CTD OBS Web and its server, the runtime
-#               package list and the licence notices; what another image copies in ("Using CTD OBS in another image"
-#               in server/README.md):  docker build --target ctd-obs -f ctd-obs/server/Dockerfile ctd-obs
+#   assemble    /opt/ctd-obs with the supervised-mode launcher, CTD OBS Web and its server, the runtime package list
+#               and the licence notice sources (needs Ubuntu 26.04's runtime packages: the standalone image uses it)
+#   bundle      the same tree made self-contained (server/bundle.sh): every library down to glibc, Xvfb, Mesa, Qt
+#               plugins, CEF; patched to load only from /opt/ctd-obs
+#   ctd-obs     FROM scratch: /out/opt/ctd-obs (the bundle) and /out/usr/share/doc/ctd-obs (notices); what another
+#               image copies in with COPY --from=ctd-obs /out/ / ("Using CTD OBS in another image", server/README.md):
+#               docker build --target ctd-obs -f ctd-obs/server/Dockerfile ctd-obs
 #   runtime     the CTD OBS Server image (the default target): Xvfb, Caddy, tini
 #
 # Build args: CTD_OBS_COMMIT (short commit, for the version string), CTD_OBS_REVISION, CTD_OBS_PLUGIN_REVISION,
@@ -152,8 +156,30 @@ RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
     fi; \
     chmod -R a+rX,go-w /opt/ctd-obs
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The self-contained bundle (server/bundle.sh): /opt/ctd-obs with Xvfb, Mesa, Qt's plugins, CEF and every library down
+# to glibc and its loader, patched to load only from /opt/ctd-obs, so it runs on another distribution as it is
+# (Relay Pro Max's runtime: node:24-bookworm-slim). Plus the licence notices in /usr/share/doc/ctd-obs.
+FROM ${UBUNTU_IMAGE} AS bundle
+ARG DEBIAN_FRONTEND=noninteractive
+COPY server/runtime-packages.sh /tmp/runtime-packages.sh
+RUN sh /tmp/runtime-packages.sh install \
+    && apt-get update && apt-get install -y --no-install-recommends patchelf xkb-data x11-xkb-utils python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=assemble /opt/ctd-obs /out/opt/ctd-obs
+COPY server/bundle.sh /tmp/bundle.sh
+RUN bash /tmp/bundle.sh /out/opt/ctd-obs \
+    && set -a && . /out/opt/ctd-obs/share/ctd-obs-server/notices/revisions.env && set +a \
+    && sh /out/opt/ctd-obs/share/ctd-obs-server/write-notices.sh /out/opt/ctd-obs/share/ctd-obs-server/notices \
+         /out/usr/share/doc/ctd-obs
+
+# What another image copies in:  COPY --from=ctd-obs /out/ /
 FROM scratch AS ctd-obs
-COPY --from=assemble /opt/ctd-obs /opt/ctd-obs
+COPY --from=bundle /out/ /out/
+
+# CI only (.github/workflows/ctd-server.yaml): the bundle on Relay Pro Max's runtime base, exactly as it runs there
+FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS bookworm-test
+COPY --from=ctd-obs /out/ /
 
 # ---------------------------------------------------------------------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS runtime
@@ -170,7 +196,7 @@ RUN sh /tmp/runtime-packages.sh install \
     && chown ctd:ctd /config /recordings
 
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
-COPY --from=ctd-obs /opt/ctd-obs /opt/ctd-obs
+COPY --from=assemble /opt/ctd-obs /opt/ctd-obs
 # The licence notices and source list (server/NOTICES.md) in /usr/share/doc/ctd-obs
 RUN ln -s /opt/ctd-obs/share/ctd-obs-server/web /srv/web \
     && ln -s /opt/ctd-obs/bin/ctd-obs-standalone /usr/local/bin/ctd-obs-server \
