@@ -524,6 +524,7 @@ async function supervisedTests(browser) {
       socket.pipe(up);
     });
     up.on('error', () => socket.destroy());
+    socket.on('error', () => up.destroy()); // the page goes away while the proxy tears down: not a test failure
   });
   await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${proxy.address().port}`;
