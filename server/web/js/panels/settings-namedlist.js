@@ -2,7 +2,7 @@
 // import, export. Each action shows only when obs-websocket or the CTD plugin can do it; switching is blocked while
 // live, with the reason.
 
-import { h, ensureCss, useShellUi, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests, listen, maybeVendor } from './settings-kit.js';
+import { h, useShellUi, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests, listen, maybeVendor } from './settings-kit.js';
 
 // kind: {
 //   what: 'profile', title: 'Profiles', listEvent, currentEvent,
@@ -13,7 +13,6 @@ import { h, ensureCss, useShellUi, notify, confirmDialog, promptName, nameError,
 // }
 // Anything that can switch profile or collection, even for a moment, is off while live (the plugin refuses it too).
 export function createNamedList(root, ctx, kind) {
-  ensureCss();
   useShellUi(ctx.ui);
   const obs = ctx.obs;
   let state = { current: '', names: [] };

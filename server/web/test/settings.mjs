@@ -25,7 +25,7 @@ const TYPES = {
 
 const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/base.css">
-<link rel="stylesheet" href="/css/components.css"><title>W4</title>
+<link rel="stylesheet" href="/css/components.css"><link rel="stylesheet" href="/css/lanes/w4.css"><title>W4</title>
 <style>#root{padding:12px;height:100vh;box-sizing:border-box}</style></head>
 <body><main id="root"></main><div id="layers"></div><div id="toast" class="toast" role="status" hidden></div>
 <script type="module">

@@ -1,7 +1,7 @@
 // Lane W9's fake obs-websocket requests: scene item transforms for the Edit Transform dialog and the preview editor.
 // Gives every scene item a sceneItemTransform (GetSceneItemList returns it, like obs-websocket 5), and answers
 // GetSceneItemTransform / SetSceneItemTransform (emitting SceneItemTransformChanged), GetCurrentProgramScene and
-// GetCurrentPreviewScene. The canvas size comes from the core's GetVideoSettings (state.video).
+// GetCurrentPreviewScene. The canvas size comes from GetVideoSettings (test/fake/w4-settings.mjs, state.video).
 
 // what SetSceneItemTransform accepts; the rest of a transform is read-only, and OBS refuses it
 const WRITABLE = [
