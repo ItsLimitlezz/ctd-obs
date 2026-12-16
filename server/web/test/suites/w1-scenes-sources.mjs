@@ -27,10 +27,12 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     const src = (name) => `#sources li[data-source="${name}"]`;
     const mi = (label) => `.menu .menu-item:has-text("${label}")`;
     const sceneMenu = async (name) => {
+      await page.hover(scene(name)); // ⋯ shows on hover on desktop
       await page.click(`${scene(name)} .row-more`);
       await page.waitForSelector('.menu');
     };
     const sourceMenu = async (name) => {
+      await page.hover(src(name)); // ⋯ shows on hover on desktop
       await page.click(`${src(name)} .row-more`);
       await page.waitForSelector('.menu');
     };
@@ -118,6 +120,7 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
 
     // without CTD OBS's scene order hook (the suite's own page connected before it was on), reordering
     // shows as unavailable, not broken
+    await bare.hover('#scenes li[data-scene="Camera 2"]');
     await bare.click('#scenes li[data-scene="Camera 2"] .row-more');
     await bare.waitForSelector('.menu');
     check(await bare.isDisabled('.menu .menu-item:has-text("needs a newer CTD plugin")'), 'W1 scenes: Order shows "needs a newer CTD plugin" without the plugin');
