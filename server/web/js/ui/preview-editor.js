@@ -47,11 +47,17 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   const liveBox = labelled(T('Edit live'), 'pe-live');
   const editBtn = document.createElement('button');
   editBtn.type = 'button';
-  editBtn.className = 'tf-btn pe-edit';
+  editBtn.className = 'btn btn-secondary pe-edit';
   editBtn.textContent = T('Edit transform…');
   toolbar.append(status, snapBox.label, liveBox.label, editBtn);
   (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
   function labelled(text, cls) {
+    // W0's switch where there is one (44 px target); a plain checkbox otherwise
+    if (ctx.ui && typeof ctx.ui.toggle === 'function') {
+      const label = ctx.ui.toggle({ label: text });
+      label.classList.add(cls);
+      return { label, input: label.querySelector('input') };
+    }
     const label = document.createElement('label');
     label.className = cls;
     const input = document.createElement('input');
@@ -221,9 +227,15 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       pts.forEach((p, n) => (n ? c.lineTo(...P(p)) : c.moveTo(...P(p))));
       c.closePath();
     };
-    // guides in the accent colour (a token); the selection box stays OBS red
+    // colours from the design tokens: box --danger (OBS's red), handles and guides --accent
+    const cs = getComputedStyle(overlay);
+    const tok = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+    const BOX = tok('--danger', 'red');
+    const ACCENT = tok('--accent', 'cyan');
+    const INK = tok('--text', 'white');
+    const VOID = tok('--bg', 'black');
     c.lineWidth = 1 * dpr;
-    c.strokeStyle = getComputedStyle(overlay).getPropertyValue('--tf-cyan').trim() || '#39e7ff';
+    c.strokeStyle = ACCENT;
     c.setLineDash([6 * dpr, 4 * dpr]);
     if (st.guides.x !== null) {
       c.beginPath();
@@ -241,17 +253,19 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     // hover
     const hover = st.hover !== null && !st.selected.has(st.hover) ? byId(st.hover) : null;
     if (hover && hover.transform) {
-      c.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+      c.strokeStyle = BOX;
+      c.globalAlpha = 0.55;
       c.lineWidth = 1 * dpr;
       poly(g.corners(hover.transform));
       c.stroke();
+      c.globalAlpha = 1;
     }
     // selection: red box, 8 handles (none when locked or read-only)
     const one = st.selected.size === 1;
     for (const item of selectedItems()) {
       if (!item.transform) continue;
       const locked = item.sceneItemLocked;
-      c.strokeStyle = '#ff2d2d';
+      c.strokeStyle = BOX;
       c.lineWidth = 2 * dpr;
       if (locked) c.setLineDash([5 * dpr, 4 * dpr]);
       poly(g.corners(item.transform));
@@ -261,23 +275,25 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
         const hs = (one ? HANDLE_PX : HANDLE_PX - 2) * dpr;
         for (const hd of g.HANDLES) {
           const [x, y] = P(g.toCanvas(item.transform, hd.u, hd.v));
-          c.fillStyle = '#ff2d2d';
+          c.fillStyle = ACCENT;
           c.fillRect(x - hs / 2, y - hs / 2, hs, hs);
-          c.strokeStyle = '#ffffff';
+          c.strokeStyle = VOID;
           c.lineWidth = 1 * dpr;
           c.strokeRect(x - hs / 2, y - hs / 2, hs, hs);
         }
       }
       // name tag
       const label = `${locked ? '🔒 ' : ''}${item.sourceName}`;
-      c.font = `${12 * dpr}px system-ui, sans-serif`;
+      c.font = `${12 * dpr}px ${tok('--font-body', 'sans-serif')}`;
       const tw = c.measureText(label).width + 8 * dpr;
       const box = g.aabb(item.transform);
       const lx = Math.min(Math.max(0, ox + box.left * s), W - tw);
       const ly = Math.max(0, oy + box.top * s - 18 * dpr);
-      c.fillStyle = 'rgba(7, 8, 12, 0.85)';
+      c.fillStyle = VOID;
+      c.globalAlpha = 0.85;
       c.fillRect(lx, ly, tw, 18 * dpr);
-      c.fillStyle = '#ffffff';
+      c.globalAlpha = 1;
+      c.fillStyle = INK;
       c.fillText(label, lx + 4 * dpr, ly + 13 * dpr);
     }
   }

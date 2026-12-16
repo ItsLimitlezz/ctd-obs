@@ -149,22 +149,31 @@ export async function openTransform(ctx, sceneName, sceneItemId) {
   const num = (id, label, { step = 1, min, max, unit } = {}) =>
     el('label', { class: 'tf-field' }, el('span', {}, T(label)),
       el('span', { class: 'tf-input' },
-        el('input', { type: 'number', id: `tf-${id}`, 'data-k': id, step, min, max, inputmode: 'decimal' }),
+        el('input', { type: 'number', class: 'input input-number', id: `tf-${id}`, 'data-k': id, step, min, max, inputmode: 'decimal' }),
         unit ? el('span', { class: 'tf-unit', 'aria-hidden': 'true' }, unit) : null));
   const select = (id, label, options) =>
     el('label', { class: 'tf-field tf-stack' }, el('span', {}, T(label)),
-      el('select', { id: `tf-${id}`, 'data-k': id }, options.map(([text, value]) => el('option', { value: String(value) }, T(text)))));
+      el('select', { class: 'select', id: `tf-${id}`, 'data-k': id }, options.map(([text, value]) => el('option', { value: String(value) }, T(text)))));
 
+  // W0's switch (44 px) where there is one
+  const cropToggle = () => {
+    if (ctx.ui && typeof ctx.ui.toggle === 'function') {
+      const lbl = ctx.ui.toggle({ id: 'tf-cropToBounds', label: T('Crop to bounding box') });
+      lbl.querySelector('input').dataset.k = 'cropToBounds';
+      return lbl;
+    }
+    return el('label', { class: 'tf-check' }, el('input', { type: 'checkbox', id: 'tf-cropToBounds', 'data-k': 'cropToBounds' }), T('Crop to bounding box'));
+  };
   const liveBar = el('div', { class: 'tf-live', role: 'alert', hidden: true },
     el('span', {}, T('This scene is on Program: changes show on the stream.')),
-    el('button', { type: 'button', class: 'tf-btn tf-danger', id: 'tf-edit-live', onclick: async () => {
+    el('button', { type: 'button', class: 'btn btn-danger tf-btn tf-danger', id: 'tf-edit-live', onclick: async () => {
       if (await askConfirm(ctx, LIVE_CONFIRM)) {
         liveAllowed = true;
         renderLive();
       }
     } }, T('Edit live')));
 
-  const actionBtn = (a) => el('button', { type: 'button', class: 'tf-btn', 'data-action': a.id, onclick: () => runAction(a.id) }, T(a.label));
+  const actionBtn = (a) => el('button', { type: 'button', class: 'btn btn-secondary tf-btn', 'data-action': a.id, onclick: () => runAction(a.id) }, T(a.label));
   const form = el('form', { class: 'tf-form', method: 'dialog', onsubmit: (e) => e.preventDefault() },
     el('fieldset', { class: 'tf-group' }, el('legend', {}, T('Position and size')),
       num('positionX', 'Position X', { step: 1, unit: 'px' }), num('positionY', 'Position Y', { step: 1, unit: 'px' }),
@@ -176,21 +185,43 @@ export async function openTransform(ctx, sceneName, sceneItemId) {
       select('boundsType', 'Bounding box type', g.BOUNDS.map((b) => [BOUNDS_LABELS[b], b])),
       select('boundsAlignment', 'Alignment in bounding box', ALIGNMENTS),
       num('boundsWidth', 'Bounds width', { step: 1, min: 1, unit: 'px' }), num('boundsHeight', 'Bounds height', { step: 1, min: 1, unit: 'px' }),
-      el('label', { class: 'tf-check' }, el('input', { type: 'checkbox', id: 'tf-cropToBounds', 'data-k': 'cropToBounds' }), T('Crop to bounding box'))),
+      cropToggle()),
     el('fieldset', { class: 'tf-group' }, el('legend', {}, T('Crop')),
       num('cropLeft', 'Left', { min: 0, unit: 'px' }), num('cropTop', 'Top', { min: 0, unit: 'px' }),
       num('cropRight', 'Right', { min: 0, unit: 'px' }), num('cropBottom', 'Bottom', { min: 0, unit: 'px' })),
     el('div', { class: 'tf-actions', role: 'group', 'aria-label': T('Quick actions') }, ACTIONS.map(actionBtn)));
 
-  const dlg = el('dialog', { class: 'tf-dialog', 'aria-labelledby': 'tf-title', 'data-scene': sceneName, 'data-item': String(sceneItemId) },
-    el('header', { class: 'tf-head' },
-      el('h2', { id: 'tf-title' }, T('Edit transform'), el('span', { class: 'tf-sub' }, sourceName)),
-      el('button', { type: 'button', class: 'tf-btn tf-icon', 'aria-label': T('Close'), onclick: () => close() }, '✕')),
-    liveBar, form,
-    el('footer', { class: 'tf-foot' },
-      el('span', { class: 'tf-canvas' }, `${T('Canvas')} ${canvas.width}×${canvas.height}`),
-      el('button', { type: 'button', class: 'tf-btn', id: 'tf-revert', onclick: () => commit(original) }, T('Revert')),
-      el('button', { type: 'button', class: 'tf-btn tf-primary', onclick: () => close() }, T('Done'))));
+  const revertBtn = el('button', { type: 'button', class: 'btn btn-secondary tf-btn', id: 'tf-revert', onclick: () => commit(original) }, T('Revert'));
+  const doneBtn = el('button', { type: 'button', class: 'btn btn-primary tf-btn tf-primary', id: 'tf-done', onclick: () => close() }, T('Done'));
+  const body = el('div', { class: 'tf-body', 'data-scene': sceneName, 'data-item': String(sceneItemId) },
+    el('p', { class: 'tf-sub' }, sourceName, el('span', { class: 'tf-canvas' }, ` · ${T('Canvas')} ${canvas.width}×${canvas.height}`)),
+    liveBar, form);
+
+  // W0's ui.modal (focus trap, Escape, scrim); a native <dialog> where there is none
+  let dlg;
+  let closeLayer;
+  if (ctx.ui && typeof ctx.ui.modal === 'function') {
+    const m = ctx.ui.modal({ title: T('Edit transform'), body, actions: [revertBtn, doneBtn], size: 'lg', onclose: () => close() });
+    dlg = m.el;
+    closeLayer = () => m.close(true);
+  } else {
+    dlg = el('dialog', { 'aria-labelledby': 'tf-title' },
+      el('header', { class: 'tf-head' },
+        el('h2', { id: 'tf-title' }, T('Edit transform')),
+        el('button', { type: 'button', class: 'btn btn-icon btn-ghost tf-btn tf-icon', 'aria-label': T('Close'), onclick: () => close() }, '✕')),
+      body, el('footer', { class: 'tf-foot' }, revertBtn, doneBtn));
+    dlg.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close();
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    closeLayer = () => {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+    };
+  }
+  dlg.classList.add('tf-dialog');
 
   const field = (k) => dlg.querySelector(`[data-k="${k}"]`);
   const round = (v, d = 2) => String(Math.round(v * 10 ** d) / 10 ** d);
@@ -217,7 +248,7 @@ export async function openTransform(ctx, sceneName, sceneItemId) {
     const locked = !editable();
     liveBar.hidden = !live.isLive(sceneName) || liveAllowed;
     for (const f of form.querySelectorAll('input, select, button')) f.disabled = locked;
-    dlg.querySelector('#tf-revert').disabled = locked;
+    revertBtn.disabled = locked;
     if (!locked) fill();
   }
 
@@ -282,25 +313,20 @@ export async function openTransform(ctx, sceneName, sceneItemId) {
   };
   const offs = [listen(obs, 'SceneItemTransformChanged', onChanged), listen(obs, 'SceneItemRemoved', onRemoved)];
 
+  let closed = false;
   async function close() {
-    if (!dlg.isConnected) return;
-    await setter.flush();
+    if (closed) return;
+    closed = true;
     offs.forEach((off) => off());
     live.stop();
-    if (dlg.open) dlg.close();
-    dlg.remove();
+    closeLayer();
     if (open && open.dlg === dlg) open = null;
+    await setter.flush();
   }
-  dlg.addEventListener('cancel', (e) => {
-    e.preventDefault();
-    close();
-  });
 
-  document.body.append(dlg);
   fill();
   renderLive();
-  dlg.showModal();
-  dlg.querySelector('#tf-positionX').focus();
+  if (!field('positionX').disabled) field('positionX').focus();
   open = { dlg, close };
   return open;
 }
@@ -316,8 +342,8 @@ export const panel = {
     elm.classList.add('tf-panel');
     elm.replaceChildren(el('p', { class: 'tf-hint' }, T('Select a source on the preview or in Sources, then:')),
       el('div', { class: 'tf-actions' },
-        el('button', { type: 'button', class: 'tf-btn tf-primary', 'data-action': 'edit', onclick: () => run('edit') }, T('Edit transform…')),
-        ACTIONS.map((a) => el('button', { type: 'button', class: 'tf-btn', 'data-action': a.id, onclick: () => run(a.id) }, T(a.label)))));
+        el('button', { type: 'button', class: 'btn btn-primary tf-btn tf-primary', 'data-action': 'edit', onclick: () => run('edit') }, T('Edit transform…')),
+        ACTIONS.map((a) => el('button', { type: 'button', class: 'btn btn-secondary tf-btn', 'data-action': a.id, onclick: () => run(a.id) }, T(a.label)))));
     async function run(id) {
       const sel = readSelection(ctx);
       if (!sel.sceneName || !sel.sceneItemIds.length) return notify(ctx, T('Select a source first'));

@@ -10,14 +10,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 const HARNESS = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark"><title>W9 harness</title><link rel="stylesheet" href="/app.css">
-<style>body{padding:12px} .monitor{max-width:960px}</style></head>
-<body><main class="app"><section class="monitors">
-<figure class="monitor program" id="mon"><figcaption>Program <span id="scene-name" class="scene-name"></span></figcaption>
-<img id="program-img" alt="Program"></figure></section></main>
-<div id="toast" class="toast" role="status" hidden></div>
+<meta name="color-scheme" content="dark"><title>W9 harness</title>
+<link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css"><link rel="stylesheet" href="/css/panels/monitors.css">
+<style>body{padding:12px} .monitors{height:min(640px, 80vh)} .monitor{max-width:960px}</style></head>
+<body><main><section class="monitors" aria-label="Monitors">
+<figure class="monitor monitor-program" id="mon"><figcaption>Program <span id="scene-name" class="monitor-scene"></span></figcaption>
+<div class="screen"><img id="program-img" alt="Program"></div></figure></section></main>
+<div id="toast" aria-live="polite"></div><div id="layers"></div>
 <script type="module">
-import { ObsWs } from '/js/obsws.js';
+import { ObsWs } from '/js/core/obsws.js';
+import * as realUi from '/js/ui/index.js';
 import { createPreviewEditor } from '/js/ui/preview-editor.js';
 import * as transform from '/js/panels/transform.js';
 const url = new URL('/ws', location.href); url.protocol = 'ws:';
@@ -28,7 +31,8 @@ const values = new Map(); const subs = new Map();
 const store = { get: (k) => values.get(k), set: (k, v) => { values.set(k, v); (subs.get(k) || []).forEach((f) => f(v)); },
   subscribe: (k, f) => { if (!subs.has(k)) subs.set(k, new Set()); subs.get(k).add(f); return () => subs.get(k).delete(f); } };
 const toasts = [];
-const ui = { toast: (t) => { toasts.push(t); const el = document.getElementById('toast'); el.textContent = t; el.hidden = false; } };
+// W0's components; confirm goes through the browser's dialog so the test can answer it
+const ui = { ...realUi, toast: (t, tone) => { toasts.push(t); realUi.toast(t, tone); }, confirm: async ({ text }) => window.confirm(text) };
 const ctx = { obs, store, ui, t: (s) => s };
 const img = document.getElementById('program-img');
 const scene = new URLSearchParams(location.search).get('scene') || 'Camera 1';
@@ -77,7 +81,10 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
 
   fake.state.program = 'Camera 1';
   fake.state.studio = false;
-  for (const i of fake.state.items['Camera 1']) i.sceneItemEnabled = true; // the page tests hid the lower third
+  // the page tests hid, locked and reordered the lower third: put the scene back as fake-obs starts it
+  fake.state.items['Camera 1'].sort((a, b) => a.sceneItemId - b.sceneItemId).forEach((i, n) => {
+    Object.assign(i, { sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: n });
+  });
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -216,8 +223,8 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   // ---- the Edit Transform dialog
   const opened = { ...tf(2) };
   await page.keyboard.press('Enter');
-  check(await until(() => page.isVisible('dialog.tf-dialog[open]')), 'dialog: Enter on a selection opens Edit transform');
-  check((await page.textContent('.tf-sub')) === 'Lower third', 'dialog: names the source');
+  check(await until(() => page.isVisible('.tf-dialog')), 'dialog: Enter on a selection opens Edit transform');
+  check((await page.textContent('.tf-sub')).startsWith('Lower third'), 'dialog: names the source');
   await page.fill('#tf-positionX', '300');
   check(await until(() => tf(2).positionX === 300), 'dialog: position X');
   await page.fill('#tf-rotation', '15');
@@ -255,7 +262,7 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   await page.click('#tf-revert');
   check(await until(() => tf(2).positionX === opened.positionX && tf(2).positionY === opened.positionY && tf(2).boundsType === opened.boundsType), 'dialog: Revert to how it was opened');
   await page.keyboard.press('Escape');
-  check(await until(() => page.isHidden('dialog.tf-dialog')), 'dialog: Escape closes');
+  check(await until(() => page.isHidden('.tf-dialog')), 'dialog: Escape closes');
   // paste onto the camera through the menu items W1's Sources menu uses
   await page.evaluate(() => window.__transform.applyTransformAction(window.__ctx, 'Camera 1', [1], 'paste'));
   check(await until(() => tf(1).positionX === 560 && tf(1).positionY === 460), 'Paste transform (copied in the dialog) onto another source');
@@ -309,7 +316,7 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   await sleep(500); // let the picture catch up
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-phone.png') }).catch(() => {});
   await phone.evaluate(() => window.__transform.openTransform(window.__ctx, 'Camera 1', 2));
-  await until(() => phone.isVisible('dialog.tf-dialog[open]'));
+  await until(() => phone.isVisible('.tf-dialog'));
   const dOverflow = await phone.evaluate(() => document.querySelector('.tf-dialog').scrollWidth - document.querySelector('.tf-dialog').clientWidth);
   check(dOverflow <= 0, `transform phone: dialog fits (${dOverflow}px)`);
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-dialog-phone.png') }).catch(() => {});
