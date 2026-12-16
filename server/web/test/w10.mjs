@@ -196,6 +196,9 @@ async function standalone(browser) {
   check(p0.word === 'Not paired' && p0.icon && p0.kind === 'pill-idle', 'relay: status is colour + icon + word');
   check((await page.$('#relay-code')) === null, 'relay: no pairing code while not pairing');
   check((await page.$('#relay-outputs')) === null, 'relay: no Outputs to Relay card outside Relay Pro Max');
+  check((await page.$('#rail [data-nav="outputs-relay"]')) === null || await page.isHidden('#rail [data-nav="outputs-relay"]'),
+    'standalone: no Outputs to Relay entry in the rail (panel.when)');
+  check(await page.$eval('#relay-pair', (b) => b.classList.contains('btn-primary')), 'relay: Pair is the shared primary button');
   await page.click('#relay-pair');
   check(await until(async () => ((await text(page, '#toast')) || '').includes('address first')), 'relay: Pair needs an address first');
   check(vend('StartRelayPairing').length === 0, 'relay: nothing asked without an address');
@@ -260,7 +263,7 @@ async function standalone(browser) {
   check(camB.word === 'No signal' && camB.icon && camB.kind === 'pill-error', 'feeds: no signal, colour + icon + word');
   await page.click('#feeds li[data-feed="CTD cam B"] button');
   check(await until(() => vend('ReconnectFeed').some((d) => d.sourceName === 'CTD cam B')), 'feeds: Reconnect one feed');
-  fake.setFeedState('CTD cam B', 'CONNECTING');
+  fake.plugins['w10-ctd'].setFeedState('CTD cam B', 'CONNECTING');
   check(await until(async () => (await pill(page, '#feeds li[data-feed="CTD cam B"] .pill')).word === 'Connecting', 1500),
     'feeds: follows FeedStateChanged at once');
 
@@ -293,7 +296,7 @@ async function standalone(browser) {
   check((await text(page, '#vertical-help')).includes('follows the landscape scene'), 'vertical: one line of help says it follows landscape');
   check((await page.$$('#drawer-vertical select, #drawer-vertical [data-scene]')).length === 0, 'vertical: nothing to switch');
   check(await until(async () => (await page.getAttribute('#vertical-state', 'data-state')) === 'stopped'), 'vertical: off air');
-  fake.setVerticalStream('live');
+  fake.plugins['w10-ctd'].setVerticalStream('live');
   check(await until(async () => (await pill(page, '#vertical-state')).word === 'On air', 1500), 'vertical: on air from OutputStateChanged');
   check((await pill(page, '#vertical-state')).kind === 'pill-live', 'vertical: On air uses the shared LIVE pill (not success green)');
   check((await page.$('#vertical-encoder')) === null, 'vertical: no Encoder settings button until the properties form exists (never a broken control)');
@@ -337,7 +340,7 @@ async function standalone(browser) {
 // Relay Pro Max: config.json says supervised; the server answers obs-websocket's challenge, so the page sees none
 async function supervised(browser) {
   const fake = createFakeObs({ auth: false });
-  fake.linkSupervised();
+  fake.plugins['w10-ctd'].linkSupervised();
   fake.state.streaming = true;
   fake.state.verticalStream = 'live';
   const server = await serve(fake, { supervised: true });
@@ -354,6 +357,11 @@ async function supervised(browser) {
   check(['StartRelayPairing', 'SetRelayServer', 'DisconnectRelay', 'SetRelayProfile'].every((t) => vend(t).length === 0),
     'supervised: never asks a changing CTD Relay request');
 
+  check(await until(() => page.isVisible('#relay-open-outputs')), 'supervised: the Relay drawer links to Outputs to Relay');
+  check((await page.$('#relay-outputs')) === null, 'supervised: no duplicate card in the Relay drawer');
+  check(await page.isVisible('#rail [data-nav="outputs-relay"]'), 'supervised: Outputs to Relay has its own rail entry (panel.when)');
+  await page.click('#relay-open-outputs');
+  await page.waitForSelector('#drawer-outputs-relay', { timeout: 3000 });
   check(await until(() => page.isVisible('#outrelay-head')), "supervised: Outputs to Relay says they go to this server's Relay");
   const land = '#relay-outputs [data-out="landscape"]';
   const vert = '#relay-outputs [data-out="vertical"]';
@@ -366,7 +374,7 @@ async function supervised(browser) {
   check(await page.$eval(`${vert} [data-stat="dropped"]`, (el) => el.classList.contains('ctd-warn-text')), 'supervised: over 1% dropped is flagged');
   check(vend('GetRelaySendStatus').length === 0 && vend('SendStreamToRelay').length === 0, 'supervised: reads output status only (no stub, never re-points the outputs)');
   await page.screenshot({ path: join(testDir, 'out-w10-supervised.png') }).catch(() => {});
-  fake.setVerticalStream('stopped');
+  fake.plugins['w10-ctd'].setVerticalStream('stopped');
   check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Off air', 2000), 'supervised: vertical off air');
   const small = await targets(page);
   check(small.length === 0, `supervised: 44 px targets${small.length ? `: ${JSON.stringify(small.slice(0, 4))}` : ''}`);
@@ -381,7 +389,7 @@ async function supervised(browser) {
 // the plugin says managed: true where config.json didn't say supervised: still no pairing
 async function managedOnly(browser) {
   const fake = createFakeObs({ password: PASSWORD });
-  fake.linkSupervised();
+  fake.plugins['w10-ctd'].linkSupervised();
   const server = await serve(fake);
   const base = `http://127.0.0.1:${server.address().port}/`;
   const { page, errors } = await open(browser, base);
@@ -389,6 +397,7 @@ async function managedOnly(browser) {
   check(await until(async () => (await pill(page, '#relay-link')).word === "Linked to this server's Relay"), "managed: Linked to this server's Relay");
   check((await page.$('#relay-pair')) === null && (await page.$('#relay-disconnect')) === null, 'managed: no pairing controls');
   check(await until(async () => (await text(page, '#relay-profile-name')) === 'Sunday service · live'), 'managed: profile read-only');
+  check(await until(() => page.isVisible('#relay-outputs #outrelay-head')), 'managed only: the Outputs to Relay card sits in the Relay drawer');
   check(errors.length === 0, `managed: no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
   await page.close();
   fake.close();

@@ -92,20 +92,10 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     relay: {
       link: 'disconnected', message: '', server: '', pairingPending: false, pairingCode: '', approveUrl: '',
       profileId: '', profileLocked: false, eventsLive: false, profiles: [],
-      managed: false, // Relay Pro Max: Relay Pro manages the link; changing requests are refused
     },
     canvas: { width: 1920, height: 1080 },
     transformSets: 0,
-    sync: { pending: true, nudgeMs: 0 },
-    // fake values only: no real addresses, codes or tokens
-    feeds: [
-      { sourceName: 'CTD cam A', state: 'LIVE', width: 1920, height: 1080, fps: 29.97, decoder: 'videotoolbox',
-        latencyMs: 120, timecode: '10:00:00:00', timecodeLocked: true },
-      { sourceName: 'CTD cam B', state: 'NO SIGNAL', width: 0, height: 0, fps: 0, decoder: '' },
-    ],
-    vertical: true, // a vertical canvas exists
-    verticalStream: null, // null: never ran since OBS started; else 'live' | 'reconnecting' | 'stopped'
-    verticalBytes: 0,
+    sync: { pending: true },
     // Settings, profiles, scene collections (lane W4)
     profile: 'Untitled',
     profiles: { Untitled: profileDefaults(), Rehearsal: profileDefaults({ 'SimpleOutput/VBitrate': '3500' }) },
@@ -129,7 +119,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   const outputsActive = () => st.streaming || st.recording || st.replay;
   const nameTaken = (list, n) => list.some((x) => x.toLowerCase() === String(n).toLowerCase());
   const calls = [];
-  const started = Date.now();
   const batches = [];
   const clients = new Set();
   const wss = new WebSocketServer({ noServer: true, handleProtocols: () => 'obswebsocket.json' });
@@ -288,53 +277,43 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     },
   };
 
-  const relayChanged = () => {}; // the plugin sends no relay event: the page polls GetRelayStatus (#76)
-  const MANAGED = { ok: false, error: 'managed by Relay Pro' };
   const vendor = {
     GetRelayStatus: () => st.relay,
     SetRelayServer: (d) => {
-      if (st.relay.managed) return MANAGED;
       if (!d.server) return { ok: false, error: 'server is missing' };
-      Object.assign(st.relay, { server: d.server, link: 'disconnected', pairingPending: false, pairingCode: '', approveUrl: '' });
-      relayChanged();
+      Object.assign(st.relay, { server: d.server, link: 'disconnected', pairingPending: false });
       return { ok: true };
     },
     StartRelayPairing: () => {
-      if (st.relay.managed) return MANAGED;
       if (!st.relay.server) return { ok: false, error: "set CTD Relay's address first" };
-      // a re-pair keeps the old token (still connected) until the new code is approved
       Object.assign(st.relay, {
-        link: st.relay.link === 'connected' ? 'connected' : 'pairing', pairingPending: true, pairingCode: 'K7Q2-9XMA', approveUrl: 'https://relay.example.invalid/approve',
+        link: 'pairing', pairingPending: true, pairingCode: 'K7Q2-9XMA', approveUrl: 'https://relay.example.invalid/approve',
       });
-      relayChanged();
       return { ok: true };
     },
     DisconnectRelay: () => {
-      if (st.relay.managed) return MANAGED;
-      Object.assign(st.relay, { link: 'disconnected', pairingPending: false, pairingCode: '', approveUrl: '', profiles: [],
-        profileId: '', message: '' });
-      relayChanged();
+      Object.assign(st.relay, { link: 'disconnected', pairingPending: false, profiles: [], profileId: '' });
       return { ok: true };
     },
     SetRelayProfile: (d) => {
-      if (st.relay.managed) return MANAGED;
       if (!st.relay.profiles.some((p) => p.id === d.profileId)) return { ok: false, error: 'no such profile' };
       st.relay.profileId = d.profileId;
-      relayChanged();
       return { ok: true };
     },
-    GetFeeds: () => ({ feeds: st.feeds.map((f) => ({ ...f })) }),
+    GetFeeds: () => ({
+      feeds: [
+        { sourceName: 'CTD cam A', state: 'LIVE', width: 1920, height: 1080, fps: 29.97, decoder: 'videotoolbox' },
+        { sourceName: 'CTD cam B', state: 'NO SIGNAL', width: 0, height: 0, fps: 0, decoder: '' },
+      ],
+    }),
     ReconnectFeed: () => ({ ok: true }),
     GetSyncGroups: () => ({
       groups: [{
-        name: 'stage', mode: 'align', autoSync: false, live: st.streaming, pending: st.sync.pending ? 1 : 0,
+        name: 'stage', autoSync: false, live: false,
         members: [
-          { sourceName: 'CTD cam A', kind: 'timecode', state: 'locked', timecode: '10:00:00:00', delayMs: 0, reference: true,
-            reason: '' },
-          { sourceName: 'CTD cam B', kind: 'timecode', state: 'freewheel', lost: true, timecode: '', delayMs: 182,
-            reference: false, reason: 'feed-offline' },
-          { sourceName: 'Mic', kind: 'local', state: 'locked', delayMs: 120, nudgeMs: st.sync.nudgeMs, reason: 'local',
-            atLimit: Math.abs(st.sync.nudgeMs) >= 5000, ...(st.sync.pending ? { pendingDelayMs: 140 } : {}) },
+          { sourceName: 'CTD cam A', kind: 'timecode', state: 'locked', timecode: '10:00:00:00', delayMs: 0, reference: true },
+          { sourceName: 'Mic', kind: 'local', state: 'locked', delayMs: 120, nudgeMs: 0,
+            ...(st.sync.pending ? { pendingDelayMs: 140 } : {}) },
         ],
       }],
     }),
@@ -342,20 +321,11 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       st.sync.pending = false;
       return { ok: true };
     },
-    NudgeSyncSource: (d) => {
-      if (typeof d.nudgeMs !== 'number' || Math.abs(d.nudgeMs) > 5000) return { ok: false, error: 'nudgeMs is -5000 to 5000' };
-      st.sync.nudgeMs = d.nudgeMs;
-      return { ok: true };
-    },
+    NudgeSyncSource: () => ({ ok: true }),
     GetProgramScenes: () => ({
       scenes: [
-        { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [], streaming: st.streaming,
-          outputs: st.streaming ? [{ output: 'main', state: 'live', kind: 'stream' }] : [] },
-        ...(st.vertical ? [{
-          canvas: 'vertical', scene: 'Vertical Cam', sceneUuid: 'vuuid-0', scenes: [],
-          streaming: st.verticalStream === 'live' || st.verticalStream === 'reconnecting',
-          outputs: st.verticalStream ? [{ output: 'vertical_canvas_stream', state: st.verticalStream, kind: 'stream' }] : [],
-        }] : []),
+        { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [] },
+        { canvas: 'vertical', scene: 'Vertical Cam', sceneUuid: 'vuuid-0', scenes: [] },
       ],
     }),
   };
@@ -446,32 +416,10 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       st.duration = d.transitionDuration;
     },
     GetSourceScreenshot: () => ({ imageData: JPEG }),
-    GetStreamStatus: () => {
-      // about 6 Mb/s since the fake started, whoever asks and how often
-      if (st.streaming) st.streamBytes = Math.round(((Date.now() - started) / 1000) * 750000);
-      return {
-        outputActive: st.streaming, outputReconnecting: false, outputTimecode: '00:00:05.000',
-        outputBytes: st.streaming ? st.streamBytes : 1000, outputSkippedFrames: st.streaming ? 3 : 0,
-        outputTotalFrames: st.streaming ? 1500 : 150,
-      };
-    },
-    GetOutputList: () => ({
-      outputs: [
-        { outputName: 'simple_stream', outputKind: 'rtmp_output', outputActive: st.streaming },
-        ...(st.verticalStream ? [{ outputName: 'vertical_canvas_stream', outputKind: 'rtmp_output',
-          outputActive: st.verticalStream === 'live' }] : []),
-      ],
+    GetStreamStatus: () => ({
+      outputActive: st.streaming, outputTimecode: '00:00:05.000', outputBytes: 1000, outputSkippedFrames: 0,
+      outputTotalFrames: 150,
     }),
-    GetOutputStatus: (d) => {
-      if (d.outputName === 'simple_stream') return handlers.GetStreamStatus();
-      if (d.outputName !== 'vertical_canvas_stream' || !st.verticalStream) throw [600, 'No output was found'];
-      const active = st.verticalStream !== 'stopped';
-      if (active) st.verticalBytes = Math.round(((Date.now() - started) / 1000) * 400000); // about 3.2 Mb/s
-      return {
-        outputActive: active, outputReconnecting: st.verticalStream === 'reconnecting', outputTimecode: '00:00:05.000',
-        outputBytes: st.verticalBytes, outputSkippedFrames: active ? 30 : 0, outputTotalFrames: active ? 1500 : 0,
-      };
-    },
     StartStream: () => {
       st.streaming = true;
       emit('StreamStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' });
@@ -659,32 +607,8 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     approvePairing() {
       Object.assign(st.relay, {
         link: 'connected', pairingPending: false, pairingCode: '', approveUrl: '', message: 'Connected',
-        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live', live: true }, { id: 'p2', name: 'Rehearsal', status: '' }],
+        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live' }, { id: 'p2', name: 'Rehearsal', status: '' }],
       });
-      relayChanged();
-    },
-    // Relay Pro Max: the server linked OBS to its own Relay (no pairing on the page)
-    linkSupervised() {
-      Object.assign(st.relay, {
-        managed: true, profileId: 'p1',
-        link: 'connected', server: 'relay.internal.invalid', message: 'Connected', pairingPending: false,
-        pairingCode: '', approveUrl: '',
-        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live', live: true }, { id: 'p2', name: 'Rehearsal', status: '' }],
-      });
-      relayChanged();
-    },
-    // a CTD source's state changes (FeedStateChanged)
-    setFeedState(sourceName, state) {
-      const f = st.feeds.find((x) => x.sourceName === sourceName);
-      const previous = f.state;
-      f.state = state;
-      vendorEvent('FeedStateChanged', { sourceName, path: sourceName, serverId: 'srv-fake', state, previous });
-    },
-    // Aitum Vertical's stream goes live, reconnects or stops (OutputStateChanged, canvas vertical)
-    setVerticalStream(state) {
-      const previous = st.verticalStream || 'stopped';
-      st.verticalStream = state;
-      vendorEvent('OutputStateChanged', { output: 'vertical_canvas_stream', canvas: 'vertical', state, previous });
     },
     meters() {
       emit('InputVolumeMeters', { inputs: [{ inputName: 'Mic', inputLevelsMul: [[0.3, 0.5, 0.5], [0.3, 0.4, 0.4]] }] });

@@ -98,7 +98,7 @@ export const panel = {
       const mode = g.autoSync ? t('Auto sync') : g.live ? t('Live: changes wait for Sync all') : t('Changes apply at once');
       return h('div', { class: 'card stack', 'data-group': g.name },
         h('div', { class: 'row' }, h('strong', { class: 'ctd-name' }, g.name), ui.badge(mode), h('span', { class: 'spacer' }),
-          ui.button({ class: pending ? 'ctd-cta' : undefined, disabled: !pending, attrs: { 'data-sync-all': g.name },
+          ui.button({ variant: pending ? 'primary' : 'secondary', disabled: !pending, attrs: { 'data-sync-all': g.name },
             label: pending ? t('Sync all ({n})', { n: pending }) : t('In sync'),
             onclick: async () => {
               const r = await ui.attempt(() => obs.vendor('SyncGroupNow', { group: g.name }), t('Sync all'));
