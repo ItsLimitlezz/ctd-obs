@@ -22,6 +22,7 @@ export const panel = {
       dblProgram: savedSetting('dblProgram', true),
       swap: savedSetting('swap', true),
       awaitingEnd: false,
+      live: false,
     };
 
     const monitor = (role, label) => {
@@ -31,6 +32,8 @@ export const panel = {
     };
     const [previewFig, previewName, previewImg] = monitor('preview', 'Preview');
     const [programFig, programName, programImg] = monitor('program', 'Program');
+    const onAir = h('span', { class: 'w7-tag onair', hidden: true, 'data-role': 'onair' }, h('span', { 'aria-hidden': 'true' }, '● '), 'LIVE');
+    programFig.querySelector('figcaption').append(onAir);
 
     const bTransition = h('button', { type: 'button', class: 'w7-btn big primary', 'data-act': 'transition', onclick: () => transition() }, 'Transition');
     const bCut = h('button', { type: 'button', class: 'w7-btn', 'data-act': 'cut', onclick: () => transition('Cut') }, 'Cut');
@@ -70,6 +73,8 @@ export const panel = {
       s.scenes = [...(scenes.scenes || [])].sort((a, b) => b.sceneIndex - a.sceneIndex).map((x) => x.sceneName);
       s.transitions = (tr.transitions || []).map((t) => t.transitionName);
       s.transition = tr.currentSceneTransitionName || '';
+      const live = await obs.call('GetStreamStatus').catch(() => null);
+      s.live = !!(live && live.outputActive);
       render();
       if (s.studio) shots();
     }
@@ -79,6 +84,8 @@ export const panel = {
       on.hidden = !s.studio;
       previewName.textContent = s.preview;
       programName.textContent = s.program;
+      programFig.classList.toggle('onair', s.live);
+      onAir.hidden = !s.live;
       tSelect.replaceChildren(...s.transitions.map((n) => h('option', { value: n }, n)));
       tSelect.value = s.transition;
       bTransition.disabled = !s.preview || s.preview === s.program;
@@ -175,7 +182,7 @@ export const panel = {
       s.awaitingEnd = false;
       load().catch(() => {});
     });
-    for (const ev of ['CurrentPreviewSceneChanged', 'StudioModeStateChanged', 'SceneListChanged', 'SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'CurrentSceneTransitionChanged']) {
+    for (const ev of ['CurrentPreviewSceneChanged', 'StudioModeStateChanged', 'SceneListChanged', 'SceneCreated', 'SceneRemoved', 'SceneNameChanged', 'CurrentSceneTransitionChanged', 'StreamStateChanged']) {
       own.on(ev, () => load().catch(() => {}));
     }
     own.every(1500, shots);

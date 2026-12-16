@@ -100,12 +100,18 @@ try {
   const C = '#p-controls';
   check(await until(async () => (await page.textContent(`${C} [data-chip=live]`)).includes('OFF AIR')), 'controls: indicators start off (OFF AIR)');
   check((await page.textContent(`${C} [data-chip=rec]`)).includes('NOT RECORDING'), 'controls: REC indicator says so in words');
+  check(!(await page.textContent(C)).includes('null') && !(await page.textContent(C)).includes('undefined'), 'controls: no stray null/undefined text');
 
   // start streaming needs a confirm; cancelling does nothing
   await page.click(`${C} [data-act=stream]`);
   check(await page.isVisible('dialog.w7-dialog'), 'start streaming: asks first');
   check((await page.textContent('dialog h2')).includes('Start streaming'), 'start streaming: dialog title');
-  check((await page.textContent('dialog p')).includes('example.invalid') && !(await page.textContent('dialog')).includes('secret-key'), 'start streaming: names the server, never the key');
+  {
+    const d = await page.textContent('dialog');
+    check(d.includes('your custom server') && !d.includes('example.invalid') && !d.includes('secret-key'), 'start streaming: names the service, never the address or key');
+  }
+  const wBefore = await page.$eval(`${C} [data-act=stream]`, (b) => b.getBoundingClientRect().width);
+  const rb = await page.$eval(`${C} [data-act=record]`, (b) => b.getBoundingClientRect().width);
   await page.click('dialog [data-act=cancel]');
   await sleep(300);
   check(!fake.state.streaming && asked('StartStream').length === 0, 'start streaming: Cancel starts nothing');
@@ -114,6 +120,11 @@ try {
   check(await until(() => fake.state.streaming), 'start streaming: confirmed, OBS starts');
   check(await until(async () => (await page.textContent(`${C} [data-chip=live]`)).includes('LIVE')), 'LIVE indicator shows word + shape');
   check((await page.textContent(`${C} [data-chip=live] .w7-ico`)) === '●', 'LIVE indicator has its shape');
+  check(await until(async () => (await page.textContent(`${C} [data-chip=live] .w7-tc`)) === '00:00:05'), 'LIVE indicator carries the timecode');
+  check(await page.$eval(`${C} [data-chip=live]`, (e) => { const c = getComputedStyle(e); return c.backgroundColor === 'rgb(255, 0, 184)' && c.color === 'rgb(4, 7, 12)'; }), 'LIVE: magenta fill with void text');
+  check(Math.abs((await page.$eval(`${C} [data-act=stream]`, (b) => b.getBoundingClientRect().width)) - wBefore) < 1, 'Stream button keeps its width from Start to Stop');
+  check(Math.abs(rb - wBefore) < 1, 'Stream and Record buttons are the same fixed width');
+  check(await page.$eval(`${C} [data-stat=bitrate]`, (e) => getComputedStyle(e).fontFamily.includes('Space Mono')), 'numbers are in Space Mono');
   check(await until(async () => (await page.textContent(`${C} [data-stat=stream-time]`)) === '00:00:05'), 'stream time shown');
   check(await until(async () => /kb\/s/.test(await page.textContent(`${C} [data-stat=bitrate]`)) && !(await page.textContent(`${C} [data-stat=bitrate]`)).startsWith('0 '), 6000), 'bitrate shown from bytes sent');
   fake.state.dropped = 3;
@@ -303,6 +314,14 @@ try {
   check(await page.$eval(`${S} [data-act=transition]`, (b) => b.disabled), 'studio: Transition disabled when Preview equals Program');
   await page.check(`${S} [data-role=swap]`);
   // duplicate
+  check(await page.isHidden(`${S} [data-role=onair]`) && !(await page.$eval(`${S} .w7-monitor.program`, (e) => e.classList.contains('onair'))), 'studio: no on-air frame while not streaming');
+  fake.state.streaming = true;
+  fake.emit('StreamStateChanged', { outputActive: true });
+  check(await until(() => page.isVisible(`${S} [data-role=onair]`)), 'studio: LIVE tag on Program while streaming');
+  check(await page.$eval(`${S} .w7-monitor.program`, (e) => getComputedStyle(e).borderTopColor === 'rgb(255, 0, 184)'), 'studio: Program gets the magenta frame only while streaming');
+  check(await page.$eval(`${S} .w7-monitor.preview`, (e) => getComputedStyle(e).borderTopColor !== 'rgb(255, 0, 184)'), 'studio: Preview never gets the live frame');
+  fake.state.streaming = false;
+  fake.emit('StreamStateChanged', { outputActive: false });
   await page.click(`${S} [data-act=duplicate]`);
   check(await until(() => fake.state.scenes.includes('Camera 1 copy') && fake.state.items['Camera 1 copy'].length === 2), 'studio: scene duplicated');
   check(fake.state.items['Camera 1 copy'].length === 2 && fake.state.items['Camera 1 copy'][0].sourceName === 'CTD cam A', 'studio: duplicate has the same sources in order');

@@ -53,7 +53,7 @@ export const panel = {
     const bSave = h('button', { type: 'button', class: 'w7-btn', 'data-act': 'save-replay', hidden: true, onclick: () => onSaveReplay() }, 'Save Replay');
     const bStudio = h('button', { type: 'button', class: 'w7-btn', 'data-act': 'studio', 'aria-pressed': 'false', onclick: () => onStudio() }, 'Studio Mode');
     const bSettings = h('button', { type: 'button', class: 'w7-btn', 'data-act': 'settings', onclick: () => openPanel(ctx, 'settings') }, 'Settings');
-    const buttons = h('div', { class: 'w7-buttons' }, bStream, bRecord, bPause, bReplay, bSave, bStudio, bSettings);
+    const buttons = h('div', {}, h('div', { class: 'w7-buttons main' }, bStream, bRecord), h('div', { class: 'w7-buttons' }, bPause, bReplay, bSave, bStudio, bSettings));
 
     el.replaceChildren(h('div', { class: 'w7 w7-controls' }, indicators, timers, buttons));
 
@@ -76,7 +76,7 @@ export const panel = {
       } else {
         const ok = await confirmDialog({
           title: 'Start streaming?',
-          body: s.streamTarget ? `This goes live to ${s.streamTarget}.` : 'This goes live to your stream service.',
+          body: s.streamTarget ? `This goes live on ${s.streamTarget}.` : 'This goes live on your stream service.',
           confirmLabel: 'Go live',
           mode: 'simple',
         });
@@ -159,9 +159,9 @@ export const panel = {
     async function loadTarget() {
       try {
         const r = await obs.call('GetStreamServiceSettings');
-        const server = (r.streamServiceSettings || {}).server || '';
-        // only the host, never the key or the path
-        s.streamTarget = server ? new URL(server.replace(/^rtmps?:/i, 'https:')).hostname : '';
+        // the service's name ("Twitch"), never the server address or the key
+        const name = String((r.streamServiceSettings || {}).service || '').trim();
+        s.streamTarget = name && !/[/:@]/.test(name) ? name : r.streamServiceType === 'rtmp_custom' ? 'your custom server' : '';
       } catch {
         s.streamTarget = '';
       }
@@ -170,11 +170,11 @@ export const panel = {
     function render() {
       const { stream: st, record: rc, replay: rp } = s;
       const streamWord = st.busy === 'reconnecting' ? 'RECONNECTING' : st.busy === 'starting' ? 'STARTING' : st.busy === 'stopping' ? 'STOPPING' : st.active ? 'LIVE' : 'OFF AIR';
-      setChip(liveChip, st.active || st.busy ? (st.busy === 'reconnecting' ? 'warn' : 'live') : 'off', st.active ? '●' : '○', streamWord);
+      setChip(liveChip, st.active || st.busy ? (st.busy === 'reconnecting' ? 'warn' : 'live') : 'off', st.busy === 'reconnecting' ? '↻' : st.active ? '●' : '○', streamWord, st.active && !st.busy ? fmt.timecode(st.tc) : '');
       const recWord = rc.busy === 'starting' ? 'STARTING' : rc.busy === 'stopping' ? 'STOPPING' : rc.paused ? 'PAUSED' : rc.active ? 'REC' : 'NOT RECORDING';
-      setChip(recChip, rc.active ? (rc.paused ? 'warn' : 'rec') : 'off', rc.paused ? '❚❚' : rc.active ? '■' : '□', recWord);
+      setChip(recChip, rc.active ? (rc.paused ? 'warn' : 'rec') : 'off', rc.paused ? '❚❚' : rc.active ? '⬤' : '○', recWord, rc.active && !rc.busy ? fmt.timecode(rc.tc) : '');
       replayChip.hidden = !(rp.supported && rp.active);
-      if (!replayChip.hidden) setChip(replayChip, 'replay', '◀◀', 'REPLAY READY');
+      if (!replayChip.hidden) setChip(replayChip, 'replay', '◯', 'REPLAY');
 
       vStream.textContent = st.active ? fmt.timecode(st.tc) : '00:00:00';
       vRec.textContent = rc.active ? fmt.timecode(rc.tc) + (rc.paused ? ' paused' : '') : '00:00:00';
@@ -202,9 +202,9 @@ export const panel = {
       bStudio.textContent = s.studio ? 'Studio Mode: On' : 'Studio Mode';
     }
 
-    function setChip(node, cls, icon, text) {
+    function setChip(node, cls, icon, text, tc = '') {
       node.className = `w7-chip ${cls}`;
-      node.replaceChildren(h('span', { class: 'w7-ico', 'aria-hidden': 'true' }, icon), text);
+      node.replaceChildren(...[h('span', { class: 'w7-ico', 'aria-hidden': 'true' }, icon), text, tc ? h('span', { class: 'w7-tc' }, tc) : null].filter(Boolean));
     }
 
     for (const ev of ['StreamStateChanged', 'RecordStateChanged', 'ReplayBufferStateChanged', 'StudioModeStateChanged']) {
