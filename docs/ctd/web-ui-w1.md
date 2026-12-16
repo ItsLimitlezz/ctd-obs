@@ -1,0 +1,42 @@
+# CTD OBS Web: Scenes and Sources editing (lane W1)
+
+This lane extends W0's `js/panels/scenes.js` and `js/panels/sources.js`. Shared helpers live in
+`js/panels/scene-tools.js`, styles in `css/panels/{scenes,sources}.css` (tokens only), and tests in
+`server/web/test/w1.test.mjs`. Transform and the Preview editor belong to lane W9.
+
+## Hooks into other lanes
+
+All of them are loaded with a dynamic import. A menu item appears only once its module has landed.
+
+| Lane | Module | Used for |
+|---|---|---|
+| W6 | `ctx.ui.openSourceProperties(ctx, sourceName)` (or `js/ui/properties-dialog.js`) | Properties…; a new source opens its Properties, as in OBS |
+| W2 | `js/panels/filters.js` → `filterMenuItems(ctx, { sourceName, sourceType })` | Filters, Copy Filters, Paste Filters in the Scenes and Sources menus (W1's built-in copy until then) |
+| W9 | `js/panels/transform.js` → `transformMenuItems(ctx, sceneName, [id])`, `openTransform(ctx, sceneName, id)` | the Transform ▸ submenu |
+
+Selection is shared as `ctx.store` key `selectedSceneItem` = `{ sceneName, sceneItemIds, sceneItemId }`. The Sources
+dock writes it and follows it. For a source inside a group, `sceneName` is the group's name, as obs-websocket expects.
+
+## Needs the CTD plugin (W5, ctd-obs-plugin #82)
+
+obs-websocket 5 has none of these, so W1 uses W5's vendor requests (vendor `ctd`). The page asks `GetCapabilities`
+once, and each item stays disabled with "(needs a newer CTD plugin)" until its request is listed:
+
+- `SetSceneIndex {sceneName, index}`, with 0 at the top: drag, buttons, Alt+↑/↓ and Order ▸ for scenes. Also needs `hooks.sceneReorder` (CTD OBS's frontend hook).
+- `CreateGroup {sceneName, groupName, sceneItemIds: [{sceneItemId}]}`: ids go as objects. Then `UngroupSceneItem {sceneName, sceneItemId}`.
+- `SetSceneItemOptions {sceneName, sceneItemId, scaleFilter? | blendingMethod?}`, with current values from `GetSceneItemOptionsList {sceneName}`. These drive Scale filtering ▸ and Blending method ▸. Blending *mode* is obs-websocket's own `SetSceneItemBlendMode`.
+
+Not used yet: colour tags (`colorTag`), show/hide transitions, and `Get/SetSourceDeinterlace`.
+
+## Where the pieces live (W0's lane layout, #80)
+
+- Panels: `js/panels/scenes.js` and `sources.js`, registered by W0 in `js/panels/lanes/w0.js`.
+- Styles: `css/lanes/w1.css`, which imports `css/panels/{scenes,sources}.css`.
+- Fake obs-websocket: `test/fake/w1-scenes.mjs`. It holds scenes, inputs, items and groups, plus W5's requests. Helpers `seed()`, `snapshot()` and `restore()`.
+- Tests: `test/suites/w1-scenes-sources.mjs`. The fake plugin announces W5's requests through `capabilities` (W0 #86). The scene-reorder hook is off unless a test turns it on, so the "needs a newer CTD plugin" case is tested too.
+
+## Safety
+
+- The scene on Program can't be removed, and the dock says why. The last scene can't be removed either.
+- Removing a scene or source uses `ui.confirm({ danger: true })`. Removing a visible source from the Program scene says it leaves the show at once.
+- Capture source types (screen, window, game, audio output) are listed greyed out as "not on a server" and are never created.

@@ -1,4 +1,4 @@
-/* CTD OBS Web: Edit Transform dialog and the preview editor (lane W9). W0's tokens only (css/tokens.css);
+/* CTD OBS Web: Edit Transform dialog and the preview editor (lane W9; css/lanes/w9.css imports this). W0's tokens only (css/tokens.css);
    controls use W0's .btn / .input / .select, so this file only lays them out. */
 
 /* ---------------------------------------------------------------- dialog */
@@ -72,6 +72,8 @@ dialog.tf-dialog .tf-body { padding: 0 var(--space-4); }
 .pe-toolbar label[hidden] { display: none; }
 .pe-toolbar label:not(.toggle) input[type=checkbox] { width: var(--touch); height: var(--touch); accent-color: var(--accent); }
 .pe-toolbar .btn { min-height: var(--touch); }
+.pe-toolbar .pe-out { font-family: var(--font-body); }
+.pe-toolbar .pe-out[hidden] { display: none; }
 .pe-toolbar :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pe-live-on { color: var(--on-air); font-weight: 700; }
 

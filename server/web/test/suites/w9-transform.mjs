@@ -235,6 +235,20 @@ export default async function ({ browser, base, fake, check, until, sleep }) {
   check((await status()).startsWith('Corner group › Logo'), 'groups: status shows group › source');
   await page.click('.pe-overlay', { position: { x: 1300 / k, y: 330 / k } });
   check((await attr('data-selected')) === '2' && (await selScene()) === 'Corner group', 'groups: inside a group, a click picks another of its sources');
+  // a visible way out for touch (W8), and Escape steps out one level
+  check(await page.isVisible('.pe-out') && (await page.textContent('.pe-out')) === '↑ Corner group', 'groups: a "↑ Corner group" button while inside');
+  const outBox = await page.locator('.pe-out').boundingBox();
+  check(outBox.height >= 44, `groups: the way-out button is a 44 px target (${Math.round(outBox.height)})`);
+  await page.click('.pe-out');
+  check(await until(async () => (await attr('data-selected')) === '10' && (await selScene()) === 'Camera 1'), 'groups: the button steps out to the group');
+  check(await page.isHidden('.pe-out'), 'groups: no way-out button outside a group');
+  await page.dblclick('.pe-overlay', { position: { x: 1300 / k, y: 330 / k } });
+  check(await until(async () => (await attr('data-selected')) === '2' && (await selScene()) === 'Corner group'), 'groups: double-click goes back in');
+  await page.focus('.pe-overlay');
+  await page.keyboard.press('Escape');
+  check(await until(async () => (await attr('data-selected')) === '10'), 'groups: Escape steps out to the group');
+  await page.dblclick('.pe-overlay', { position: { x: 1300 / k, y: 330 / k } });
+  await until(async () => (await attr('data-selected')) === '2');
   await page.uncheck('.pe-snap input');
   await drag([1300, 330], [1350, 350], { steps: 8 });
   check(await until(() => near(bug().positionX, 500, 2 * k + 1) && near(bug().positionY, 340, 2 * k + 1)),
@@ -316,6 +330,9 @@ export default async function ({ browser, base, fake, check, until, sleep }) {
   // paste onto the camera through the menu items W1's Sources menu uses
   await page.evaluate(() => window.__transform.applyTransformAction(window.__ctx, 'Camera 1', [1], 'paste'));
   check(await until(() => tf(1).positionX === 560 && tf(1).positionY === 460), 'Paste transform (copied in the dialog) onto another source');
+  const uiFns = await page.evaluate(() => ['openTransform', 'transformMenuItems', 'applyTransformAction', 'editMonitors', 'createPreviewEditor']
+    .filter((n) => typeof window.__ctx.ui[n] !== 'function'));
+  check(uiFns.length === 0, `ctx.ui exposes W9's helpers (js/ui/lanes/w9.js)${uiFns.length ? `: missing ${uiFns.join(', ')}` : ''}`);
   const labels = await page.evaluate(() => window.__transform.transformMenuItems(window.__ctx, 'Camera 1', [1]).map((m) => m.id).join());
   check(labels.includes('edit') && labels.includes('fit') && labels.includes('paste'), 'transformMenuItems for the Sources menu');
 
@@ -371,7 +388,7 @@ export default async function ({ browser, base, fake, check, until, sleep }) {
   check(await until(() => near(tf(2).scaleX, 2, 0.1) && near(tf(2).scaleX, tf(2).scaleY, 1e-6)), `touch: pinch scales (${tf(2).scaleX.toFixed(2)})`);
   const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(overflow <= 0, `transform phone: no sideways scrolling (${overflow}px)`);
-  const tgt = await phone.$$eval('.pe-toolbar label:not([hidden]), .pe-toolbar button', (els) => els.map((e) => e.getBoundingClientRect().height));
+  const tgt = await phone.$$eval('.pe-toolbar label:not([hidden]), .pe-toolbar button:not([hidden])', (els) => els.map((e) => e.getBoundingClientRect().height));
   check(tgt.every((h) => h >= 44), `transform phone: toolbar targets ≥ 44 px (${tgt.join(', ')})`);
   await sleep(500); // let the picture catch up
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-phone.png') }).catch(() => {});

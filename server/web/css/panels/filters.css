@@ -205,90 +205,19 @@
   color: var(--color-text-dim);
 }
 
-/* the plain form, until W6's Properties form is on the page */
+/* the Properties pane: W6's form goes in here */
 .flt-form {
   display: grid;
   gap: var(--space-3);
-}
-.flt-field {
-  display: grid;
-  gap: var(--space-1);
-}
-.flt-field > label,
-.flt-label {
-  font-size: var(--text-sm);
-  color: var(--color-text-dim);
-}
-.flt-check {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--touch);
-}
-.flt-check > label {
-  color: var(--color-text);
-}
-.flt-check input {
-  width: 22px;
-  height: 22px;
-  accent-color: var(--color-accent);
-}
-.flt-help {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--color-text-dim);
-}
-.flt-input {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--control-h);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-1);
-  background: var(--color-surface-2);
-  color: var(--color-text);
-  font: inherit;
-}
-.flt-input.num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.flt-num {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px;
-  gap: var(--space-3);
-  align-items: center;
-}
-.flt-num input[type='range'] {
-  width: 100%;
-  min-height: var(--touch);
-  accent-color: var(--color-accent);
-}
-.flt-num .flt-input.num:only-child {
-  grid-column: 1 / -1;
-  max-width: 180px;
-}
-.flt-color {
-  width: 88px;
-  min-height: var(--control-h);
-  padding: 2px;
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-1);
-  background: var(--color-surface-2);
-}
-.flt-unit {
-  color: var(--color-text-dim);
 }
 .flt-err {
   margin: 0;
   min-height: 1.2em;
   font-size: var(--text-sm);
-  color: var(--color-danger, var(--danger));
+  color: var(--color-danger);
 }
 .input[aria-invalid='true'] {
-  border-color: var(--color-danger, var(--danger));
+  border-color: var(--color-danger);
 }
 .flt-ask {
   display: grid;
@@ -350,8 +279,5 @@
   }
   .flt-preview-img {
     max-height: 26dvh;
-  }
-  .flt-num {
-    grid-template-columns: minmax(0, 1fr) 96px;
   }
 }

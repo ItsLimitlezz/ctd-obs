@@ -19,4 +19,13 @@ export default ({ state, emit }) => ({
 });
 ```
 
+A plugin can also announce CTD vendor requests and hooks in the plugin's `GetCapabilities` answer:
+`capabilities: { requests: ['SetSceneIndex'], hooks: { sceneReorder: true } }` (a hook can be `() => bool`).
+
+**Answer only for what you own; pass the rest on.** Plugins load in file-name order, and a later plugin's handler
+replaces an earlier one. So every handler gets `next` as its third argument and must call `next(d)` for anything it
+doesn't own: another target, kind or source. Example:
+`GetKinds: (d, api, next) => (d.target === 'filter' ? myAnswer : next(d))`. A handler that answers for everything
+breaks every lane loaded before it.
+
 A handler throws `[code, comment]` to fail, like OBS. Shared state is `fake.state`; every call is in `fake.calls`.
