@@ -15,7 +15,7 @@ Lane W4 of the CTD OBS Web parity work. PR: **#70** `ui/w4-settings` → `ctd/f7
   - **Output**
     - Simple and Advanced modes.
     - Recording path through `Get/SetRecordDirectory`; format, quality, encoder and the six tracks (saved as a bitmask); replay buffer.
-    - The Advanced encoder's own settings (rate control, bitrate/CRF, keyframe interval, preset, profile, tune) through W5's proposed requests.
+    - The Advanced encoders' own settings (rate control, bitrate, keyframe interval, preset, profile) from the plugin's Properties schema (`GetPropertiesSchema` / `SetPropertiesSettings`, target encoder).
   - **Video**: canvas size, output size, downscale filter, FPS (exact NTSC fractions).
   - **Advanced**: colour format, space and range, SDR/HDR levels (applied with a video reset); filename format, overwrite, stream delay and auto-reconnect. Process priority shows as "not on a server".
   - **General**
