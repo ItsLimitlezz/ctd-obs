@@ -4,7 +4,7 @@
   "type": "module",
   "description": "CTD OBS Web end-to-end tests (CTD OBS F7)",
   "scripts": {
-    "test": "node run.mjs"
+    "test": "node run.mjs && node properties.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0",

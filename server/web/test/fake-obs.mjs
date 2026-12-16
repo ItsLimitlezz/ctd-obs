@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { createPropertiesFake } from './fake-properties.mjs';
 
 // a 2×2 grey JPEG
 const JPEG =
@@ -42,6 +43,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     },
     sync: { pending: true },
   };
+  const props = createPropertiesFake();
   const calls = [];
   const clients = new Set();
   const wss = new WebSocketServer({ noServer: true, handleProtocols: () => 'obswebsocket.json' });
@@ -59,6 +61,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   const input = (name) => st.inputs.find((i) => i.inputName === name);
 
   const vendor = {
+    ...props.vendor,
     GetRelayStatus: () => st.relay,
     SetRelayServer: (d) => {
       if (!d.server) return { ok: false, error: 'server is missing' };
@@ -161,7 +164,11 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     SetCurrentSceneTransitionDuration: (d) => {
       st.duration = d.transitionDuration;
     },
-    GetSourceScreenshot: () => ({ imageData: JPEG }),
+    GetSourceScreenshot: (d) => {
+      const i = input(d.sourceName);
+      if (i && i.inputKind === 'pulse_input_capture') throw [702, 'Failed to render screenshot'];
+      return { imageData: JPEG };
+    },
     GetStreamStatus: () => ({
       outputActive: st.streaming, outputTimecode: '00:00:05.000', outputBytes: 1000, outputSkippedFrames: 0,
       outputTotalFrames: 150,
@@ -260,6 +267,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
 
   return {
     state: st,
+    props,
     calls,
     emit,
     vendorEvent,
