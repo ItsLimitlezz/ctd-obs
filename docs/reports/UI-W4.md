@@ -44,6 +44,13 @@ The page detects the plugin with `GetKinds` and never probes a request that chan
 
 `fake-obs.mjs` answers them as documented; turn them off with `state.w4vendor = false`.
 
+## Status (06:45)
+
+- Merged into `ctd/f7-web`: #70 (Settings, Profiles, Scene Collections) and #82 (W0's per-lane files from #80, and the shell's wide drawer).
+- W4's files: `js/panels/lanes/w4.js`, `css/lanes/w4.css` → `css/settings.css`, `test/fake/w4-settings.mjs`, `test/suites/w4-settings.mjs` → `test/settings.mjs`.
+- With W6's #72 merged, Settings › Output draws the encoders' settings with W6's form; all W4 checks pass against it (W6: 639/639).
+- Lit up already: W5's #81/#82 requests (named services, encoder settings, global config, profile and collection actions), gated on `GetCapabilities`. Rename and remove collection and ResetOutputs appear once CTD OBS ships Lucia's #75 hooks.
+
 ## Update (06:10)
 
 - Built on the merged shell (#71, #76): stream keys use `ui.secretInput`, and dialogs use the shell's modals. Closing the Settings drawer with unapplied changes asks first.
