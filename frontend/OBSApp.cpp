@@ -69,6 +69,7 @@ extern bool multi;
 extern bool disable_3p_plugins;
 extern bool opt_disable_updater;
 extern bool opt_disable_missing_files_check;
+extern bool ctd_opt_disable_shutdown_check; /* CTD OBS: obs-main.cpp */
 extern string opt_starting_collection;
 extern string opt_starting_profile;
 
@@ -1189,6 +1190,13 @@ void OBSApp::checkForUncleanShutdown()
 {
 	bool hasUncleanShutdown = crashHandler_->hasUncleanShutdown();
 	ctdUncleanShutdown = hasUncleanShutdown;
+
+	/* CTD OBS: --disable-shutdown-check (and headless mode): no safe mode prompt, start normally */
+	if (hasUncleanShutdown && ctd_opt_disable_shutdown_check) {
+		blog(LOG_WARNING, "[CTD] The last session didn't shut down cleanly; starting normally "
+				  "(--disable-shutdown-check)");
+		return;
+	}
 
 	if (hasUncleanShutdown) {
 		/* CTD OBS: never offer to send crash reports to the OBS Project */

@@ -15,7 +15,7 @@ server, run remote". A step toward CTD Server.
 
 ### S. The server (ctd-obs `server/`)
 
-- **Image**: Ubuntu 24.04. CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`, with the
+- **Image**: Ubuntu 26.04 (planned as 24.04; OBS Studio 33 needs FFmpeg 8, which Ubuntu ships from 26.04 on, and upstream OBS builds on 26.04 too). CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`, with the
   CTD plugin and vertical canvas submodules). Runtime parts: Xvfb (a screen in memory), Mesa (OpenGL on the CPU,
   llvmpipe; a GPU is used when one is passed in), fonts, Caddy (web server).
 - **Not in v1**: the browser source (CEF), so CTD Overlay overlays don't draw on the server yet; NVENC/VAAPI

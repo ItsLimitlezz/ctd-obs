@@ -1,0 +1,32 @@
+# CTD OBS Server's web server (server/README.md): serves CTD OBS Web from /srv/web and passes /ws to obs-websocket.
+# The site address comes from server/entrypoint.sh: ":<CTD_OBS_WEB_PORT>" (plain HTTP, default :8080) or, with
+# CTD_OBS_DOMAIN set, that domain name (automatic HTTPS on 443, with port 80 redirecting to it).
+{
+	admin off
+	persist_config off
+}
+
+{$CTD_OBS_SITE_ADDRESS::8080} {
+	encode zstd gzip
+
+	header {
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Content-Security-Policy "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		Cross-Origin-Opener-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cache-Control "no-cache"
+		-Server
+	}
+
+	# obs-websocket 5 (WebSocket), only reachable through here: port 4455 isn't published
+	handle /ws {
+		reverse_proxy 127.0.0.1:4455
+	}
+
+	handle {
+		root * /srv/web
+		file_server
+	}
+}

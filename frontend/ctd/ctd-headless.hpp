@@ -1,0 +1,30 @@
+/******************************************************************************
+    CTD OBS: headless mode, for CTD OBS Server (docs/ctd/headless.md, server/).
+
+    Turned on by --ctd-headless or the environment variable CTD_OBS_HEADLESS=1. Nobody sits at a headless CTD OBS,
+    so it never waits for an answer: no splash, first-run welcome, setup wizard, update check, crash prompt, stock
+    plugins notice or missing files dialog; the main window starts minimized; and a watchdog answers any modal
+    window that still opens (a QMessageBox with its escape/default button, a QDialog with reject()) and logs it.
+    Without the flag nothing here changes how CTD OBS behaves.
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 2 of the License, or
+    (at your option) any later version.
+******************************************************************************/
+
+#pragma once
+
+/* Called once from main() while reading the command line (before the QApplication exists): flag is true when
+ * --ctd-headless was given. Also reads CTD_OBS_HEADLESS. */
+void CtdHeadlessInit(bool flag);
+
+/* True in headless mode */
+bool CtdHeadless();
+
+/* Starts the modal-window watchdog (UI thread, after the QApplication exists; once). Does nothing unless headless. */
+void CtdHeadlessStartWatchdog();
+
+class QWidget;
+/* Shows the main window at startup: minimized in headless mode, as usual otherwise */
+void CtdShowMainWindow(QWidget *window);

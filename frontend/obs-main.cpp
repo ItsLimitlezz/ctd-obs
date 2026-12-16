@@ -16,6 +16,7 @@
 ******************************************************************************/
 
 #include <OBSApp.hpp>
+#include <ctd/ctd-headless.hpp>
 #include <ctd/ctd-startup.hpp>
 #include <ctd/ctd-version.hpp>
 
@@ -78,6 +79,10 @@ bool opt_disable_updater = true; /* CTD OBS: OBS's updater stays off; CTD OBS ha
 bool opt_disable_missing_files_check = false;
 /* CTD OBS: --disable-updater also skips CTD OBS's launch update check (frontend/ctd/ctd-update.cpp) */
 static bool ctd_opt_no_update_check = false;
+/* CTD OBS: --ctd-headless (CTD OBS Server, frontend/ctd/ctd-headless.cpp); --disable-shutdown-check skips the crash
+ * prompt after an unclean shutdown (headless mode implies it) */
+static bool ctd_opt_headless = false;
+bool ctd_opt_disable_shutdown_check = false;
 string opt_starting_collection;
 string opt_starting_profile;
 string opt_starting_scene;
@@ -547,6 +552,7 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 		bool created_log = false;
 
 		program.AppInit();
+		CtdHeadlessStartWatchdog(); /* CTD OBS: answers modal windows in headless mode */
 		delete_oldest_file(false, "ctd-obs/profiler_data");
 
 		OBSTranslator translator;
@@ -693,7 +699,7 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 		 * does a second instance (it can't see whether the running one is live, and an install would replace the
 		 * app under it). */
 		const bool ctdUnattended = opt_start_streaming || opt_start_recording || opt_start_replaybuffer ||
-					   opt_start_virtualcam || opt_minimize_tray;
+					   opt_start_virtualcam || opt_minimize_tray || CtdHeadless();
 		const bool ctdSkipUpdateCheck = ctdUnattended || safe_mode || ctd_opt_no_update_check ||
 						program.CtdHadUncleanShutdown() || already_running;
 		if (!ctdUnattended) {
@@ -1047,6 +1053,12 @@ int main(int argc, char *argv[])
 		} else if (arg_is(argv[i], "--disable-missing-files-check", nullptr)) {
 			opt_disable_missing_files_check = true;
 
+		} else if (arg_is(argv[i], "--disable-shutdown-check", nullptr)) {
+			ctd_opt_disable_shutdown_check = true;
+
+		} else if (arg_is(argv[i], "--ctd-headless", nullptr)) {
+			ctd_opt_headless = true;
+
 		} else if (arg_is(argv[i], "--steam", nullptr)) {
 			steam = true;
 
@@ -1073,7 +1085,10 @@ int main(int argc, char *argv[])
 				"--always-on-top: Start in 'always on top' mode.\n\n"
 				"--unfiltered_log: Make log unfiltered.\n\n"
 				"--disable-updater: Disable built-in updater (Windows/Mac only)\n\n"
-				"--disable-missing-files-check: Disable the missing files dialog which can appear on startup.\n\n";
+				"--disable-missing-files-check: Disable the missing files dialog which can appear on startup.\n\n"
+				"--disable-shutdown-check: Don't ask about safe mode after an unclean shutdown.\n"
+				"--ctd-headless: Headless mode for CTD OBS Server (also CTD_OBS_HEADLESS=1): no dialogs wait for "
+				"an answer.\n\n";
 
 #ifdef _WIN32
 			MessageBoxA(NULL, help.c_str(), "Help", MB_OK | MB_ICONASTERISK);
@@ -1087,6 +1102,15 @@ int main(int argc, char *argv[])
 				  << ")\n";
 			exit(0);
 		}
+	}
+
+	/* CTD OBS: headless mode (CTD OBS Server): nobody is there to answer the crash prompt or close the missing files
+	 * dialog, and the update check is skipped (frontend/ctd/ctd-headless.cpp) */
+	CtdHeadlessInit(ctd_opt_headless);
+	if (CtdHeadless()) {
+		ctd_opt_disable_shutdown_check = true;
+		ctd_opt_no_update_check = true;
+		opt_disable_missing_files_check = true;
 	}
 
 #if ALLOW_PORTABLE_MODE

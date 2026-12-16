@@ -1,0 +1,178 @@
+/******************************************************************************
+    CTD OBS: headless mode (frontend/ctd/ctd-headless.hpp, docs/ctd/headless.md).
+
+    The watchdog: every 500 ms on the UI thread it looks at QApplication::activeModalWidget(). A modal window there
+    is waiting for someone who isn't there, so it's answered: a QMessageBox with its escape button (or, without one,
+    the button a person pressing Esc would get: reject, then no role; else its default button), any other QDialog
+    with reject(). Each answer is logged once with the window's title, and for a message box its text, so the log
+    says what CTD OBS asked. A dialog's own fields are never logged (they can hold a stream key or a password).
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 2 of the License, or
+    (at your option) any later version.
+******************************************************************************/
+
+#include "ctd-headless.hpp"
+
+#include <util/base.h>
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDialog>
+#include <QMessageBox>
+#include <QPointer>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QTextDocument>
+#include <QTimer>
+
+#include <cstdlib>
+#include <cstring>
+
+namespace {
+
+constexpr int kWatchdogIntervalMs = 500;
+constexpr int kMaxLoggedTextChars = 300;
+
+bool headless = false;
+
+/* Plain text on one line, cut short: what a message box says, for the log */
+QString LogText(const QString &text)
+{
+	QString plain = text;
+	if (Qt::mightBeRichText(plain)) {
+		plain.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"),
+						 QRegularExpression::CaseInsensitiveOption),
+			      QStringLiteral(" "));
+		plain.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+		plain.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+		plain.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+		plain.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+		plain.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+	}
+	plain = plain.simplified();
+	if (plain.size() > kMaxLoggedTextChars) {
+		plain = plain.left(kMaxLoggedTextChars) + QStringLiteral("…");
+	}
+	return plain;
+}
+
+QAbstractButton *ButtonWithRole(QMessageBox *box, QMessageBox::ButtonRole role)
+{
+	for (QAbstractButton *button : box->buttons()) {
+		if (box->buttonRole(button) == role) {
+			return button;
+		}
+	}
+	return nullptr;
+}
+
+/* The button a person would get by pressing Esc, else the default one */
+QAbstractButton *AnswerButton(QMessageBox *box)
+{
+	if (QAbstractButton *button = box->escapeButton()) {
+		return button;
+	}
+	if (QAbstractButton *button = ButtonWithRole(box, QMessageBox::RejectRole)) {
+		return button;
+	}
+	if (QAbstractButton *button = ButtonWithRole(box, QMessageBox::NoRole)) {
+		return button;
+	}
+	if (QAbstractButton *button = box->defaultButton()) {
+		return button;
+	}
+	const QList<QAbstractButton *> buttons = box->buttons();
+	return buttons.size() == 1 ? buttons.first() : nullptr;
+}
+
+QPointer<QWidget> lastAnswered;
+int lastAnsweredTries = 0;
+
+void AnswerModal()
+{
+	QWidget *widget = QApplication::activeModalWidget();
+	if (!widget) {
+		return;
+	}
+
+	const bool again = widget == lastAnswered.data();
+	lastAnsweredTries = again ? lastAnsweredTries + 1 : 1;
+	lastAnswered = widget;
+
+	const QString title = LogText(widget->windowTitle());
+	QString what;
+
+	if (lastAnsweredTries > 3) {
+		/* it didn't close when answered: close it outright */
+		what = QStringLiteral("closed");
+		if (QDialog *dialog = qobject_cast<QDialog *>(widget)) {
+			dialog->done(QDialog::Rejected);
+		}
+		widget->close();
+		widget->hide();
+	} else if (QMessageBox *box = qobject_cast<QMessageBox *>(widget)) {
+		QAbstractButton *button = AnswerButton(box);
+		if (!again) {
+			blog(LOG_INFO, "[CTD] headless: answered \"%s\": %s (%s)", title.toUtf8().constData(),
+			     LogText(box->text()).toUtf8().constData(),
+			     button ? LogText(button->text()).toUtf8().constData() : "rejected");
+		}
+		if (button) {
+			button->click();
+		} else {
+			box->reject();
+		}
+		return;
+	} else if (QDialog *dialog = qobject_cast<QDialog *>(widget)) {
+		what = QStringLiteral("rejected");
+		dialog->reject();
+	} else {
+		what = QStringLiteral("closed");
+		widget->close();
+	}
+
+	if (!again || lastAnsweredTries > 3) {
+		blog(LOG_INFO, "[CTD] headless: answered \"%s\": %s %s", title.toUtf8().constData(),
+		     widget->metaObject()->className(), what.toUtf8().constData());
+	}
+}
+
+} // namespace
+
+void CtdHeadlessInit(bool flag)
+{
+	const char *env = std::getenv("CTD_OBS_HEADLESS");
+	const bool fromEnv = env && (std::strcmp(env, "1") == 0 || std::strcmp(env, "true") == 0);
+	headless = flag || fromEnv;
+}
+
+bool CtdHeadless()
+{
+	return headless;
+}
+
+void CtdHeadlessStartWatchdog()
+{
+	static bool started = false;
+	if (!headless || started || !qApp) {
+		return;
+	}
+	started = true;
+
+	QTimer *timer = new QTimer(qApp);
+	timer->setInterval(kWatchdogIntervalMs);
+	QObject::connect(timer, &QTimer::timeout, qApp, &AnswerModal);
+	timer->start();
+	blog(LOG_INFO, "[CTD] headless: on (no first run, update check or crash prompt; modal windows are answered)");
+}
+
+void CtdShowMainWindow(QWidget *window)
+{
+	if (headless) {
+		window->showMinimized();
+	} else {
+		window->show();
+	}
+}

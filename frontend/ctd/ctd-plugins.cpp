@@ -26,6 +26,7 @@
     (at your option) any later version.
 ******************************************************************************/
 
+#include "ctd-headless.hpp"
 #include "ctd-plugin-isolation-logic.hpp"
 
 #include <widgets/OBSBasic.hpp>
@@ -464,7 +465,7 @@ void OBSBasic::CtdStockPluginsNotice(bool atLaunch)
 		LogStockPlugins(plugins);
 
 		const bool unattended = opt_start_streaming || opt_start_recording || opt_start_replaybuffer ||
-					opt_start_virtualcam || opt_minimize_tray;
+					opt_start_virtualcam || opt_minimize_tray || CtdHeadless();
 		if (plugins.empty() || unattended || Active() || !isVisible() ||
 		    config_get_bool(App()->GetAppConfig(), kConfigSection, kNoticeShownKey)) {
 			return;
