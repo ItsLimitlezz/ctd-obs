@@ -112,9 +112,12 @@ describe('supervised server', () => {
     assert.deepEqual(Object.keys(body).sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']);
     assert.equal(body.ok, true);
     assert.equal(body.obs, 'running');
-    assert.equal(body.fps, 30);
-    assert.equal(body.cpu, 12.5);
-    assert.deepEqual(body.outputs, { landscape: 'stopped', vertical: 'stopped' });
+    // whatever the fake's GetStats says (other lanes extend the fake), but numbers and from CTD OBS
+    assert.ok(typeof body.fps === 'number' && body.fps > 0, `fps ${body.fps}`);
+    assert.ok(typeof body.cpu === 'number' && body.cpu > 0, `cpu ${body.cpu}`);
+    assert.ok(Number.isInteger(body.skippedFrames), `skippedFrames ${body.skippedFrames}`);
+    for (const canvas of ['landscape', 'vertical'])
+      assert.ok(['live', 'reconnecting', 'stopped'].includes(body.outputs[canvas]), `${canvas}: ${body.outputs[canvas]}`);
   });
   it('the page only with a good identity header', async () => {
     assert.equal((await get(`${w.base}/obs/`)).status, 401);
@@ -122,13 +125,14 @@ describe('supervised server', () => {
     assert.equal(ok.status, 200);
     assert.match(await ok.text(), /CTD OBS Web/);
     assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
-    assert.equal((await get(`${w.base}/obs/app.css`, signed('GET', '/obs/'))).status, 401, 'header for another path');
+    assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/'))).status, 401, 'header for another path');
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/js/app.js'))).status, 200);
   });
   it('a replayed header is refused', async () => {
-    const h = signed('GET', '/obs/app.css');
-    assert.equal((await get(`${w.base}/obs/app.css`, h)).status, 200);
-    assert.equal((await get(`${w.base}/obs/app.css`, h)).status, 401);
+    // config.json: always there, whatever the page's own files are called
+    const h = signed('GET', '/obs/config.json');
+    assert.equal((await get(`${w.base}/obs/config.json`, h)).status, 200);
+    assert.equal((await get(`${w.base}/obs/config.json`, h)).status, 401);
   });
   it('/obs redirects to /obs/; a stripped prefix works too', async () => {
     const r = await get(`${w.base}/obs`, signed('GET', '/obs'));
