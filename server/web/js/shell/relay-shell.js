@@ -222,7 +222,7 @@ const storage = () => {
 };
 
 // header(shell, { onLogout }) → { el, banners, footer, setStatus(status|undefined), stop() }
-export function header(shell, { onLogout, watch = true } = {}) {
+export function header(shell, { onLogout, onLive, watch = true } = {}) {
   const { brand, user, nav, account, logout, live, version } = shell;
   const st = { status: undefined, reachable: false, chosen: undefined };
 
@@ -346,6 +346,7 @@ export function header(shell, { onLogout, watch = true } = {}) {
         title: 'Test mode is on: streams are private where the platform allows it.' }, ico('flask', 14), 'TEST'));
     }
     const onAir = st.reachable && current && current.status === 'live';
+    if (onLive) onLive(!!onAir, current ? current.name : '');
     if (!st.reachable) {
       parts.push(h('span', { class: 'pro-live-pill is-warn', role: 'status', 'data-pro-status': '' }, dot('warn', true),
         st.status ? 'Reconnecting…' : 'Connecting…'));
@@ -462,10 +463,12 @@ export function header(shell, { onLogout, watch = true } = {}) {
 
 // Supervised mode: ask Relay for its shell; on an answer, wear Relay's header and look (html.relay-shell).
 // Returns true when Relay's header is up, false when the page keeps its own.
-export async function mountRelayShell({ ui }) {
+export async function mountRelayShell({ ui, store }) {
   const shell = await fetchShell();
   if (!shell) return false;
   const pro = header(shell, {
+    // whether Relay says the profile on screen is live: the stop-sending confirm warns while it is
+    onLive: (live, name) => store && store.set('relayLive', live ? { name } : null),
     onLogout: async () => {
       try {
         await signOut(shell.logout);
