@@ -48,8 +48,9 @@ export function mountOutputsToRelay(ctx) {
       return;
     }
     detail.hidden = true;
-    const kind = s.reconnecting ? 'warn' : s.active ? 'ok' : 'idle';
-    const word = s.reconnecting ? t('Reconnecting') : s.active ? t('Live to Relay') : t('Off air');
+    // the same words and colours as GetSupervisedState's view, so a stream going out looks the same either way
+    const kind = s.reconnecting ? 'warn' : s.active ? 'live' : 'idle';
+    const word = s.reconnecting ? t('Reconnecting') : s.active ? t('Sending') : t('Off air');
     r.querySelector('.ctd-out-state').replaceChildren(ui.statusPill(kind, word, { 'data-state': s.active ? 'live' : 'stopped' }));
   }
   function show(r, s) {
