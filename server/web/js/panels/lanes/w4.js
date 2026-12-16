@@ -2,3 +2,5 @@
 // One line per panel: export { panel as <id> } from '../<id>.js';
 
 export { panel as settings } from '../settings.js';
+export { panel as profiles } from '../profiles.js';
+export { panel as collections } from '../collections.js';

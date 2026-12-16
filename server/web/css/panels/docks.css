@@ -2,7 +2,11 @@
 
 /* scenes */
 #scenes .list-row.program {
-  border-color: var(--color-live);
+  border-color: var(--border-control);
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program {
+  border-color: var(--on-air);
   background: var(--color-live-soft);
 }
 #scenes .list-row.preview {
@@ -10,6 +14,9 @@
   background: var(--color-preview-soft);
 }
 #scenes .list-row.program.preview {
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program.preview {
   background: var(--color-live-soft);
 }
 
