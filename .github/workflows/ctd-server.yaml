@@ -147,6 +147,7 @@ jobs:
           fi
           cd server/web/test
           npm ci
+          sudo grep -ls packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* | xargs -r sudo rm -f || true  # the runner's Microsoft apt source answers 403 at times and fails apt-get update; nothing here needs it
           npx playwright install --with-deps chromium
           node run.mjs --url http://127.0.0.1:8080 --password "$CTD_OBS_PASSWORD"
 
@@ -214,7 +215,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/media"
           # a moving test video with noise, so the encoders have real work
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+          if ! command -v ffmpeg >/dev/null; then
+            sudo grep -ls packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* | xargs -r sudo rm -f || true  # the runner's Microsoft apt source answers 403 at times and fails apt-get update; nothing here needs it
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
           ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1920x1080:rate=30 \
             -f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 -vf "noise=alls=12:allf=t" \
             -c:v libx264 -preset veryfast -g 60 -b:v 8M -c:a aac -shortest "$RUNNER_TEMP/media/test.mp4"

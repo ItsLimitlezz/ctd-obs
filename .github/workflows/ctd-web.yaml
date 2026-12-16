@@ -32,6 +32,7 @@ jobs:
         run: |
           (cd server/web/test && npm ci)
           (cd server/web-server && npm ci)
+          sudo grep -ls packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* | xargs -r sudo rm -f || true  # the runner's Microsoft apt source answers 403 at times and fails apt-get update; nothing here needs it
           (cd server/web/test && npx playwright install --with-deps chromium)
 
       - name: Web server tests (supervised mode) 🧪
