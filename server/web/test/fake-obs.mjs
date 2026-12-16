@@ -43,6 +43,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     sync: { pending: true },
   };
   const calls = [];
+  const batches = [];
   const clients = new Set();
   const wss = new WebSocketServer({ noServer: true, handleProtocols: () => 'obswebsocket.json' });
 
@@ -150,6 +151,15 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       item.sceneItemLocked = d.sceneItemLocked;
       emit('SceneItemLockStateChanged', d);
     },
+    SetSceneItemIndex: (d) => {
+      const list = st.items[d.sceneName] || [];
+      const item = list.find((i) => i.sceneItemId === d.sceneItemId);
+      if (!item) throw [600, 'No scene item'];
+      const ordered = [...list].sort((a, b) => a.sceneItemIndex - b.sceneItemIndex).filter((i) => i !== item);
+      ordered.splice(Math.max(0, Math.min(ordered.length, d.sceneItemIndex)), 0, item);
+      ordered.forEach((i, n) => (i.sceneItemIndex = n));
+      emit('SceneItemListReindexed', { sceneName: d.sceneName });
+    },
     GetSceneTransitionList: () => ({
       currentSceneTransitionName: st.transition,
       transitions: st.transitions.map((transitionName) => ({ transitionName })),
@@ -240,19 +250,29 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
         return;
       }
       if (!identified) return ws.close(4007, 'Not identified');
-      if (msg.op === 6) {
-        const { requestType, requestId, requestData } = msg.d;
+      const run = (requestType, requestData) => {
         calls.push({ requestType, requestData: requestData || {} });
-        let status = { result: true, code: 100 };
-        let responseData;
         try {
           if (!handlers[requestType]) throw [204, 'Unknown request type'];
-          responseData = handlers[requestType](requestData || {});
+          return { requestStatus: { result: true, code: 100 }, responseData: handlers[requestType](requestData || {}) };
         } catch (err) {
           const [code, comment] = Array.isArray(err) ? err : [500, String(err)];
-          status = { result: false, code, comment };
+          return { requestStatus: { result: false, code, comment } };
         }
-        ws.send(JSON.stringify({ op: 7, d: { requestType, requestId, requestStatus: status, responseData } }));
+      };
+      if (msg.op === 6) {
+        const { requestType, requestId, requestData } = msg.d;
+        ws.send(JSON.stringify({ op: 7, d: { requestType, requestId, ...run(requestType, requestData) } }));
+      } else if (msg.op === 8) {
+        // RequestBatch: serial, in order
+        const results = [];
+        for (const r of msg.d.requests || []) {
+          const res = { requestType: r.requestType, ...run(r.requestType, r.requestData) };
+          results.push(res);
+          if (msg.d.haltOnFailure && !res.requestStatus.result) break;
+        }
+        batches.push(msg.d.requests || []);
+        ws.send(JSON.stringify({ op: 9, d: { requestId: msg.d.requestId, results } }));
       }
     });
     ws.on('close', () => clients.delete(ws));
@@ -261,6 +281,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   return {
     state: st,
     calls,
+    batches,
     emit,
     vendorEvent,
     handleUpgrade(req, socket, head) {
@@ -275,6 +296,10 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     },
     meters() {
       emit('InputVolumeMeters', { inputs: [{ inputName: 'Mic', inputLevelsMul: [[0.3, 0.5, 0.5], [0.3, 0.4, 0.4]] }] });
+    },
+    // the connection drops (OBS restarts); the page reconnects
+    dropClients() {
+      for (const ws of clients) ws.terminate();
     },
     close() {
       for (const ws of clients) ws.terminate();

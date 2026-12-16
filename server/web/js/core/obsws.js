@@ -1,4 +1,5 @@
-// obs-websocket 5 client for CTD OBS Web (CTD OBS F7, docs/ctd/headless.md).
+// obs-websocket 5 client for CTD OBS Web (CTD OBS F7, docs/ctd/headless.md, docs/ctd/web-ui.md).
+// Panels never use this directly: they get ctx.obs (js/core/connection.js), which survives reconnects.
 // Events arrive as DOM events named after their eventType; the CTD plugin's vendor events as "ctd:<eventType>".
 
 import { sha256Base64 } from './sha256.js';
@@ -55,6 +56,11 @@ export class ObsWs extends EventTarget {
           resolve(d);
         } else if (msg.op === 5) {
           this.handleEvent(d);
+        } else if (msg.op === 9) {
+          const waiter = this.pending.get(d.requestId);
+          if (!waiter) return;
+          this.pending.delete(d.requestId);
+          waiter.resolve(d.results || []);
         } else if (msg.op === 7) {
           const waiter = this.pending.get(d.requestId);
           if (!waiter) return;
@@ -84,11 +90,14 @@ export class ObsWs extends EventTarget {
   }
 
   handleEvent(d) {
+    let type = d.eventType;
+    let detail = d.eventData || {};
     if (d.eventType === 'VendorEvent' && d.eventData && d.eventData.vendorName === CTD_VENDOR) {
-      this.dispatchEvent(new CustomEvent(`ctd:${d.eventData.eventType}`, { detail: d.eventData.eventData || {} }));
-      return;
+      type = `ctd:${d.eventData.eventType}`;
+      detail = d.eventData.eventData || {};
     }
-    this.dispatchEvent(new CustomEvent(d.eventType, { detail: d.eventData || {} }));
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+    if (this.onAny) this.onAny(type, detail);
   }
 
   on(type, fn) {
@@ -102,6 +111,21 @@ export class ObsWs extends EventTarget {
     return new Promise((resolve, reject) => {
       this.pending.set(requestId, { resolve, reject });
       this.socket.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
+    });
+  }
+
+  // obs-websocket RequestBatch (op 8): resolves with one { requestType, requestStatus, responseData } per request,
+  // in order. haltOnFailure stops at the first failure (the rest are left out of the answer).
+  batch(requests, { haltOnFailure = false } = {}) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || !this.identified)
+      return Promise.reject(new Error('not connected'));
+    const requestId = `b${this.nextId++}`;
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, { resolve, reject });
+      this.socket.send(JSON.stringify({
+        op: 8,
+        d: { requestId, haltOnFailure, executionType: 0, requests: requests.map((r) => ({ requestType: r.requestType, requestData: r.requestData || {} })) },
+      }));
     });
   }
 

@@ -1,0 +1,182 @@
+/* CTD OBS Web design tokens: CTD Night Stage (dark first).
+   Ground, grid and stripe come from the hub's Night Stage icon masters (CTD-Software-Suite/Icons/OBS/OBS Dark
+   Background.svg): void #04070c, grid #0b1821 every 64 px, stripe cyan #39e7ff / ink #f2fbff / magenta #ff00b8.
+   The OBS product gradient is #0B8FB0 → #C2008C (hub CONVENTIONS.md → Branding & icons).
+   Panels use these variables only: no raw colours, sizes or durations in panel CSS. */
+
+@font-face {
+  font-family: 'Chakra Petch';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('../assets/fonts/chakra-petch-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Chakra Petch';
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url('../assets/fonts/chakra-petch-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Chakra Petch';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('../assets/fonts/chakra-petch-latin-700-normal.woff2') format('woff2');
+}
+
+:root {
+  /* ===== Shared tokens: the same names and values as Relay Pro Max (relay/web/src/styles.css; W8's
+     docs/ctd/web-ui-review.md Part 3), so /obs/ inside Relay Pro Max looks like one product.
+     PANELS USE THESE NAMES. No hex and no font-family in panel CSS. ===== */
+  color-scheme: dark;
+  --bg: #04070c; /* void */
+  --bg-elev: #08111a; /* surface: docks, top bar */
+  --bg-elev-2: #0b1821; /* raised: rows, inputs; also the grid line colour */
+  --bg-hover: #10222c;
+  --border: #1a2127; /* decorative dividers only */
+  --border-strong: #2a3540;
+  --border-control: #5a6c78; /* input and button outlines: >= 3:1 on every ground */
+  --text: #f2fbff; /* ink */
+  --text-muted: #8ba3af;
+  --text-faint: #6f8794; /* the floor for any text */
+  --accent: #39e7ff; /* cyan: focus, selection */
+  --accent-fg: #04070c; /* text on --accent, --danger, --rec, --success fills */
+  --accent-soft: #0d2b33;
+  --magenta: #ff00b8;
+  --success: #23d161; /* PREVIEW, OK */
+  --warn: #f2aa3c;
+  --danger: #ff5a6e; /* destructive, PROGRAM outline */
+  --rec: #ff3b4e; /* LIVE and REC fills (void text on them) */
+  --brand-from: #0b8fb0;
+  --brand-to: #c2008c;
+  --brand-gradient: linear-gradient(135deg, var(--brand-from), var(--brand-to));
+  --font-display: 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif;
+  --font-body: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-num: 'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --radius: 4px;
+
+  /* --- brand (Night Stage icon masters) --- */
+  --ctd-void: var(--bg);
+  --ctd-grid: var(--bg-elev-2);
+  --ctd-cyan: var(--accent);
+  --ctd-ink: var(--text);
+  --ctd-magenta: var(--magenta);
+  --obs-start: var(--brand-from);
+  --obs-end: var(--brand-to);
+  --gradient-obs: var(--brand-gradient);
+  --gradient-stripe: linear-gradient(90deg, var(--ctd-cyan) 0 42%, var(--ctd-ink) 42% 52%, var(--ctd-magenta) 52% 100%);
+
+  /* ===== Internal aliases used by components.css / shell.css (kept so the component CSS reads well).
+     New panel CSS should prefer the shared names above. ===== */
+  --color-bg: var(--bg);
+  --color-surface-1: var(--bg-elev);
+  --color-surface-2: var(--bg-elev-2);
+  --color-surface-3: var(--bg-hover);
+  --color-surface-4: #16303c;
+  --color-overlay: rgb(2 4 8 / 72%);
+  --screen-bg: #000000; /* behind monitor pictures */
+  --color-line: var(--border);
+  --color-line-strong: var(--border-control);
+  --color-text: var(--text);
+  --color-text-dim: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+  --color-text-on-accent: #ffffff;
+  --color-text-on-bright: var(--accent-fg);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--brand-from);
+  --color-accent-soft: var(--accent-soft);
+  --color-magenta: var(--magenta);
+  --color-live: var(--danger);
+  --color-live-strong: var(--rec);
+  --color-live-soft: rgb(255 59 78 / 16%);
+  --color-rec: var(--rec);
+  --color-rec-soft: rgb(255 59 78 / 16%);
+  --color-preview: var(--success);
+  --color-preview-soft: rgb(35 209 97 / 14%);
+  --color-warn: var(--warn);
+  --color-warn-soft: rgb(242 170 60 / 16%);
+  --color-info: var(--accent);
+  --color-info-soft: rgb(57 231 255 / 14%);
+  --color-idle: var(--text-muted);
+  --color-idle-soft: rgb(139 163 175 / 14%);
+
+  /* --- meters (OBS zones: green < -20 dB < yellow < -9 dB < red) --- */
+  --meter-ok: var(--success);
+  --meter-warn: #ffd23f;
+  --meter-hot: var(--rec);
+
+  /* --- space (4 px base) --- */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* --- size --- */
+  --touch: 44px; /* minimum touch target */
+  --control-h: 44px;
+  --control-h-sm: 32px;
+  --topbar-h: 56px;
+  --rail-w: 76px;
+  --tabbar-h: 60px;
+  --dock-h: 300px;
+  --drawer-w: 480px;
+  --grid-size: 64px;
+
+  /* --- radius (the CTD mark is angular: keep radii small) --- */
+  --radius-1: var(--radius);
+  --radius-2: 6px;
+  --radius-3: 10px;
+  --radius-pill: 999px;
+
+  /* --- type --- */
+  --font-mono: var(--font-num);
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --weight-regular: 400;
+  --weight-medium: 600;
+  --weight-bold: 700;
+  --leading: 1.45;
+  --tracking-display: 0.04em;
+
+  /* --- elevation --- */
+  --shadow-1: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 45%);
+  --shadow-3: 0 20px 60px rgb(0 0 0 / 60%);
+  --glow-accent: 0 0 0 1px var(--ctd-cyan), 0 0 16px rgb(57 231 255 / 25%);
+  --glow-live: 0 0 0 1px var(--color-live), 0 0 18px rgb(255 59 78 / 35%);
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--ctd-cyan);
+
+  /* --- motion --- */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+  --dur-slow: 280ms;
+
+  /* --- layers --- */
+  --z-splitter: 5;
+  --z-topbar: 20;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-menu: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med: 0ms;
+    --dur-slow: 0ms;
+  }
+}
