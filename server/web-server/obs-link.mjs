@@ -1,0 +1,129 @@
+// The web server's own obs-websocket connection (loopback, with the password from CTD_OBS_WS_PASSWORD_FILE), for
+// /healthz: is CTD OBS up, what are its outputs doing, fps, CPU, skipped frames. It reconnects by itself.
+
+import { createHash } from 'node:crypto';
+import WebSocket from 'ws';
+
+const b64sha = (s) => createHash('sha256').update(s).digest('base64');
+
+export function obsAuth(password, { challenge, salt }) {
+  return b64sha(b64sha(password + salt) + challenge);
+}
+
+export function createObsLink({ url, password, log = () => {}, pollMs = 2000, startGraceMs = 120_000, now = Date.now }) {
+  const startedAt = now();
+  let ws = null;
+  let identified = false;
+  let everUp = false;
+  let stopped = false;
+  let nextId = 1;
+  const pending = new Map();
+  let health = { fps: 0, cpu: 0, skippedFrames: 0, outputs: { landscape: 'stopped', vertical: 'stopped' } };
+  let pollTimer = null;
+  let retryTimer = null;
+
+  const call = (requestType, requestData = {}) =>
+    new Promise((resolve, reject) => {
+      if (!ws || !identified) return reject(new Error('not connected'));
+      const requestId = String(nextId++);
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`${requestType} timed out`));
+      }, 5000);
+      pending.set(requestId, { resolve, reject, timer });
+      ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
+    });
+
+  // a canvas's stream state from the CTD plugin's GetProgramScenes entry
+  const canvasState = (entry) => {
+    if (!entry) return 'stopped';
+    const streams = (entry.outputs || []).filter((o) => o.kind === 'stream');
+    if (streams.some((o) => o.state === 'live')) return 'live';
+    if (streams.some((o) => o.state === 'reconnecting')) return 'reconnecting';
+    return entry.streaming ? 'live' : 'stopped';
+  };
+
+  async function poll() {
+    try {
+      const stats = await call('GetStats');
+      const next = {
+        fps: Math.round((stats.activeFps || 0) * 100) / 100,
+        cpu: Math.round((stats.cpuUsage || 0) * 10) / 10,
+        skippedFrames: (stats.renderSkippedFrames || 0) + (stats.outputSkippedFrames || 0),
+        outputs: { ...health.outputs },
+      };
+      try {
+        const r = await call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetProgramScenes', requestData: {} });
+        const scenes = (r.responseData && r.responseData.scenes) || [];
+        next.outputs.landscape = canvasState(scenes.find((s) => s.canvas === 'landscape'));
+        next.outputs.vertical = canvasState(scenes.find((s) => s.canvas === 'vertical'));
+      } catch {
+        const s = await call('GetStreamStatus').catch(() => null);
+        next.outputs.landscape = s && s.outputActive ? 'live' : 'stopped';
+      }
+      health = next;
+    } catch {
+      // the connection's close handler deals with it
+    }
+  }
+
+  function connect() {
+    if (stopped) return;
+    ws = new WebSocket(url, 'obswebsocket.json');
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      if (msg.op === 0) {
+        const d = { rpcVersion: 1, eventSubscriptions: 0 };
+        if (msg.d.authentication) d.authentication = obsAuth(password, msg.d.authentication);
+        ws.send(JSON.stringify({ op: 1, d }));
+      } else if (msg.op === 2) {
+        identified = true;
+        if (!everUp) log('info', 'connected to CTD OBS (obs-websocket)');
+        everUp = true;
+        poll();
+        pollTimer = setInterval(poll, pollMs);
+      } else if (msg.op === 7) {
+        const p = pending.get(msg.d.requestId);
+        if (!p) return;
+        pending.delete(msg.d.requestId);
+        clearTimeout(p.timer);
+        if (msg.d.requestStatus && msg.d.requestStatus.result) p.resolve(msg.d.responseData || {});
+        else p.reject(new Error((msg.d.requestStatus && msg.d.requestStatus.comment) || msg.d.requestType));
+      }
+    });
+    ws.on('close', (code) => {
+      if (code === 4009) log('error', "obs-websocket refused the password in CTD_OBS_WS_PASSWORD_FILE");
+      identified = false;
+      clearInterval(pollTimer);
+      for (const p of pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('closed'));
+      }
+      pending.clear();
+      if (!stopped) retryTimer = setTimeout(connect, 1000);
+    });
+    ws.on('error', () => {}); // close follows
+  }
+
+  connect();
+
+  return {
+    // the contract's /healthz body
+    health() {
+      const obs = identified ? 'running' : everUp ? 'crashed' : now() - startedAt < startGraceMs ? 'starting' : 'crashed';
+      return { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
+        cpu: identified ? health.cpu : 0, skippedFrames: health.skippedFrames };
+    },
+    stop() {
+      stopped = true;
+      clearInterval(pollTimer);
+      clearTimeout(retryTimer);
+      if (ws) ws.terminate();
+    },
+  };
+}
