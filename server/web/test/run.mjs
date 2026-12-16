@@ -179,6 +179,8 @@ async function fakeTests(browser) {
   await answer(page, true);
   check(await until(async () => (await page.textContent('#stream-btn')).startsWith('Stop streaming')), 'streaming started');
   check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('LIVE')), 'LIVE pill while streaming');
+  check((await page.$eval('#live-pill', (e) => getComputedStyle(e).backgroundColor)) === 'rgb(255, 0, 184)', 'on air is magenta (LIVE pill)');
+  check((await page.$eval('#rec-pill', (e) => getComputedStyle(e).color).catch(() => 'none')) !== 'rgb(255, 0, 184)', 'REC is not magenta');
   check(await until(async () => (await page.textContent('#center .monitor-program figcaption')).includes('LIVE')), 'Program says LIVE');
   await page.click('#stream-btn');
   check(await page.isVisible('.modal.confirm-danger'), 'Stop streaming: a danger confirm');
@@ -401,6 +403,21 @@ async function shellTests(page, fake, asked) {
   });
   check(JSON.stringify(results) === JSON.stringify([['GetVersion', true], ['NoSuchRequest', false], ['GetStats', true]]),
     `batch answers each request in order (${JSON.stringify(results)})`);
+
+  // a drawer whose panel has unapplied changes stays open (panel.beforeLeave → false)
+  const guarded = await page.evaluate(async () => {
+    const ui = await import('./js/ui/index.js');
+    let allow = false;
+    const d = ui.drawer({ id: 'guard-test', title: 'Guard', beforeClose: () => allow });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const stayed = !!document.getElementById('guard-test');
+    allow = true;
+    const closed = await d.request();
+    await new Promise((r) => setTimeout(r, 250));
+    return [stayed, closed, !document.getElementById('guard-test')];
+  });
+  check(JSON.stringify(guarded) === '[true,true,true]', `beforeLeave false keeps a drawer open; true closes it (${guarded})`);
 
   // reduced motion
   await page.emulateMedia({ reducedMotion: 'reduce' });
