@@ -77,7 +77,12 @@ export default ({ state: st, emit }) => {
   const refuse = (error) => ({ ok: false, error });
 
   return {
-    state: { groups: {}, overrides: {}, inputSettings: {}, w1NextItemId: 100 },
+    state: { groups: {}, overrides: {}, inputSettings: {}, w1NextItemId: 100, w1SceneReorderHook: false },
+    // W5's requests in this plugin build; scene order also needs CTD OBS's frontend hook (off unless a test turns it on)
+    capabilities: {
+      requests: ['SetSceneIndex', 'CreateGroup', 'UngroupSceneItem', 'GetSceneItemOptions', 'GetSceneItemOptionsList', 'SetSceneItemOptions'],
+      hooks: { sceneReorder: () => !!st.w1SceneReorderHook },
+    },
     requests: {
       GetSceneItemList: (d) => {
         if (!isScene(d.sceneName)) throw [600, 'No scene by that name'];

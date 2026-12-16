@@ -12,3 +12,8 @@
 .w1-add-source select[size] { height: auto; }
 #sources .name-wrap .sub { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 #sources .name-wrap .sub .pill { flex: none; transform-origin: left center; }
+/* desktop: lock (unless locked) and ⋯ appear on hover or keyboard focus, so names get the room (W8) */
+@media (hover: hover) and (pointer: fine) {
+  #sources .list-row:not(:hover):not(:focus-within):not(.selected) .lock:not(.on),
+  #sources .list-row:not(:hover):not(:focus-within):not(.selected) .row-more { display: none; }
+}

@@ -572,7 +572,7 @@ export const panel = {
       if (caps.optionsList) {
         for (const scene of new Set(rows.map((x) => x.parent))) {
           const r = await obs.vendor('GetSceneItemOptionsList', { sceneName: scene }).catch(() => null);
-          for (const o of (r && (r.items || r.sceneItems || r.options)) || []) options.set(`${scene}\u0000${o.sceneItemId}`, o);
+          for (const o of (r && r.items) || []) options.set(`${scene}\u0000${o.sceneItemId}`, o);
         }
       }
       if (n !== seq) return;
