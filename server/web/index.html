@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#04070c" />
     <title>CTD OBS Web</title>
     <!-- every URL is relative, so the page works at / and under /obs/ (supervised mode) -->
-    <link rel="icon" href="assets/ctd-wordmark.svg" type="image/svg+xml" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="css/tokens.css" />
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/components.css" />
@@ -20,6 +20,7 @@
   <body>
     <a class="skip-link" href="#workspace">Skip to Program</a>
     <header class="topbar" id="topbar">
+      <a class="back-link" id="relay-back" href="../" hidden>← CTD Relay</a>
       <div class="brand">
         <img class="wordmark" src="assets/ctd-wordmark.svg" alt="CTD" width="56" height="22" />
         <span class="product">OBS</span>
@@ -28,6 +29,10 @@
       <div class="stats" id="stats"></div>
       <div class="outputs" id="outputs" hidden></div>
     </header>
+
+    <div id="conn-banner" class="banner" role="alert" hidden>
+      Connection to CTD OBS lost: reconnecting… Controls are paused until it's back.
+    </div>
 
     <main id="signin" class="signin">
       <form id="signin-form" class="card signin-card">
@@ -45,6 +50,7 @@
     </main>
 
     <div id="app" class="app" hidden>
+      <h1 class="sr-only">CTD OBS</h1>
       <nav class="rail" id="rail" aria-label="Panels"></nav>
       <main id="workspace" class="workspace" tabindex="-1">
         <section id="center" class="center" aria-label="Program and Preview"></section>

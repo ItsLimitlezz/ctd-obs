@@ -71,11 +71,11 @@ let n = 0;
 export function modal({ title, body, actions = [], onclose, size = 'md', dismissable = true }) {
   const titleId = `modal-title-${++n}`;
   const box = h('div', { class: ['modal', `modal-${size}`] },
-    h('header', { class: 'modal-head' }, h('h2', { id: titleId, class: 'modal-title' }, title),
+    h('div', { class: 'modal-head' }, h('h2', { id: titleId, class: 'modal-title' }, title),
       dismissable ? h('button', { type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': 'Close',
         onclick: () => layer.close(false) }, icon('close')) : null),
     h('div', { class: 'modal-body' }, body),
-    actions.length ? h('footer', { class: 'modal-actions' }, actions) : null);
+    actions.length ? h('div', { class: 'modal-actions' }, actions) : null);
   const layer = openLayer({ cls: 'modal', box, label: titleId, onclose, dismissable });
   const first = box.querySelector('[data-autofocus]') || box.querySelector('.modal-body ' + FOCUSABLE) || box.querySelector(FOCUSABLE);
   if (first) first.focus();
@@ -99,7 +99,7 @@ export function drawer({ title, mount, side = 'right', onclose, id }) {
   const titleId = `drawer-title-${++n}`;
   const body = h('div', { class: 'drawer-body' });
   const box = h('aside', { class: ['drawer', `drawer-${side}`], id },
-    h('header', { class: 'drawer-head' }, h('h2', { id: titleId, class: 'drawer-title' }, title),
+    h('div', { class: 'drawer-head' }, h('h2', { id: titleId, class: 'drawer-title' }, title),
       h('button', { type: 'button', class: 'btn btn-icon btn-ghost drawer-close', 'aria-label': 'Close', 'data-tip': 'Close (Esc)',
         onclick: () => layer.close(false) }, icon('close'))),
     body);

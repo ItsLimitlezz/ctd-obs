@@ -297,6 +297,10 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     meters() {
       emit('InputVolumeMeters', { inputs: [{ inputName: 'Mic', inputLevelsMul: [[0.3, 0.5, 0.5], [0.3, 0.4, 0.4]] }] });
     },
+    // the connection drops (OBS restarts); the page reconnects
+    dropClients() {
+      for (const ws of clients) ws.terminate();
+    },
     close() {
       for (const ws of clients) ws.terminate();
       wss.close();

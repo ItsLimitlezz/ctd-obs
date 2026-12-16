@@ -114,6 +114,7 @@ async function fakeTests(browser) {
   await signIn(page, 'wrong');
   check(await until(async () => (await page.textContent('#signin-error')).includes('Wrong password')), 'a wrong password is refused');
   check(await page.isHidden('#app'), 'nothing shown without the password');
+  check(await page.isHidden('#relay-back'), 'standalone: no "← CTD Relay" link');
 
   await signIn(page, 'test-pass');
   check(await until(() => page.isVisible('#app')), 'signed in with the right password');
@@ -156,6 +157,10 @@ async function fakeTests(browser) {
   await page.click('#pause-btn');
   check(await until(() => fake.state.paused), 'recording paused');
   check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC')), 'REC pill: colour + icon + word');
+  check(await until(() => page.isVisible('#scenes-live-hint')), 'Scenes: live hint while recording outside Studio Mode');
+  await page.click('#scenes-live-hint button');
+  check(await page.isHidden('#scenes-live-hint') && (await page.evaluate(() => localStorage.getItem('ctd-obs-web.hint.live-click'))) === '1',
+    'the hint is dismissible and remembered');
   await page.click('#record-btn');
   await answer(page, false);
   check(fake.state.recording, 'stop recording: Cancel keeps recording');
@@ -250,6 +255,13 @@ async function fakeTests(browser) {
   check(await until(async () => (await page.$('.drawer')) === null), 'Escape closes the drawer');
 
   await shellTests(page, fake, asked);
+
+  // the connection drops: a banner, every control paused, then back by itself
+  fake.dropClients();
+  check(await until(() => page.isVisible('#conn-banner')), 'connection lost: a banner');
+  check(await page.$eval('#app', (e) => e.inert), 'connection lost: controls are paused');
+  check(await until(() => page.isHidden('#conn-banner'), 8000), 'reconnected: banner gone');
+  check(!(await page.$eval('#app', (e) => e.inert)), 'reconnected: controls back');
 
   // reload keeps the session; sign out forgets it
   await page.reload();
@@ -499,6 +511,7 @@ async function supervisedTests(browser) {
   check(await until(() => fake.state.program === 'Camera 2'), 'supervised: switching scenes works');
   check(signedRequests > 3, `supervised: every request signed (${signedRequests})`);
   check(await page.$eval('.wordmark', (e) => e.complete && e.naturalWidth > 0), 'supervised: assets load under /obs/');
+  check(await page.isVisible('#relay-back') && (await page.$eval('#relay-back', (e) => e.href)) === `${base}/`, 'supervised: "← CTD Relay" goes back to Relay');
   await page.click('#rail [data-nav="relay"]');
   check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
   check(csp.length === 0, `supervised: nothing refused by the CSP${csp.length ? `: ${csp[0]}` : ''}`);
