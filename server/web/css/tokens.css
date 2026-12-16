@@ -93,6 +93,8 @@
   --color-accent-strong: var(--brand-from);
   --color-accent-soft: var(--accent-soft);
   --color-magenta: var(--magenta);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
   --color-live: var(--on-air);
   --color-live-strong: var(--on-air);
   --color-live-soft: rgb(255 0 184 / 14%);

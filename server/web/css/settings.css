@@ -142,9 +142,7 @@
   .w4-input { font-size: 16px; } /* no zoom on focus in iOS Safari */
 }
 
-/* in the shell's wide drawer (drawerSize: 'wide'), Settings fills it. Until the shell's .drawer-wide lands, the same
-   width here; it stands aside as soon as the drawer has .drawer-wide. */
-#drawer-settings:not(.drawer-wide) { width: min(1040px, 100vw); }
+/* in the shell's wide drawer (drawerSize: 'wide'), Settings fills it */
 #drawer-settings .w4-settings { height: 100%; }
 
 /* ------------------------------------------------------------ Profiles, Scene Collections */

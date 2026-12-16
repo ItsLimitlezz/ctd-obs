@@ -74,6 +74,8 @@ function openLayer({ cls, box, label, onclose, dismissable = true, beforeClose }
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !stack.length) return;
+  // a context menu open over a dialog closes first (context-menu.js handles its own Escape)
+  if (document.querySelector('.menu[role=menu]')) return;
   const top = stack[stack.length - 1];
   if (top.dismissable) {
     e.preventDefault();
