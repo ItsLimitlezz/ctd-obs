@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#04070c" />
+    <title>CTD OBS Web</title>
+    <!-- every URL is relative, so the page works at / and under /obs/ (supervised mode) -->
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/components.css" />
+    <link rel="stylesheet" href="css/shell.css" />
+    <link rel="stylesheet" href="css/panels/monitors.css" />
+    <link rel="stylesheet" href="css/panels/docks.css" />
+    <link rel="stylesheet" href="css/panels/nav.css" />
+    <!-- one stylesheet per lane: each lane edits only its own -->
+    <link rel="stylesheet" href="css/lanes/w0.css" />
+    <link rel="stylesheet" href="css/lanes/w1.css" />
+    <link rel="stylesheet" href="css/lanes/w2.css" />
+    <link rel="stylesheet" href="css/lanes/w3.css" />
+    <link rel="stylesheet" href="css/lanes/w4.css" />
+    <link rel="stylesheet" href="css/lanes/w5.css" />
+    <link rel="stylesheet" href="css/lanes/w6.css" />
+    <link rel="stylesheet" href="css/lanes/w7.css" />
+    <link rel="stylesheet" href="css/lanes/w8.css" />
+    <link rel="stylesheet" href="css/lanes/w9.css" />
+    <link rel="stylesheet" href="css/lanes/w10.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#workspace">Skip to Program</a>
+    <header class="topbar" id="topbar">
+      <a class="back-link" id="relay-back" href="../" hidden>← CTD Relay</a>
+      <div class="brand">
+        <img class="wordmark" src="assets/ctd-wordmark.svg" alt="CTD" width="56" height="22" />
+        <span class="product">OBS</span>
+      </div>
+      <div class="conn" id="conn" aria-live="polite"></div>
+      <div class="stats" id="stats"></div>
+      <div class="outputs" id="outputs" hidden></div>
+    </header>
+
+    <div id="conn-banner" class="banner" role="alert" hidden>
+      Connection to CTD OBS lost: reconnecting… Controls are paused until it's back.
+    </div>
+
+    <main id="signin" class="signin">
+      <form id="signin-form" class="card signin-card">
+        <img class="signin-mark" src="assets/ctd-wordmark.svg" alt="" width="84" height="33" />
+        <h1 class="display">Sign in to CTD OBS</h1>
+        <p class="dim">The password is in the server's log the first time it starts, or the one set in
+          <code>CTD_OBS_PASSWORD</code>.</p>
+        <div class="field">
+          <label class="field-label" for="password">Password</label>
+          <input class="input" id="password" type="password" autocomplete="current-password" required />
+        </div>
+        <button type="submit" id="signin-btn" class="btn btn-primary">Sign in</button>
+        <p id="signin-error" class="error" role="alert"></p>
+      </form>
+    </main>
+
+    <div id="app" class="app" hidden>
+      <h1 class="sr-only">CTD OBS</h1>
+      <nav class="rail" id="rail" aria-label="Panels"></nav>
+      <main id="workspace" class="workspace" tabindex="-1">
+        <section id="center" class="center" aria-label="Program and Preview"></section>
+        <section id="docks" class="docks" aria-label="Docks"></section>
+        <section id="more" class="more" aria-label="More">
+          <div id="more-nav" class="more-nav"></div>
+        </section>
+      </main>
+      <nav id="tabbar" class="tabbar" aria-label="Views"></nav>
+    </div>
+
+    <footer class="foot">
+      CTD OBS is free software under the GNU GPL (version 2 or later), based on OBS Studio.
+      <a href="https://github.com/ItsLimitlezz/ctd-obs" target="_blank" rel="noopener noreferrer">Licences and source</a>
+    </footer>
+
+    <div id="toast" class="toasts" role="status" aria-live="polite"></div>
+    <div id="layers"></div>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

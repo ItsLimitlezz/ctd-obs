@@ -1,0 +1,20 @@
+/* Nav panels (drawers): Settings, CTD Relay, Feeds, Vertical. Tokens only. */
+
+.state-connected,
+.state-LIVE,
+.state-locked {
+  color: var(--color-preview);
+}
+.state-error,
+.state-NO\ SIGNAL {
+  color: var(--danger);
+}
+.state-pairing {
+  color: var(--color-warn);
+}
+#relay .row .input {
+  flex: 1;
+}
+#feeds .table td:last-child {
+  text-align: right;
+}

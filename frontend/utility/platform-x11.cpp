@@ -226,6 +226,11 @@ bool GetDataFilePath(const char *data, string &output)
 
 string GetDefaultVideoSavePath()
 {
+	/* CTD OBS: CTD OBS Server's recordings folder (server/entrypoint.sh sets it to /recordings) */
+	const char *ctdRecordings = getenv("CTD_OBS_RECORDINGS_DIR");
+	if (ctdRecordings && *ctdRecordings) {
+		return string(ctdRecordings);
+	}
 	return string(getenv("HOME"));
 }
 

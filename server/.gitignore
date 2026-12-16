@@ -1,0 +1,4 @@
+# Local runs of server/docker-compose.yml
+/recordings/
+/.env
+__pycache__/

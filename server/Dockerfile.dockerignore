@@ -1,0 +1,12 @@
+# Build context for server/Dockerfile (the repository root): everything but git metadata and local builds.
+**/.git
+.deps/
+build/
+build_*/
+**/build_*/
+.claude/
+.vs/
+.vscode/
+server/web/node_modules/
+server/web/test-results/
+server/web/playwright-report/

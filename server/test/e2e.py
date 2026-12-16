@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""CTD OBS Server end-to-end test (docs/ctd/headless.md, Tests).
+
+Runs against a running CTD OBS Server (the container, or CTD OBS started by hand with --ctd-headless) through the web
+server's /ws, exactly as CTD OBS Web connects:
+
+  python3 server/test/e2e.py --url http://127.0.0.1:8080 --password "$CTD_OBS_PASSWORD" \
+      --recordings-dir ./recordings --log-command "docker logs ctd-obs-e2e"
+
+Checks: the page and its security headers; obs-websocket refuses a wrong password and accepts the right one (v5
+challenge); GetVersion; the CTD plugin's vendor "ctd"; a scene with a colour source; switching the program scene;
+a screenshot of it that shows the colour; a browser source (CEF) that draws a page; a 3 s recording whose file lands in the recordings folder; and in CTD OBS's
+log: headless mode on, the CTD plugin loaded, no dialog left unanswered.
+
+Needs Python 3.9+ and `websockets` (pip install websockets). Exits 1 with a message on the first failure.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zlib
+
+try:
+    import websockets
+except ImportError:  # pragma: no cover
+    sys.exit("e2e: needs the Python package 'websockets' (pip install websockets)")
+
+RPC_VERSION = 1
+AUTH_FAILED = 4009  # obs-websocket WebSocketCloseCode::AuthenticationFailed
+VENDOR = "ctd"  # the CTD plugin's obs-websocket vendor (ctd-obs-plugin src/obs/ws-vendor.c)
+
+
+class Failure(Exception):
+    pass
+
+
+def step(text: str) -> None:
+    print(f"e2e: {text}", flush=True)
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise Failure(message)
+
+
+def auth_string(password: str, salt: str, challenge: str) -> str:
+    secret = base64.b64encode(hashlib.sha256((password + salt).encode()).digest()).decode()
+    return base64.b64encode(hashlib.sha256((secret + challenge).encode()).digest()).decode()
+
+
+def close_code(exc: Exception) -> int | None:
+    rcvd = getattr(exc, "rcvd", None)
+    if rcvd is not None:
+        return rcvd.code
+    return getattr(exc, "code", None)
+
+
+class Obs:
+    """A minimal obs-websocket 5 client."""
+
+    def __init__(self, ws):
+        self.ws = ws
+
+    @classmethod
+    async def connect(cls, url: str, password: str) -> "Obs":
+        ws = await websockets.connect(url, subprotocols=["obswebsocket.json"], max_size=64 * 1024 * 1024,
+                                      open_timeout=10)
+        hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
+        check(hello.get("op") == 0, f"expected Hello (op 0), got {hello}")
+        identify = {"rpcVersion": RPC_VERSION, "eventSubscriptions": 0}
+        auth = hello["d"].get("authentication")
+        if auth:
+            identify["authentication"] = auth_string(password, auth["salt"], auth["challenge"])
+        await ws.send(json.dumps({"op": 1, "d": identify}))
+        identified = json.loads(await asyncio.wait_for(ws.recv(), 10))
+        check(identified.get("op") == 2, f"expected Identified (op 2), got {identified}")
+        obs = cls(ws)
+        obs.hello = hello
+        return obs
+
+    async def request(self, request_type: str, data: dict | None = None, ok: bool = True, timeout: float = 20) -> dict:
+        request_id = str(uuid.uuid4())
+        message = {"op": 6, "d": {"requestType": request_type, "requestId": request_id}}
+        if data is not None:
+            message["d"]["requestData"] = data
+        await self.ws.send(json.dumps(message))
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Failure(f"{request_type}: no answer in {timeout:.0f} s")
+            reply = json.loads(await asyncio.wait_for(self.ws.recv(), left))
+            if reply.get("op") == 7 and reply["d"].get("requestId") == request_id:
+                break
+        status = reply["d"]["requestStatus"]
+        if ok:
+            check(status.get("result") is True,
+                  f"{request_type} failed: code {status.get('code')} {status.get('comment', '')}")
+        return reply["d"].get("responseData") or {}
+
+    async def close(self) -> None:
+        await self.ws.close()
+
+
+# --- a small PNG reader (8-bit RGB/RGBA, not interlaced): enough to look at a screenshot's colour -----------------------
+
+def png_pixels(data: bytes) -> tuple[int, int, int, list[bytes]]:
+    check(data[:8] == b"\x89PNG\r\n\x1a\n", "the screenshot isn't a PNG")
+    pos, idat, width, height, channels = 8, b"", 0, 0, 0
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            check(depth == 8 and color in (2, 6) and interlace == 0, f"unexpected PNG format {depth}/{color}")
+            channels = 3 if color == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+    raw = zlib.decompress(idat)
+    stride = width * channels
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b = prev[i]
+            c = prev[i - channels] if i >= channels else 0
+            if kind == 1:
+                line[i] = (line[i] + a) & 0xFF
+            elif kind == 2:
+                line[i] = (line[i] + b) & 0xFF
+            elif kind == 3:
+                line[i] = (line[i] + ((a + b) >> 1)) & 0xFF
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 0xFF
+        rows.append(bytes(line))
+        prev = line
+    return width, height, channels, rows
+
+
+def http_get(url: str) -> tuple[int, dict, bytes]:
+    request = urllib.request.Request(url, headers={"User-Agent": "ctd-obs-e2e"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
+
+
+def read_log(command: str | None, path: str | None) -> str:
+    if command:
+        result = subprocess.run(command, shell=True, capture_output=True, text=True, errors="replace", check=False)
+        return result.stdout + result.stderr
+    if path:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    return ""
+
+
+async def run(args: argparse.Namespace) -> None:
+    base = args.url.rstrip("/")
+    ws_url = ("wss" if base.startswith("https") else "ws") + base[base.index(":"):] + "/ws"
+    if args.ws_url:
+        ws_url = args.ws_url
+
+    # 1. the web server, then obs-websocket behind it
+    if not args.skip_http:
+        step(f"waiting for the web server at {base}/")
+        deadline = time.monotonic() + args.timeout
+        while True:
+            try:
+                status, headers, _ = http_get(base + "/")
+                if status == 200:
+                    break
+            except OSError:
+                pass
+            check(time.monotonic() < deadline, f"the web server at {base}/ didn't answer in {args.timeout} s")
+            await asyncio.sleep(1)
+        check(headers.get("referrer-policy") == "no-referrer", f"Referrer-Policy is {headers.get('referrer-policy')}")
+        check(headers.get("x-content-type-options") == "nosniff", "X-Content-Type-Options isn't nosniff")
+        check("frame-ancestors 'none'" in headers.get("content-security-policy", ""),
+              "Content-Security-Policy has no frame-ancestors 'none'")
+        step("web page served with its security headers")
+
+    step(f"waiting for obs-websocket at {ws_url}")
+    deadline = time.monotonic() + args.timeout
+    obs = None
+    while obs is None:
+        try:
+            obs = await Obs.connect(ws_url, args.password)
+        except Failure:
+            raise
+        except Exception as error:  # not up yet (502 from Caddy, refused, closed)
+            if close_code(error) == AUTH_FAILED:
+                raise Failure("obs-websocket refused the password given to the test") from error
+            check(time.monotonic() < deadline, f"obs-websocket didn't answer through {ws_url} in {args.timeout} s "
+                                               f"(last error: {error!r})")
+            await asyncio.sleep(2)
+    check(obs.hello["d"].get("authentication") is not None, "obs-websocket doesn't ask for a password")
+    step("signed in with the password (authentication required)")
+
+    # 2. a wrong password is refused
+    try:
+        bad = await Obs.connect(ws_url, args.password + "-wrong")
+        await bad.close()
+        raise Failure("obs-websocket accepted a wrong password")
+    except Failure:
+        raise
+    except Exception as error:
+        check(close_code(error) == AUTH_FAILED, f"wrong password: expected close code {AUTH_FAILED}, got {error!r}")
+    step("a wrong password is refused (4009)")
+
+    try:
+        # 3. versions
+        version = await obs.request("GetVersion")
+        step(f"GetVersion: OBS {version.get('obsVersion')}, obs-websocket {version.get('obsWebSocketVersion')}, "
+             f"{version.get('platformDescription')}")
+        check("CallVendorRequest" in version.get("availableRequests", []), "no CallVendorRequest")
+
+        # 4. the CTD plugin's vendor requests
+        vendor = await obs.request("CallVendorRequest", {"vendorName": VENDOR, "requestType": "GetFeeds",
+                                                         "requestData": {}})
+        feeds = (vendor.get("responseData") or {}).get("feeds")
+        check(isinstance(feeds, list), f"vendor {VENDOR} GetFeeds: no feeds list in {vendor}")
+        step(f"CTD plugin vendor '{VENDOR}' answers (GetFeeds: {len(feeds)} feeds)")
+
+        # 5. a scene with a colour source, on program
+        scene = f"CTD e2e {int(time.time())}"
+        await obs.request("CreateScene", {"sceneName": scene})
+        await obs.request("CreateInput", {
+            "sceneName": scene, "inputName": f"{scene} colour", "inputKind": "color_source_v3",
+            "inputSettings": {"color": 0xFF00FF00, "width": 1920, "height": 1080},  # ABGR: opaque green
+            "sceneItemEnabled": True,
+        })
+        await obs.request("SetCurrentProgramScene", {"sceneName": scene})
+        current = await obs.request("GetCurrentProgramScene")
+        check(current.get("currentProgramSceneName", current.get("sceneName")) == scene,
+              f"program scene is {current}, not {scene}")
+        step(f"created '{scene}' with a colour source and put it on program")
+
+        # 6. a screenshot shows it
+        await asyncio.sleep(0.5)
+        shot = await obs.request("GetSourceScreenshot", {"sourceName": scene, "imageFormat": "png",
+                                                         "imageWidth": 160, "imageHeight": 90})
+        image = shot.get("imageData", "")
+        check(image.startswith("data:image/png;base64,"), f"GetSourceScreenshot: no PNG data URL ({image[:40]!r})")
+        width, height, channels, rows = png_pixels(base64.b64decode(image.split(",", 1)[1]))
+        middle = rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
+        red, green, blue = middle[0], middle[1], middle[2]
+        check(green > 200 and red < 60 and blue < 60, f"the screenshot isn't green in the middle: rgb{tuple(middle)}")
+        step(f"GetSourceScreenshot: {width}x{height} PNG, green as set")
+
+        # 6b. the browser source (CEF) draws a page
+        if not args.no_browser:
+            browser_scene = f"{scene} browser"
+            await obs.request("CreateScene", {"sceneName": browser_scene})
+            page = "data:text/html,<html><body style='margin:0;background:%23ff0000'></body></html>"
+            await obs.request("CreateInput", {
+                "sceneName": browser_scene, "inputName": f"{scene} page", "inputKind": "browser_source",
+                "inputSettings": {"url": page, "width": 1920, "height": 1080},
+                "sceneItemEnabled": True,
+            })
+            # a browser source paints while it is shown: put it on program for the check
+            await obs.request("SetCurrentProgramScene", {"sceneName": browser_scene})
+            deadline = time.monotonic() + 30
+            while True:
+                shot = await obs.request("GetSourceScreenshot", {"sourceName": browser_scene, "imageFormat": "png",
+                                                                 "imageWidth": 160, "imageHeight": 90})
+                width, height, channels, rows = png_pixels(base64.b64decode(shot["imageData"].split(",", 1)[1]))
+                middle = rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
+                if middle[0] > 200 and middle[1] < 60 and middle[2] < 60:
+                    break
+                check(time.monotonic() < deadline,
+                      f"the browser source didn't draw its red page in 30 s: rgb{tuple(middle)}")
+                await asyncio.sleep(1)
+            step("browser source (CEF) draws a page")
+            await obs.request("SetCurrentProgramScene", {"sceneName": scene})
+            await obs.request("RemoveScene", {"sceneName": browser_scene})
+
+        # 7. a recording lands in the recordings folder
+        record_dir = (await obs.request("GetRecordDirectory")).get("recordDirectory")
+        step(f"recording folder: {record_dir}")
+        if args.expect_record_dir:
+            check(record_dir == args.expect_record_dir,
+                  f"the recording folder is {record_dir}, not {args.expect_record_dir}")
+        status = await obs.request("GetRecordStatus")
+        check(not status.get("outputActive"), "a recording is already running")
+        await obs.request("StartRecord")
+        await asyncio.sleep(3)
+        status = await obs.request("GetRecordStatus")
+        check(status.get("outputActive") is True, f"the recording didn't start: {status}")
+        stopped = await obs.request("StopRecord")
+        output_path = stopped.get("outputPath", "")
+        check(output_path != "", "StopRecord gave no outputPath")
+        deadline = time.monotonic() + 10
+        while (await obs.request("GetRecordStatus")).get("outputActive"):
+            check(time.monotonic() < deadline, "the recording didn't stop in 10 s")
+            await asyncio.sleep(0.25)
+        name = os.path.basename(output_path)
+        if args.recordings_dir:
+            host_path = os.path.join(args.recordings_dir, name)
+            deadline = time.monotonic() + 10
+            while not (os.path.exists(host_path) and os.path.getsize(host_path) > 10_000):
+                check(time.monotonic() < deadline, f"the recording {name} isn't in {args.recordings_dir} "
+                                                   f"(or is nearly empty)")
+                await asyncio.sleep(0.5)
+            step(f"recorded {output_path}: {os.path.getsize(host_path)} bytes in {args.recordings_dir}")
+        else:
+            step(f"recorded {output_path} (no --recordings-dir: file not checked)")
+
+        # the UI thread answers (frontend requests run on it): no dialog is holding CTD OBS
+        studio = await obs.request("GetStudioModeEnabled")
+        await obs.request("SetStudioModeEnabled", {"studioModeEnabled": not studio.get("studioModeEnabled")})
+        await obs.request("SetStudioModeEnabled", {"studioModeEnabled": bool(studio.get("studioModeEnabled"))})
+        step("the UI thread answers (Studio Mode on/off)")
+
+        if args.cleanup:
+            await obs.request("RemoveScene", {"sceneName": scene})
+
+        if args.leave_recording:
+            await obs.request("StartRecord")
+            await asyncio.sleep(2)
+            check((await obs.request("GetRecordStatus")).get("outputActive") is True, "the recording didn't start")
+            step("left a recording running (for a stop test)")
+    finally:
+        await obs.close()
+
+    # 8. CTD OBS's log
+    log = read_log(args.log_command, args.log_file)
+    if args.log_command or args.log_file:
+        check(log.strip() != "", "the log is empty")
+        # the log file starts after the first lines, so it may only have the command line
+        check("[CTD] headless: on" in log or ("Command Line Arguments:" in log and "--ctd-headless" in log),
+              "the log has no '[CTD] headless: on' nor --ctd-headless: not started in headless mode?")
+        check("plugin loaded" in log, "the log has no 'plugin loaded' from the CTD plugin")
+        answered = [line for line in log.splitlines() if "[CTD] headless: answered" in line]
+        for line in answered:
+            step(f"log: {line.strip()}")
+        stuck = [line for line in answered if line.rstrip().endswith(" closed")]
+        check(not stuck, f"a dialog didn't close when answered: {stuck}")
+        check("[CTD] The last session didn't shut down cleanly" not in log or args.allow_unclean,
+              "CTD OBS reported an unclean shutdown of the last session")
+        step(f"log: headless on, CTD plugin loaded, {len(answered)} dialog(s) answered, none left waiting")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--url", default=os.environ.get("CTD_OBS_URL", "http://127.0.0.1:8080"),
+                        help="the web server (default http://127.0.0.1:8080); obs-websocket is <url>/ws")
+    parser.add_argument("--ws-url", help="obs-websocket's URL instead of <url>/ws (e.g. ws://127.0.0.1:4455)")
+    parser.add_argument("--skip-http", action="store_true", help="don't check the web page (with --ws-url)")
+    parser.add_argument("--password", default=os.environ.get("CTD_OBS_PASSWORD"), help="obs-websocket's password "
+                        "(default: $CTD_OBS_PASSWORD)")
+    parser.add_argument("--recordings-dir", help="the host folder mounted at /recordings, to find the recording in")
+    parser.add_argument("--expect-record-dir", default=None,
+                        help="the recording folder CTD OBS must report (e.g. /recordings)")
+    parser.add_argument("--log-command", help="prints CTD OBS's log (e.g. 'docker logs ctd-obs-e2e')")
+    parser.add_argument("--log-file", help="CTD OBS's log file")
+    parser.add_argument("--allow-unclean", action="store_true", help="don't fail on an unclean-shutdown warning")
+    parser.add_argument("--no-browser", action="store_true", help="skip the browser source check")
+    parser.add_argument("--cleanup", action="store_true", help="remove the test scene at the end")
+    parser.add_argument("--leave-recording", action="store_true",
+                        help="start a recording at the end and leave it running (to test a stop while recording)")
+    parser.add_argument("--timeout", type=int, default=180, help="seconds to wait for the server (default 180)")
+    args = parser.parse_args()
+    if not args.password:
+        parser.error("--password or CTD_OBS_PASSWORD is needed")
+    try:
+        asyncio.run(run(args))
+    except Failure as failure:
+        print(f"e2e: FAILED: {failure}", file=sys.stderr, flush=True)
+        return 1
+    except Exception as error:  # an unexpected error is a failure too, with its type
+        print(f"e2e: FAILED: {error!r}", file=sys.stderr, flush=True)
+        return 1
+    print("e2e: all checks passed", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

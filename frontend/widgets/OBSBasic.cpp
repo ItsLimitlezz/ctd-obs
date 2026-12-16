@@ -25,6 +25,7 @@
 #include "OBSBasicStats.hpp"
 #include "plugin-manager/PluginManager.hpp"
 
+#include <ctd/ctd-headless.hpp>
 #include <ctd/ctd-startup.hpp>
 #include <ctd/ctd-version.hpp>
 
@@ -1088,7 +1089,7 @@ void OBSBasic::OBSInit()
 	SetWin32DropStyle(this);
 
 	if (!hideWindowOnStart) {
-		show();
+		CtdShowMainWindow(this); /* CTD OBS: minimized in headless mode */
 	}
 #endif
 
@@ -1113,7 +1114,7 @@ void OBSBasic::OBSInit()
 
 #ifndef _WIN32
 	if (!hideWindowOnStart) {
-		show();
+		CtdShowMainWindow(this); /* CTD OBS: minimized in headless mode */
 	}
 #endif
 
@@ -1206,7 +1207,7 @@ void OBSBasic::OBSInit()
 	/* CTD OBS: pair with CTD Relay first on a fresh config (OBS's wizard is one click away there); then, once, the
 	 * plugins installed for OBS Studio, which CTD OBS doesn't load (frontend/ctd/ctd-plugins.cpp). One queued call, so
 	 * the two dialogs come one after the other. */
-	const bool ctdWelcome = !first_run && !has_last_version && !Active();
+	const bool ctdWelcome = !first_run && !has_last_version && !Active() && !CtdHeadless();
 	QMetaObject::invokeMethod(
 		this,
 		[this, ctdWelcome]() {
@@ -1303,7 +1304,7 @@ void OBSBasic::OBSInit()
 	/* CTD OBS: the main window is up */
 	CtdSplashFinish();
 
-	if (!hideWindowOnStart) {
+	if (!hideWindowOnStart && !CtdHeadless()) {
 		activateWindow();
 	}
 
@@ -1317,8 +1318,10 @@ void OBSBasic::OnFirstLoad()
 	OnEvent(OBS_FRONTEND_EVENT_FINISHED_LOADING);
 
 	/* CTD OBS: a fresh layout (first run) lays the CTD docks out once more, after the vertical canvas has placed its
-	 * own docks on FINISHED_LOADING, so CTD Relay ends up docked on the right and visible */
-	if (ctdDocksFreshLayout) {
+	 * own docks on FINISHED_LOADING, so CTD Relay ends up docked on the right and visible. Not in headless mode: there
+	 * is nobody to see the docks, and on Linux (Qt 6.10, no window manager) this second pass can crash inside
+	 * QMainWindow::addDockWidget */
+	if (ctdDocksFreshLayout && !CtdHeadless()) {
 		ctdDocksFreshLayout = false;
 		ResetCtdDocks();
 	}
@@ -1870,6 +1873,12 @@ bool OBSBasic::isReadyToClose()
 
 bool OBSBasic::shouldPromptForClose()
 {
+	/* CTD OBS: headless mode (CTD OBS Server) quits when the container is stopped (SIGTERM); nobody is there to
+	 * confirm, and outputs still running are stopped cleanly on the way out */
+	if (CtdHeadless()) {
+		return false;
+	}
+
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
 	if (confirmOnExit && outputHandler && outputHandler->Active() && !clearingFailed) {
 		return true;

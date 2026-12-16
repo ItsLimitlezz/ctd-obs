@@ -1,0 +1,269 @@
+name: CTD OBS Server
+run-name: ${{ github.ref_name }} server
+# Builds the CTD OBS Server image (server/Dockerfile, docs/ctd/headless.md) and tests it:
+#   - standalone: server/test/e2e.py through the web server's /ws (sign-in, wrong password, the CTD plugin's vendor,
+#     scenes, screenshot, browser source, recording, log), CTD OBS Web's Playwright test against it, a stop while
+#     recording and a restart;
+#   - supervised mode (Relay Pro Max): server/test/supervised-test.sh;
+#   - load: landscape 1080p30 + vertical 1080x1920, x264 veryfast, 60 s (server/test/measure.py), in the job summary.
+# Also CTD OBS Web's server's unit tests (Node only). The image is never pushed anywhere: publishing it is a public
+# release, Juan's decision.
+# Runs on pull requests and on pushes to ctd/** branches that touch the server, headless mode or this workflow
+# (workflow_dispatch only works once this file is on the default branch).
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'frontend/ctd/**'
+      - 'frontend/widgets/OBSBasic*'
+      - 'frontend/obs-main.cpp'
+      - 'frontend/OBSApp.cpp'
+      - 'plugins/CMakeLists.txt'
+      - 'docs/ctd/headless.md'
+      - '.github/workflows/ctd-server.yaml'
+  push:
+    branches:
+      - 'ctd/**'
+    paths:
+      - 'server/**'
+      - 'frontend/ctd/**'
+      - 'frontend/widgets/OBSBasic*'
+      - 'frontend/obs-main.cpp'
+      - 'frontend/OBSApp.cpp'
+      - 'plugins/CMakeLists.txt'
+      - 'docs/ctd/headless.md'
+      - '.github/workflows/ctd-server.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ctd-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web-server:
+    name: CTD OBS Web's server (unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Test server/web-server
+        run: |
+          node --version
+          cd server/web-server && npm ci && (cd ../web/test && npm ci) && npm test
+
+  server:
+    name: Build and test the image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      # A throwaway password for this run's container only
+      CTD_OBS_PASSWORD: ci-test-password-${{ github.run_id }}
+      CONTAINER: ctd-obs-e2e
+      IMAGE: ctd-obs-server:ci
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+
+      - name: Commits
+        id: commit
+        run: |
+          {
+            echo "short=$(git rev-parse --short=7 HEAD)"
+            echo "full=$(git rev-parse HEAD)"
+            echo "plugin=$(git rev-parse HEAD:plugins/ctd-live-source)"
+            echo "canvas=$(git rev-parse HEAD:plugins/ctd-vertical-canvas)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: server/Dockerfile
+          build-args: |
+            CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
+            CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
+            CTD_OBS_PLUGIN_REVISION=${{ steps.commit.outputs.plugin }}
+            CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          push: false
+          cache-from: type=gha,scope=ctd-obs-server
+          cache-to: type=gha,mode=max,scope=ctd-obs-server
+
+      - name: Image facts
+        run: |
+          docker image ls "$IMAGE"
+          docker run --rm --entrypoint sh "$IMAGE" -c \
+            'du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; head -n 7 /usr/share/doc/ctd-obs/SOURCES.txt'
+          docker image inspect -f '{{json .Config.Labels}}' "$IMAGE"
+
+      - name: Start the container
+        run: |
+          mkdir -p "$RUNNER_TEMP/recordings"
+          docker run -d --name "$CONTAINER" --shm-size 1g \
+            -e CTD_OBS_PASSWORD \
+            -v ctd-obs-e2e-config:/config \
+            -v "$RUNNER_TEMP/recordings":/recordings \
+            -p 127.0.0.1:8080:8080 \
+            "$IMAGE"
+
+      - name: Test the server (server/test/e2e.py)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websockets
+          "$RUNNER_TEMP/venv/bin/python" server/test/e2e.py \
+            --url http://127.0.0.1:8080 \
+            --recordings-dir "$RUNNER_TEMP/recordings" \
+            --expect-record-dir /recordings \
+            --log-command "docker logs $CONTAINER" \
+            --cleanup
+
+      - name: obs-websocket listens on loopback only
+        run: |
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
+          if (exec 3<>"/dev/tcp/$ip/4455") 2>/dev/null; then
+            echo "::error::obs-websocket answers on the container's address $ip:4455"
+            exit 1
+          fi
+          (exec 3<>"/dev/tcp/$ip/8080") || { echo "::error::the web server doesn't answer on $ip:8080"; exit 1; }
+          echo "4455 closed on $ip, 8080 open: obs-websocket is loopback only"
+
+      # The page's real-server checks include the CTD Relay panel, which needs the CTD plugin's new vendor requests
+      # (GetRelayStatus, ...; docs/ctd/headless.md, W). Until the plugin submodule has them, a failure here is
+      # reported as a warning but doesn't fail the job.
+      - name: Test the web page against the server (server/web/test)
+        id: webtest
+        continue-on-error: true
+        run: |
+          if [ ! -f server/web/test/package.json ]; then
+            echo "server/web/test isn't on this branch: skipped"
+            exit 0
+          fi
+          cd server/web/test
+          npm ci
+          sudo grep -ls packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* | xargs -r sudo rm -f || true  # the runner's Microsoft apt source answers 403 at times and fails apt-get update; nothing here needs it
+          npx playwright install --with-deps chromium
+          node run.mjs --url http://127.0.0.1:8080 --password "$CTD_OBS_PASSWORD"
+
+      - name: Web page result
+        if: steps.webtest.outcome == 'failure'
+        run: echo "::warning::CTD OBS Web's real-server test failed (see its step; the CTD Relay panel needs the plugin's new vendor requests)"
+
+      - name: Stop cleanly while recording, and start again
+        run: |
+          # a recording left running: docker stop must finish it and quit CTD OBS cleanly
+          "$RUNNER_TEMP/venv/bin/python" server/test/e2e.py \
+            --url http://127.0.0.1:8080 \
+            --recordings-dir "$RUNNER_TEMP/recordings" \
+            --no-browser --cleanup --leave-recording
+          docker stop -t 60 "$CONTAINER"
+          code=$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")
+          docker logs "$CONTAINER" 2>&1 | tail -n 15
+          if [ "$code" != "0" ]; then
+            echo "::error::the container exited with $code after docker stop"
+            exit 1
+          fi
+          if docker logs "$CONTAINER" 2>&1 | grep -q "CTD OBS didn't quit"; then
+            echo "::error::CTD OBS didn't quit on SIGTERM and was killed"
+            exit 1
+          fi
+          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          docker start "$CONTAINER"
+          # the config survived, and CTD OBS reports no unclean shutdown
+          "$RUNNER_TEMP/venv/bin/python" server/test/e2e.py \
+            --url http://127.0.0.1:8080 \
+            --recordings-dir "$RUNNER_TEMP/recordings" \
+            --expect-record-dir /recordings \
+            --log-command "docker logs --since $since $CONTAINER" \
+            --cleanup
+          docker stop -t 60 "$CONTAINER"
+
+      - name: Supervised mode (Relay Pro Max)
+        run: PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh "$IMAGE"
+
+      # The bundle (stage ctd-obs, server/bundle.sh) on Relay Pro Max's runtime base, node:24-bookworm-slim (Debian 12,
+      # glibc 2.36), unchanged: supervised mode as uid 568, /healthz 200, obs-websocket, a rendered landscape frame
+      - name: Build the bundle on bookworm (stage bookworm-test)
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: server/Dockerfile
+          target: bookworm-test
+          build-args: |
+            CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
+            CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
+            CTD_OBS_PLUGIN_REVISION=${{ steps.commit.outputs.plugin }}
+            CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
+          tags: ctd-obs-bookworm:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=ctd-obs-server
+
+      - name: Supervised mode from the bundle on bookworm, as uid 568
+        run: |
+          docker run --rm --entrypoint sh ctd-obs-bookworm:ci -c \
+            'cat /etc/debian_version; du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; /opt/ctd-obs/bin/obs --version'
+          RUN_UID=568 PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh ctd-obs-bookworm:ci
+
+      - name: Measure (landscape 1080p30 + vertical 1080x1920, x264 veryfast, 60 s)
+        run: |
+          mkdir -p "$RUNNER_TEMP/media"
+          # a moving test video with noise, so the encoders have real work
+          if ! command -v ffmpeg >/dev/null; then
+            sudo grep -ls packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d/* | xargs -r sudo rm -f || true  # the runner's Microsoft apt source answers 403 at times and fails apt-get update; nothing here needs it
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1920x1080:rate=30 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 -vf "noise=alls=12:allf=t" \
+            -c:v libx264 -preset veryfast -g 60 -b:v 8M -c:a aac -shortest "$RUNNER_TEMP/media/test.mp4"
+          docker run -d --name ctd-obs-measure --shm-size 1g -e CTD_OBS_PASSWORD \
+            -v "$RUNNER_TEMP/media":/media:ro -p 127.0.0.1:8090:8080 "$IMAGE"
+          sleep 10
+          "$RUNNER_TEMP/venv/bin/python" server/test/measure.py \
+            --url ws://127.0.0.1:8090/ws --media /media/test.mp4 --container ctd-obs-measure --seconds 60 \
+            --json "$RUNNER_TEMP/measure.json" --markdown "$RUNNER_TEMP/measure.md"
+          {
+            cat "$RUNNER_TEMP/measure.md"
+            echo
+            echo "Runner: $(nproc) CPUs, $(free -g | awk '/Mem:/ {print $2}') GB RAM,$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          docker stop -t 60 ctd-obs-measure
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: ctd-obs-server-measure
+          path: |
+            ${{ runner.temp }}/measure.json
+            ${{ runner.temp }}/measure.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Collect logs
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          for c in "$CONTAINER" ctd-obs-measure ctd-obs-supervised-test; do
+            docker logs "$c" > "$RUNNER_TEMP/logs/$c.log" 2>&1 || true
+          done
+          docker cp "$CONTAINER:/config/ctd-obs/logs" "$RUNNER_TEMP/logs/ctd-obs" 2>/dev/null || true
+          docker cp "$CONTAINER:/config/ctd-obs/crashes" "$RUNNER_TEMP/logs/crashes" 2>/dev/null || true
+          if [ -d server/web/test/test-results ]; then cp -r server/web/test/test-results "$RUNNER_TEMP/logs/"; fi
+          ls -la "$RUNNER_TEMP/recordings" > "$RUNNER_TEMP/logs/recordings.txt" 2>&1 || true
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: ctd-obs-server-logs
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
+
+      - name: Remove the containers
+        if: always()
+        run: docker rm -f "$CONTAINER" ctd-obs-measure ctd-obs-supervised-test >/dev/null 2>&1 || true
