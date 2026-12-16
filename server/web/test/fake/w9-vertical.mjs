@@ -1,21 +1,23 @@
 // Lane W9: Aitum Vertical's on/off switch (vendor "aitum-vertical-canvas") and the renderer the CTD plugin reports in
 // GetSupervisedState (Relay Pro Max). Tests drive it through fake.plugins['w9-vertical']:
 //   setCanvas({ switchable, enabled })  switchable false = an older canvas without get_enabled
-//   setRenderer('software' | 'gpu' | null)
+//   setRenderer('software' | 'gpu' | null), slowOff(ms), refuseNext(error), flip(enabled)
+// API as in ctd-vertical-canvas PR #24: get_enabled → {enabled, success}; set_enabled {enabled} → {success, error};
+// event enabled_changed {enabled, width, height}
 export default ({ state, emit }) => {
   const changed = () => emit('VendorEvent', {
-    vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: state.verticalEnabled },
+    vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: state.verticalEnabled, width: 1080, height: 1920 },
   });
   const need = () => {
     if (!state.verticalSwitchable) throw [100, 'No such vendor request'];
   };
   return {
-    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', renderer: null },
+    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', verticalOffDelayMs: 0, renderer: null },
     vendors: {
       'aitum-vertical-canvas': {
         get_enabled: () => {
           need();
-          return { enabled: state.verticalEnabled };
+          return { enabled: state.verticalEnabled, success: true };
         },
         set_enabled: (d) => {
           need();
@@ -25,9 +27,16 @@ export default ({ state, emit }) => {
             state.verticalRefuse = '';
             return { success: false, error };
           }
-          state.verticalEnabled = d.enabled;
-          changed();
-          return { success: true, error: '' };
+          const done = () => {
+            state.verticalEnabled = d.enabled;
+            changed();
+            return { success: true, error: '' };
+          };
+          // switching off stops the outputs first (up to 10 s on the real canvas)
+          if (!d.enabled && state.verticalOffDelayMs) {
+            return new Promise((ok) => setTimeout(() => ok(done()), state.verticalOffDelayMs));
+          }
+          return done();
         },
         status: () => ({ enabled: state.verticalEnabled }),
       },
@@ -52,6 +61,10 @@ export default ({ state, emit }) => {
       },
       setRenderer(r) {
         state.renderer = r;
+      },
+      // set_enabled(false) answers after ms (the real canvas stops its outputs first)
+      slowOff(ms) {
+        state.verticalOffDelayMs = ms;
       },
       // the next set_enabled answers { success: false, error }
       refuseNext(error) {

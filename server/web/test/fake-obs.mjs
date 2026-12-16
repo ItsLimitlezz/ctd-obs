@@ -326,7 +326,21 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       };
       if (msg.op === 6) {
         const { requestType, requestId, requestData } = msg.d;
-        ws.send(JSON.stringify({ op: 7, d: { requestType, requestId, ...run(requestType, requestData) } }));
+        const res = run(requestType, requestData);
+        // a handler may answer later (a Promise), like OBS requests that take time; vendor answers too
+        const later = (v) => v && typeof v.then === 'function';
+        const inner = res.responseData && res.responseData.responseData;
+        if (later(res.responseData) || later(inner)) {
+          Promise.resolve(later(inner) ? inner : res.responseData)
+            .then((v) => (later(inner) ? { ...res, responseData: { ...res.responseData, responseData: v } } : { ...res, responseData: v }))
+            .catch((err) => {
+              const [code, comment] = Array.isArray(err) ? err : [500, String(err)];
+              return { requestStatus: { result: false, code, comment } };
+            })
+            .then((r) => ws.readyState === 1 && ws.send(JSON.stringify({ op: 7, d: { requestType, requestId, ...r } })));
+          return;
+        }
+        ws.send(JSON.stringify({ op: 7, d: { requestType, requestId, ...res } }));
       } else if (msg.op === 8) {
         // RequestBatch: serial, in order
         const results = [];

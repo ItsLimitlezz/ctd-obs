@@ -1,8 +1,10 @@
 // The vertical canvas's on/off switch (Relay Pro Max, the CTO's no-GPU decision). Aitum Vertical (ctd-vertical-canvas)
 // answers obs-websocket vendor requests under the vendor name "aitum-vertical-canvas":
-//   get_enabled            → { enabled }
-//   set_enabled {enabled}  → { success, error }
-//   vendor event enabled_changed { enabled }
+//   get_enabled {width?, height?}           → { enabled, success }
+//   set_enabled {enabled, width?, height?}  → { success, error }   (no size: the Relay canvas; switching off stops the
+//                                                                  outputs first, so it can take up to ~10 s)
+//   vendor event enabled_changed { enabled, width, height }
+// (ctd-vertical-canvas PR #24, branch ctd/vertical-switch)
 // An older canvas has no get_enabled: then there is no switch (enabled reads as null).
 // The CTD plugin's GetSupervisedState says how this server renders: renderer "software" | "gpu" (none on a desktop).
 
@@ -21,7 +23,7 @@ async function vendorCall(obs, requestType, requestData = {}) {
 export async function getVerticalEnabled(obs) {
   try {
     const r = await vendorCall(obs, 'get_enabled');
-    return typeof r.enabled === 'boolean' ? r.enabled : null;
+    return r.success !== false && typeof r.enabled === 'boolean' ? r.enabled : null;
   } catch {
     return null;
   }

@@ -79,11 +79,27 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   await click();
   check(await until(() => fake.state.verticalEnabled === true) && !(await modal()), 'desktop (no renderer): switches on without asking');
 
+  // switching off is slow on the real canvas (its outputs stop first): busy until it answers, and no double clicks
+  vf.slowOff(1500);
+  n = sets().length;
+  await click();
+  check(await until(async () => (await page.getAttribute('#vertical-switch', 'aria-busy')) === 'true', 1000), 'busy: the switch says it is busy while switching off');
+  check(await page.isDisabled('#vertical-enabled'), 'busy: the switch is disabled');
+  check((await page.textContent('#vertical-enabled-hint')).includes('Switching off'), 'busy: "Switching off…" with a spinner');
+  check(!!(await page.$('#vertical-switch .ctd-spinner')), 'busy: a spinner is shown');
+  await page.click('#vertical-switch .toggle', { force: true }).catch(() => {});
+  await sleep(200);
+  check(sets().length === n + 1, `busy: a second click doesn't ask again (${sets().length - n} set_enabled)`);
+  check(await until(async () => (await page.getAttribute('#vertical-switch', 'aria-busy')) === 'false', 4000), 'busy: ends when the canvas answers');
+  check(fake.state.verticalEnabled === false && await page.isEnabled('#vertical-enabled') && await page.isVisible('#vertical-off'),
+    'busy: then off, and the switch works again');
+  vf.slowOff(0);
+
   // the canvas refuses: say so, and show what it really is
   vf.refuseNext('the encoder is busy');
   await click();
   check(await until(async () => ((await page.textContent('#toast')) || '').includes('the encoder is busy')), 'refused: the error is shown');
-  check(await until(async () => await page.isChecked('#vertical-enabled')) && fake.state.verticalEnabled === true,
+  check(await until(async () => !(await page.isChecked('#vertical-enabled'))) && fake.state.verticalEnabled === false,
     'refused: the switch stays as the canvas really is');
 
   // an older canvas without get_enabled: no switch, the drawer as before

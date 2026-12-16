@@ -101,11 +101,31 @@ export const panel = {
     };
 
     async function loadEnabled() {
-      enabled = await getVerticalEnabled(obs);
+      const e = await getVerticalEnabled(obs);
+      if (switching) return; // the switch shows its busy state until the canvas answers
+      enabled = e;
       render();
     }
 
+    // busy while the canvas switches (off stops its outputs first: up to ~10 s), so nobody clicks twice; it ends when
+    // set_enabled answers or enabled_changed arrives, whichever comes first (or after 20 s, then it asks again)
     let switching = false;
+    let busyTimer = 0;
+    function setBusy(on, target) {
+      switching = on;
+      clearTimeout(busyTimer);
+      swInput.disabled = on;
+      swBox.setAttribute('aria-busy', String(on));
+      swBox.classList.toggle('is-busy', on);
+      if (on) {
+        swHint.replaceChildren(h('span', { class: 'ctd-spinner', 'aria-hidden': 'true' }),
+          target ? T('Switching on…') : T('Switching off… (the vertical outputs stop first, which can take a few seconds)'));
+        busyTimer = setTimeout(() => {
+          setBusy(false);
+          loadEnabled();
+        }, 20000);
+      } else render();
+    }
     async function switchTo(on) {
       if (switching) return;
       swInput.checked = enabled === true; // stays as it is until the canvas says otherwise
@@ -116,23 +136,24 @@ export const panel = {
           if (!ok) return;
         }
       }
-      switching = true;
-      swInput.disabled = true;
+      setBusy(true, on);
       const r = await setVerticalEnabled(obs, on);
-      switching = false;
-      swInput.disabled = false;
       if (!r.success) {
+        setBusy(false);
         ui.toast(`${T('Vertical canvas')}: ${r.error || T("it didn't switch")}`, 'error');
         return loadEnabled();
       }
-      enabled = on;
-      render();
-      load();
+      if (switching) {
+        enabled = on;
+        setBusy(false);
+        load();
+      }
     }
     swInput.addEventListener('change', () => switchTo(swInput.checked));
     onVerticalEnabled(obs, (on) => {
       enabled = on;
-      render();
+      if (switching) setBusy(false);
+      else render();
       load();
     });
 
