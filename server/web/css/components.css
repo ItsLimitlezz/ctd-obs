@@ -116,12 +116,13 @@
   color: var(--color-text);
 }
 .btn-danger {
-  --btn-bg: var(--rec);
-  --btn-fg: var(--accent-fg);
-  --btn-border: transparent;
+  /* destructive actions are an outline, not a red fill (W8 checklist): red text and border on the surface */
+  --btn-bg: transparent;
+  --btn-fg: var(--danger);
+  --btn-border: var(--danger);
 }
 .btn-danger:hover {
-  --btn-bg: var(--danger);
+  --btn-bg: var(--danger-soft);
   box-shadow: var(--glow-danger);
 }
 .btn-sm {
