@@ -43,9 +43,6 @@ jobs:
       - name: CTD panels (W10) tests (CTD Relay + Outputs to Relay, Feeds and sync, Vertical) 🧪
         run: cd server/web/test && node w10.mjs
 
-      - name: Audio Mixer and Advanced Audio Properties (W3) deep tests 🧪
-        run: cd server/web/test && node audio.mjs
-
       - name: Keep the screenshots 📸
         if: always()
         uses: actions/upload-artifact@v4

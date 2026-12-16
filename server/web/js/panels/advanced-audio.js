@@ -327,9 +327,10 @@ export function mountAudioSettings(el, ctx) {
     const r = await obs.call('GetProfileParameter', { parameterCategory: 'Audio', parameterName: name });
     return r.parameterValue ?? r.defaultParameterValue ?? '';
   };
-  const select = (options, value, labelOf, onChange, aria) => {
+  const select = (options, value, labelOf, onChange, aria, key) => {
     const list = options.includes(value) || !value ? options : [...options, value];
-    const sel = h('select', { class: 'mx-select', 'aria-label': aria },
+    // data-key: the same hook W4's Settings fields carry, so its tests and tooling find these two
+    const sel = h('select', { class: 'mx-select', 'aria-label': aria, 'data-key': key },
       list.map((o) => h('option', { value: o, selected: o === value }, labelOf(o))));
     sel.addEventListener('change', () => onChange(sel));
     return sel;
@@ -357,9 +358,9 @@ export function mountAudioSettings(el, ctx) {
     let rateNow = rate;
     let chNow = channels;
     const rateSel = select(SAMPLE_RATES, rate, (v) => `${(Number(v) / 1000).toFixed(v === '44100' ? 1 : 0)} kHz`,
-      (sel) => save('SampleRate', sel, () => rateNow).then(() => (rateNow = sel.value)), tr('Sample rate'));
+      (sel) => save('SampleRate', sel, () => rateNow).then(() => (rateNow = sel.value)), tr('Sample rate'), 'audio-rate');
     const chSel = select(CHANNELS, channels, (v) => CHANNEL_NAMES[v] || v,
-      (sel) => save('ChannelSetup', sel, () => chNow).then(() => (chNow = sel.value)), tr('Channels'));
+      (sel) => save('ChannelSetup', sel, () => chNow).then(() => (chNow = sel.value)), tr('Channels'), 'audio-channels');
     const decaySel = select(Object.keys(DECAY_LABEL), prefs.get('decay', 'medium'), (v) => tr(DECAY_LABEL[v]), (sel) => {
       prefs.set('decay', sel.value);
       window.dispatchEvent(new Event('ctd-audio-prefs'));
