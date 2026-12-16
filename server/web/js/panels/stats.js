@@ -41,17 +41,17 @@ export const panel = {
     const rendererName = h('span', { class: 'w7-sr' });
     const renderNote = h('p', { class: 'w7-render', role: 'note', 'data-role': 'renderer', hidden: true },
       h('span', { class: 'w7-render-ico', 'aria-hidden': 'true' }, '!'), h('span', {}, 'Software rendering (no GPU)'), rendererName);
-    let rendererAsked = 0;
-    async function renderer() {
-      // it doesn't change while OBS runs: ask when the panel opens, then at most every 30 s (a restarted server)
-      if (performance.now() - rendererAsked < 30000 && rendererAsked) return;
-      rendererAsked = performance.now();
-      let r = null;
+    // GetSupervisedState, every tick: the renderer, and whether the vertical output is off (Relay makes the vertical,
+    // plugin #88); null without the request (an older plugin, or a desktop CTD OBS)
+    async function supervisedState() {
       try {
-        r = await obs.vendor('GetSupervisedState');
+        const r = await obs.vendor('GetSupervisedState');
+        return r && typeof r === 'object' ? r : null;
       } catch {
-        r = null; // no such request: an older plugin, or a desktop CTD OBS
+        return null;
       }
+    }
+    function renderer(r) {
       const software = !!r && r.renderer === 'software';
       const name = software && typeof r.rendererName === 'string' ? r.rendererName.trim().slice(0, 200) : '';
       renderNote.hidden = !software;
@@ -74,7 +74,9 @@ export const panel = {
     };
 
     async function tick() {
-      renderer();
+      const sup = await supervisedState();
+      renderer(sup);
+      const verticalOff = !!(sup && sup.outputs && sup.outputs.vertical && sup.outputs.vertical.state === 'off');
       const [stats, stream, list] = await Promise.all([
         obs.call('GetStats'),
         obs.call('GetStreamStatus').catch(() => null),
@@ -99,7 +101,16 @@ export const panel = {
 
       const outs = (list && list.outputs) || [];
       const now = performance.now();
+      // the vertical output while it's off: no numbers, the reason in words
+      const isVertical = (name) => /vertical/i.test(name);
+      const offRow = (name) => h('tr', { 'data-output': name, 'data-off': '', role: 'row' },
+        h('th', { scope: 'row', role: 'rowheader' }, name),
+        h('td', { colspan: 2, class: 'w7-dim w7-off', role: 'cell' }, 'Off (Relay makes the vertical)'));
       const lines = await Promise.all(outs.map(async (o) => {
+        if (verticalOff && isVertical(o.outputName)) {
+          prev.delete(o.outputName);
+          return offRow(o.outputName);
+        }
         let st = null;
         if (o.outputActive) st = await obs.call('GetOutputStatus', { outputName: o.outputName }).catch(() => null);
         let kbps = null;
@@ -112,6 +123,7 @@ export const panel = {
           h('td', { class: 'w7-num' }, st ? (kbps === null ? '…' : fmt.kbps(kbps)) : 'Inactive'),
           h('td', { class: 'w7-num' }, st ? `${st.outputSkippedFrames || 0} / ${st.outputTotalFrames || 0}` : '—'));
       }));
+      if (verticalOff && !outs.some((o) => isVertical(o.outputName))) lines.push(offRow('Vertical'));
       outputsBody.replaceChildren(...(lines.length ? lines : [h('tr', {}, h('td', { colspan: 3, class: 'w7-dim' }, 'No outputs reported'))]));
       updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
     }

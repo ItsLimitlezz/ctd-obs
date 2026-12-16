@@ -45,6 +45,26 @@ export default async function ({ page, phone, fake, check, until, openNav }) {
     await reopen();
     check(await page.isHidden(note), 'W2 stats: nothing shown when the plugin has no GetSupervisedState');
 
+    // the vertical output off (Relay makes the vertical, plugin #88): words instead of bitrate and dropped
+    const before = fake.state.verticalStream;
+    fake.state.verticalStream = 'live'; // OBS lists vertical_canvas_stream
+    health.set({ landscape: 'live', vertical: 'off' }, { verticalCanvas: false });
+    await reopen();
+    const vrow = '#drawer-stats [data-output="vertical_canvas_stream"]';
+    check(await until(async () => (await page.textContent(vrow).catch(() => '')).includes('Off (Relay makes the vertical)'), 6000),
+      'W2 stats: the vertical output says "Off (Relay makes the vertical)" when it\'s off');
+    check(!/Mb\/s|\d+ \/ \d+/.test(await page.textContent(vrow)), 'W2 stats: …with no bitrate or dropped numbers');
+    check(/Mb\/s|…|Inactive/.test(await page.textContent('#drawer-stats [data-output="simple_stream"]')), 'W2 stats: the landscape output keeps its numbers');
+    // OBS doesn't list it at all: still said
+    fake.state.verticalStream = null;
+    check(await until(async () => (await page.textContent('#drawer-stats [data-output="Vertical"]').catch(() => '')).includes('Off (Relay makes the vertical)'), 6000),
+      'W2 stats: a vertical row says it\'s off even when OBS lists no vertical output');
+    // back on: the numbers again
+    fake.state.verticalStream = 'live';
+    health.set({ landscape: 'live', vertical: 'live' }, { verticalCanvas: true });
+    check(await until(async () => !(await page.textContent(vrow).catch(() => 'Off')).includes('Off'), 6000), 'W2 stats: the vertical row has its numbers again when it\'s on');
+    fake.state.verticalStream = before;
+
     // phone: the note fits
     health.set({ landscape: 'live' }, { renderer: 'software', rendererName: NAME });
     const p = await phone();
