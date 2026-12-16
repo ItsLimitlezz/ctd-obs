@@ -12,7 +12,7 @@ export default ({ state, emit }) => {
     if (!state.verticalSwitchable) throw [100, 'No such vendor request'];
   };
   return {
-    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', verticalOffDelayMs: 0, renderer: null },
+    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', verticalOffDelayMs: 0, verticalCanvasStreaming: false, renderer: null },
     vendors: {
       'aitum-vertical-canvas': {
         get_enabled: () => {
@@ -38,7 +38,7 @@ export default ({ state, emit }) => {
           }
           return done();
         },
-        status: () => ({ enabled: state.verticalEnabled }),
+        status: () => ({ enabled: state.verticalEnabled, streaming: !!state.verticalCanvasStreaming }),
       },
     },
     vendor: {

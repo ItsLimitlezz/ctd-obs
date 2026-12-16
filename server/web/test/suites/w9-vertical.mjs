@@ -1,6 +1,7 @@
 // Lane W9's suite: the vertical canvas's on/off switch in the Vertical drawer (Relay Pro Max). Fake: test/fake/w9-vertical.mjs.
 //   off → "Vertical is off" in place of the picture, the vertical stream state hidden, Outputs to Relay says so
 //   on with software rendering → a calm confirm with Lucia's exact words; on with a GPU or on a desktop → no confirm
+//   off while on air → "Switch off" / "Keep it on" (the default); off when not on air → no confirm
 //   an older canvas (no get_enabled) → no switch
 
 import { join, dirname } from 'node:path';
@@ -8,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const out = (name) => join(dirname(fileURLToPath(import.meta.url)), '..', name);
 const WARNING = 'Without a graphics card, both formats need a 720p camera at 24 fps and use most of this server.';
+const ON_AIR = 'The vertical is on air. Switching it off stops it now; inside Relay Pro, Relay makes the vertical from the landscape again within a few seconds.';
 
 export default async function ({ page, phone, fake, check, until, sleep, openNav }) {
   const vf = fake.plugins['w9-vertical'];
@@ -61,7 +63,46 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   check(lastSet() && lastSet().enabled === true, 'software: set_enabled {enabled: true}');
   check(await until(() => page.isHidden('#vertical-off')) && await page.isChecked('#vertical-enabled'), 'on: the "off" text goes, the switch shows on');
 
-  // off never asks
+  // on air: switching off asks first, with any renderer; "Keep it on" is the default
+  fake.state.supervisedOutputs = { landscape: { state: 'live' }, vertical: { state: 'live' } };
+  n = sets().length;
+  await click();
+  check(await until(async () => !!(await modal())), 'on air: switching off asks first');
+  check((await page.textContent('.modal.confirm .modal-body')).trim() === ON_AIR, 'on air: the confirm says exactly Lucia\'s words');
+  check((await page.textContent('.modal.confirm [data-confirm]')).trim() === 'Switch off' && (await page.textContent('.modal.confirm [data-cancel]')).trim() === 'Keep it on',
+    'on air: the buttons are "Switch off" and "Keep it on"');
+  check(await page.evaluate(() => document.activeElement && document.activeElement.hasAttribute('data-cancel')), 'on air: "Keep it on" has the focus (the default)');
+  await page.screenshot({ path: out('out-vertical-onair.png') }).catch(() => {});
+  await page.keyboard.press('Enter'); // Enter takes the default: keep it on
+  await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
+  check(sets().length === n && fake.state.verticalEnabled === true && await page.isChecked('#vertical-enabled'), 'on air: "Keep it on" (Enter) leaves it on');
+  await click();
+  await until(async () => !!(await modal()));
+  await page.click('.modal.confirm [data-confirm]');
+  check(await until(() => fake.state.verticalEnabled === false), 'on air: "Switch off" switches it off');
+  fake.state.supervisedOutputs = null;
+  // on a desktop (no renderer, no supervised state): GetProgramScenes says the vertical is streaming
+  vf.setRenderer(null);
+  await click();
+  await until(() => fake.state.verticalEnabled === true);
+  const stream0 = fake.state.verticalStream;
+  fake.state.verticalStream = 'live';
+  await click();
+  check(await until(async () => !!(await modal())), 'on air (desktop): asks first too');
+  await page.click('.modal.confirm [data-cancel]');
+  await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
+  check(fake.state.verticalEnabled === true, 'on air (desktop): Keep it on');
+  fake.state.verticalStream = stream0;
+  // the canvas's own status says it is streaming
+  fake.state.verticalCanvasStreaming = true;
+  await click();
+  check(await until(async () => !!(await modal())), 'on air (canvas status): asks first too');
+  await page.click('.modal.confirm [data-cancel]');
+  await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
+  fake.state.verticalCanvasStreaming = false;
+  check(fake.state.verticalEnabled === true && await page.isChecked('#vertical-enabled'), 'on air (canvas status): still on after Keep it on');
+
+  // not on air: off never asks
   n = sets().length;
   await click();
   check(await until(() => fake.state.verticalEnabled === false), 'switching off: straight away');
@@ -127,4 +168,5 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   // leave the fake as the other suites expect it
   vf.setCanvas({ switchable: true, enabled: true });
   vf.setRenderer(null);
+  fake.state.supervisedOutputs = null;
 }

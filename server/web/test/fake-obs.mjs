@@ -260,7 +260,11 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     CallVendorRequest: (d) => {
       // other plugins' vendors (e.g. "aitum-vertical-canvas") come from test/fake plugins' `vendors`
       const fn = d.vendorName === 'ctd' ? vendor[d.requestType] : (otherVendors[d.vendorName] || {})[d.requestType];
-      if (!fn) throw [d.vendorName === 'ctd' || otherVendors[d.vendorName] ? 100 : 702, 'No such vendor request'];
+      if (!fn) {
+        // like obs-websocket: an unknown vendor is ResourceNotFound (600); a known one without the request, 100
+        if (d.vendorName !== 'ctd' && !otherVendors[d.vendorName]) throw [600, 'No vendor was found by that name.'];
+        throw [100, 'No such vendor request'];
+      }
       return { vendorName: d.vendorName, requestType: d.requestType, responseData: fn(d.requestData || {}) };
     },
   };

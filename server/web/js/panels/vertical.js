@@ -9,7 +9,9 @@
 // without a graphics card asks first. An older canvas without the switch shows none.
 
 import { VERTICAL_OUTPUT } from './outputs-relay.js';
-import { getVerticalEnabled, setVerticalEnabled, onVerticalEnabled, fetchRenderer, SOFTWARE_WARNING } from '../core/vertical-canvas.js';
+import {
+  getVerticalEnabled, setVerticalEnabled, onVerticalEnabled, fetchRenderer, isVerticalOnAir, SOFTWARE_WARNING, ON_AIR_WARNING,
+} from '../core/vertical-canvas.js';
 
 const OUTPUT_STATE = {
   live: ['live', 'On air'],
@@ -135,6 +137,12 @@ export const panel = {
           const ok = await ui.confirm({ title: T('Turn the vertical on?'), text: SOFTWARE_WARNING, confirmLabel: T('Turn on') });
           if (!ok) return;
         }
+      } else if (await isVerticalOnAir(obs)) {
+        // nothing cuts the show by accident: switching off while on air asks first (any renderer, desktop too);
+        // "Keep it on" has the focus, so Enter or Space never switches it off
+        const ok = await ui.confirm({ title: T('Switch the vertical off?'), text: T(ON_AIR_WARNING),
+          confirmLabel: T('Switch off'), cancelLabel: T('Keep it on'), danger: true });
+        if (!ok) return;
       }
       setBusy(true, on);
       const r = await setVerticalEnabled(obs, on);

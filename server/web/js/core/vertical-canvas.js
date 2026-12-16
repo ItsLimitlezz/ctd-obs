@@ -52,6 +52,24 @@ export function onVerticalEnabled(obs, fn) {
   return typeof off === 'function' ? off : () => {};
 }
 
+// asked before switching the vertical off while it is on air (Lucia), with any renderer
+export const ON_AIR_WARNING =
+  'The vertical is on air. Switching it off stops it now; inside Relay Pro, Relay makes the vertical from the landscape again within a few seconds.';
+
+// is the vertical output on air? Any of: the CTD plugin's GetSupervisedState (outputs.vertical.state live or
+// reconnecting), the canvas's own status (streaming), or the vertical entry of GetProgramScenes (streaming, desktop too)
+export async function isVerticalOnAir(obs) {
+  const checks = [
+    obs.vendor('GetSupervisedState').then((r) => {
+      const v = r && r.outputs && r.outputs.vertical;
+      return !!v && (v.state === 'live' || v.state === 'reconnecting');
+    }),
+    vendorCall(obs, 'status').then((r) => r.streaming === true),
+    obs.vendor('GetProgramScenes').then((r) => ((r && r.scenes) || []).some((c) => c.canvas === 'vertical' && c.streaming === true)),
+  ].map((p) => p.catch(() => false));
+  return (await Promise.all(checks)).some(Boolean);
+}
+
 // "software" | "gpu", or null (a desktop CTD OBS, an older plugin, or no plugin)
 export async function fetchRenderer(obs) {
   try {
