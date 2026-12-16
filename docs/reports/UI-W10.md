@@ -1,7 +1,6 @@
 # UI-W10: CTD panels (2026-12-16)
 
-Lane W10 (Mid dev, Lucia's team). Status: **first PR open and green**: ItsLimitlezz/ctd-obs#68
-(`ui/w10-ctd-extras` into `ctd/f7-web`).
+Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (the panels, ported onto W0's shell) and #77 (W8 review fixes, W8 OK, axe 0 violations) are both in `ctd/f7-web`.
 
 ## Delivered
 - `js/panels/relay.js`
@@ -45,5 +44,8 @@ Lane W10 (Mid dev, Lucia's team). Status: **first PR open and green**: ItsLimitl
 - Tests: `w10.mjs` 91/91, `run.mjs` 122/122.
 
 ## Open points
-1. **W0:** `.btn-primary` contrast (darken the gradient's start for buttons).
-2. **W6:** vertical encoder settings. The shell's `ui.propertiesForm` covers input, filter and transition; outputs (`vertical_canvas_stream`) need adding before the button appears.
+1. **Next W10 PR, after W0's follow-up (`ui/w0-followup`) merges:**
+   - move Outputs to Relay into its own nav panel with `when: (store) => !!store.get('supervised')`;
+   - use `--on-air` and `--danger`;
+   - W0 decides whether the main buttons go back to `.btn-primary` once `--brand-gradient-strong` is in.
+2. **W6:** the shared properties form must accept kind `output` (`vertical_canvas_stream`) before the vertical Encoder settings button appears.
