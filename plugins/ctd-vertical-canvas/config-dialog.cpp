@@ -1204,7 +1204,10 @@ void OBSBasicSettings::SaveSettings()
 		ovi.base_height = height;
 		ovi.output_width = width;
 		ovi.output_height = height;
-		obs_canvas_reset_video(canvasDock->canvas, &ovi);
+		/* CTD: while the vertical canvas is off it has no video mix; the new size is used when it is turned on */
+		if (canvasDock->CtdEnabled()) {
+			obs_canvas_reset_video(canvasDock->canvas, &ovi);
+		}
 
 		auto t = obs_weak_source_get_source(canvasDock->source);
 		if (obs_source_get_type(t) == OBS_SOURCE_TYPE_TRANSITION) {
