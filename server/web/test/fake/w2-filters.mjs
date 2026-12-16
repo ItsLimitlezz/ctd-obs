@@ -1,12 +1,7 @@
 // Lane W2: filters for the fake obs-websocket. obs-websocket 5's filter requests and events, plus the CTD plugin's
-// GetSourceCaps (W5), which says whether a source has sound, a picture, async video. fake.plugins['w2-filters'].plugin(false)
-// answers it as an older plugin would (no such request), to test the page's fallback.
-// GetKinds stays the base fake's (W4 probes it with target 'encoder'): for filters it answers an empty list, so the
-// page sorts kinds with its own table, as with a plugin that doesn't list filter kinds yet.
-
-// a 2×2 grey JPEG (the base fake's picture)
-const JPEG =
-  'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAIBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+// GetKinds for target 'filter' and GetSourceCaps (W5): names, and whether a kind or a source has sound, a picture,
+// async video. Anything that isn't ours goes to next() (the handler we replaced). fake.plugins['w2-filters'].plugin(false)
+// answers as an older plugin would (no GetSourceCaps, no filter kinds), to test the page's fallback.
 
 // what this server can make: nv_greenscreen_filter is listed but fails (no GPU), as on a real server
 const KINDS = {
@@ -66,11 +61,11 @@ export default ({ state, emit }) => {
       },
     },
     requests: {
-      // an audio-only source has no picture
-      GetSourceScreenshot: (d) => {
+      // an audio-only source has no picture; everything else is the next handler's
+      GetSourceScreenshot: (d, api, next) => {
         const i = d.sourceName && input(d.sourceName);
         if (i && i.inputKind === 'pulse_input_capture') throw [702, 'Failed to render screenshot'];
-        return { imageData: JPEG };
+        return next(d);
       },
       GetSourceFilterKindList: () => ({ sourceFilterKinds: Object.keys(KINDS) }),
       GetSourceFilterList: (d) => {
@@ -127,6 +122,11 @@ export default ({ state, emit }) => {
       },
     },
     vendor: {
+      GetKinds: (d, api, next) => {
+        if (!plugin || d.target !== 'filter') return next(d);
+        return { ok: true, kinds: Object.entries(KINDS).filter(([, k]) => d.includeDeprecated || !k.deprecated)
+          .map(([kind, k]) => ({ kind, displayName: k.displayName, deprecated: !!k.deprecated, video: !!k.video, audio: !!k.audio, async: !!k.async })) };
+      },
       GetSourceCaps: (d) => {
         if (!plugin) noRequest();
         if ((state.scenes || []).includes(d.sourceName)) {

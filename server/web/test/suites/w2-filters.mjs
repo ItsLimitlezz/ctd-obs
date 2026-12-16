@@ -28,8 +28,8 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   const names = (section) => page.$$eval(`${win} [data-section="${section}"] .flt-row`, (els) => els.map((e) => e.dataset.filter));
   const camA = () => fake.state.filters['CTD cam A'].map((f) => f.filterName);
   const toastHas = (p, text) => until(async () => (await p.textContent('#toast')).includes(text));
-  // W6's form (.pf-row[data-prop]) once it's on the page, else the plain form (#flt-p-<name>)
-  const field = (name) => `${win} #flt-p-${name}, ${win} .pf-row[data-prop="${name}"] [data-role="value"]`;
+  // W6's Properties form: one .pf-row per property
+  const field = (name) => `${win} .pf-row[data-prop="${name}"] [data-role="value"]`;
   const menuItem = (p, name) => p.getByRole('menuitem', { name, exact: true });
   const confirmYes = async (p, yes = true) => {
     await p.waitForSelector('.modal.confirm', { timeout: 3000 });
@@ -84,18 +84,17 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   check(await until(() => page.isVisible(field('saturation'))), 'W2: properties of the chosen filter');
   check(await page.$eval(item('Color Correction'), (e) => e.classList.contains('selected') && e.getAttribute('aria-current') === 'true'),
     'W2: the chosen row is marked (cyan bar, aria-current)');
-  if (await page.$(`${win} .pf-row`)) {
-    await page.fill(field('gamma'), '0.5');
-    await page.press(field('gamma'), 'Tab');
-    check(await until(() => asked('CallVendorRequest').some((c) => c.requestData.requestType === 'SetPropertiesSettings'
-      && c.requestData.requestData.filterName === 'Color Correction')), 'W2: W6\'s form saves the filter\'s properties');
-  } else {
-    check((await page.inputValue(field('saturation'))) === '0.2', 'W2: the filter\'s own value');
-    check((await page.inputValue(field('opacity'))) === '1', 'W2: a default fills an unset value');
-    await page.fill(field('gamma'), '0.5');
-    check(await until(() => fake.state.filters['CTD cam A'][0].filterSettings.gamma === 0.5), 'W2: a property reaches OBS');
-    check(fake.state.filters['CTD cam A'][0].filterSettings.saturation === 0.2, 'W2: sent as an overlay (the rest kept)');
-  }
+  await page.fill(field('gamma'), '0.5');
+  await page.press(field('gamma'), 'Tab');
+  check(await until(() => asked('CallVendorRequest').some((c) => c.requestData.requestType === 'SetPropertiesSettings'
+    && c.requestData.requestData.filterName === 'Color Correction')), 'W2: W6\'s form saves the filter\'s properties');
+  const sets = () => asked('CallVendorRequest').filter((c) => c.requestData.requestType === 'SetPropertiesSettings'
+    && c.requestData.requestData.filterName === 'Color Correction').length;
+  await sleep(500);
+  const before = sets();
+  await page.click(`${win} .flt-defaults`);
+  await confirmYes(page, true);
+  check(await until(() => sets() > before), 'W2: Defaults goes through W6\'s form');
 
   // on / off
   await page.click(`${item('Crop')} .flt-toggle`);
@@ -191,7 +190,7 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   // copy one
   await page.click(`${item('Green screen')} .flt-name`);
   await page.click(`${win} .flt-copy-btn`);
-  check(await page.isEnabled(`${win} .flt-paste`), 'W2: Paste ready after Copy');
+  check(await until(() => page.isEnabled(`${win} .flt-paste`)), 'W2: Paste ready after Copy');
 
   // remove: asks first (Cancel has the focus); cancel keeps it
   await page.click(`${win} .flt-remove-btn`);
