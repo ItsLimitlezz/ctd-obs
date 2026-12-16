@@ -68,9 +68,8 @@ plugin's vendor requests) over `/ws`.
 ### Not in v1
 
 Editing sources and filters, adding sources, scene collection/profile management, the full Settings window, audio
-monitoring (a server has no speakers), the browser source, remote access through CTD Relay without opening a port
-(question for Juan and Lester: CTD Relay could carry the page and its WebSocket like it carries the apps' sessions
-through the OBS uplink).
+monitoring (a server has no speakers), the browser source, remote access through CTD Relay (Juan, 2026-12-16: the page is served from the
+server's own port, HTTPS when a domain is set).
 
 ## Rules this keeps
 
