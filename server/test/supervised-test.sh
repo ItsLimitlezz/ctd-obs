@@ -105,7 +105,7 @@ def get(path, signed):
     headers = {}
     if signed:
         now = int(time.time() * 1000)
-        claims = {"v": 1, "uid": "u1", "name": "ci", "role": "admin", "owner": True, "sid": "session-0123456789abcdef",
+        claims = {"v": 1, "aud": "ctd-obs", "uid": "u1", "name": "ci", "role": "admin", "owner": True, "sid": "session-0123456789abcdef",
                   "iat": now, "exp": now + 30000, "jti": base64.urlsafe_b64encode(os.urandom(16)).decode().rstrip("="),
                   "m": "GET", "p": path}
         body = "v1." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
