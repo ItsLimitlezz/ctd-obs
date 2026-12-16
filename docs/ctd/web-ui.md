@@ -54,10 +54,19 @@ CSP violation.
    };
    ```
 
-2. Add one line to `js/panels/index.js`: `export { panel as filters } from './filters.js';`
-3. Put its styles in `css/panels/<id>.css`, using tokens only, and link that file in `index.html`.
-4. Add tests to `test/run.mjs` against `test/fake-obs.mjs` (extend the fake with the requests you use), covering both
-   desktop (1440×900) and phone (390×844).
+2. **Register it in your lane's own file**, `js/panels/lanes/w<N>.js`, with one line:
+   `export { panel as filters } from '../filters.js';`. Never edit `js/panels/index.js`, which just collects the lane files.
+3. **Styles** go in `css/lanes/w<N>.css`, which is already linked in `index.html`. Write the rules there, or
+   `@import url('../panels/<id>.css');` from it. Tokens only. Don't add `<link>` tags to `index.html`.
+4. **New `ctx.ui` helpers** go in `js/ui/lanes/w<N>.js` (`export { thing } from '../thing.js';`); `js/ui/index.js` re-exports
+   every lane file.
+5. **Mock requests** go in your own `test/fake/w<N>-<topic>.mjs`, which is auto-loaded (see `test/fake/README.md`). Don't edit
+   `fake-obs.mjs`.
+6. **Tests** go in your own `test/suites/w<N>-<topic>.mjs`, which is auto-run with a fresh signed-in page (see
+   `test/suites/README.md`). Don't edit `run.mjs`. Cover desktop (1440×900) and `phone()` (390×844).
+
+**Rule: a lane edits only its own files plus its lane files. Shared files (`index.html`, `app.js`, `js/panels/index.js`,
+`js/ui/index.js`, `fake-obs.mjs`, `run.mjs`, tokens and components) change only through W0.** If you need a shared change, ask W0.
 
 ### Areas
 
