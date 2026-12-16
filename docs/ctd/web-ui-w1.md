@@ -33,7 +33,7 @@ Not used yet: colour tags (`colorTag`), show/hide transitions, and `Get/SetSourc
 - Panels: `js/panels/scenes.js` and `sources.js`, registered by W0 in `js/panels/lanes/w0.js`.
 - Styles: `css/lanes/w1.css`, which imports `css/panels/{scenes,sources}.css`.
 - Fake obs-websocket: `test/fake/w1-scenes.mjs`. It holds scenes, inputs, items and groups, plus W5's requests. Helpers `seed()`, `snapshot()` and `restore()`.
-- Tests: `test/suites/w1-scenes-sources.mjs`. The fake's `GetCapabilities` belongs to W4, so the suite adds W5's request names to that answer with Playwright WebSocket routing.
+- Tests: `test/suites/w1-scenes-sources.mjs`. The fake plugin announces W5's requests through `capabilities` (W0 #86). The scene-reorder hook is off unless a test turns it on, so the "needs a newer CTD plugin" case is tested too.
 
 ## Safety
 

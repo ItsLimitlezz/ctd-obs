@@ -1,9 +1,7 @@
 // Lane W1: editing in the Scenes and Sources docks (run by ../run.mjs, see README.md). Uses test/fake/w1-scenes.mjs.
 // W5's requests (SetSceneIndex, CreateGroup, SetSceneItemOptions, …) are only offered when GetCapabilities lists
-// them; the fake's GetCapabilities belongs to W4, so this suite's main page adds W1's names to that answer on the
-// way in (Playwright WebSocket routing). The suite's own page keeps the plain answer: "needs a newer CTD plugin".
-
-const W5_REQUESTS = ['SetSceneIndex', 'CreateGroup', 'UngroupSceneItem', 'GetSceneItemOptions', 'GetSceneItemOptionsList', 'SetSceneItemOptions'];
+// them (the fake plugin announces them). Scene order also needs CTD OBS's frontend hook: off when the suite's own
+// page connected ("needs a newer CTD plugin"), on for this suite's main page.
 
 export default async function ({ page: bare, phone, fake, check, until, sleep, base, browser }) {
   const w1 = fake.plugins['w1-scenes'];
@@ -11,6 +9,7 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
   try {
     Object.assign(fake.state, { program: 'Camera 1', preview: 'Camera 1', studio: false });
     w1.seed();
+    fake.state.w1SceneReorderHook = true; // CTD OBS with the scene order hook, for this suite's main page
     const asked = (type) => fake.calls.filter((c) => c.requestType === type || c.requestData.requestType === type);
     const items = (scene) => fake.state.items[scene] || [];
     const item = (scene, name) => items(scene).find((i) => i.sourceName === name);
@@ -19,25 +18,6 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.routeWebSocket(/\/ws$/, (ws) => {
-      const server = ws.connectToServer();
-      ws.onMessage((m) => server.send(m));
-      server.onMessage((m) => {
-        try {
-          const j = JSON.parse(m);
-          const r = j.op === 7 && j.d.requestType === 'CallVendorRequest' && j.d.responseData
-            && j.d.responseData.requestType === 'GetCapabilities' && j.d.responseData.responseData;
-          if (r) {
-            r.requests = [...(r.requests || []), ...W5_REQUESTS.map((name) => ({ name }))];
-            r.hooks = { ...(r.hooks || {}), sceneReorder: true };
-            m = JSON.stringify(j);
-          }
-        } catch {
-          // not JSON: pass it on
-        }
-        ws.send(m);
-      });
-    });
     await page.goto(base);
     await page.fill('#password', 'test-pass');
     await page.click('#signin-btn');
@@ -136,7 +116,7 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     check(await until(() => page.$eval('#scenes', (e) => e.classList.contains('scenes-grid'))), 'W1 scenes: grid view');
     await page.click(sceneTool('view'));
 
-    // without the plugin's requests (the suite's own page: the fake's GetCapabilities doesn't list W5's), reordering
+    // without CTD OBS's scene order hook (the suite's own page connected before it was on), reordering
     // shows as unavailable, not broken
     await bare.click('#scenes li[data-scene="Camera 2"] .row-more');
     await bare.waitForSelector('.menu');
@@ -286,6 +266,7 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
       els.filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length);
     check(small === 0, `W1 phone: 44 px touch targets (${small} smaller)`);
   } finally {
+    fake.state.w1SceneReorderHook = false;
     w1.restore(snap);
   }
 }
