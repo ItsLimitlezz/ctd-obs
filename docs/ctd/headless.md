@@ -129,11 +129,13 @@ overlay; the vertical canvas at 1080x1920 showing the same video; both recorded 
 <!-- measured:start -->
 | Run | CPUs | Container CPU | Active fps (of 30) | Avg render time | Render skipped (lagged) | Encoder skipped (landscape / vertical) |
 |---|---|---|---|---|---|---|
+| CI runner (GitHub ubuntu-24.04), run 49728046980, 2026-12-16 | 4 (AMD EPYC 9V45), 15 GB | 375% avg, 385% peak (of 400%) | 13.4 | 76 ms | 1032 of 1801 (57%) | 0 / 0 |
 | Dev VM, 2026-12-16 | 4 (Xeon 2.1 GHz) | 319% avg, 349% peak (of 400%) | 7.7 | 134 ms | 1295 of 1780 (73%) | 0 / 0 |
 <!-- measured:end -->
 
-What it says: on 4 CPU cores without a GPU, rendering both canvases in software is the bottleneck, not x264: OBS
-renders about 8 of the 30 frames a second and repeats the rest (the encoders keep up: no encoder skips). One
+Memory: about 1.3 GB. What it says: on 4 CPU cores without a GPU, rendering both canvases in software is the
+bottleneck, not x264: OBS renders 8 to 13 of the 30 frames a second and repeats the rest (the encoders keep up: no
+encoder skips), with all 4 cores busy. One
 1080p30 canvas plus a 1080x1920 vertical canvas in software needs more cores, or a GPU (passed into the container,
 with `CTD_OBS_BROWSER_GPU=1` for the browser source), or a lower output resolution. Juan's check 3 (streaming for ten
 minutes, watching dropped frames and CPU on the page) is where a real server's numbers come from.
