@@ -2,7 +2,7 @@
 
 **Lane:** W2, CTD OBS Web.
 
-**Status:** PR open, ported onto W0's shell and up to date with `ctd/f7-web`. CI passes. It merges after W8's OK.
+**Status:** PR open, in W2's own lane files (W0's #80), up to date with `ctd/f7-web`. CI passes (423/0) and GitHub reports it mergeable. It waits on W8's OK and Lucia's squash merge, which her order puts after W6's #72.
 
 **PR:** https://github.com/ItsLimitlezz/ctd-obs/pull/69 (`ui/w2-filters` → `ctd/f7-web`)
 
@@ -36,9 +36,16 @@
 - W8's two serious axe findings fixed: nested-interactive rows, and the Remove text contrast.
 - My test runs axe-core on the window at 1440×900 and 390×844: 0 serious or critical findings.
 
-**Tests:** `node test/run.mjs` gives **283 passed, 0 failed** on the current base (CI passes).
+**Tests:** `node test/run.mjs` gives **423 passed, 0 failed** on the current base, 94 of them W2's (CI passes).
 - `FILTERS_SLOW=6` (throttled CPU) passes.
 - The first CI run showed a drag flake; it's fixed.
+
+## Since the last update
+- **Lane files only:** moved everything into W2's own files (`js/panels/lanes/w2.js`, `css/lanes/w2.css`, `js/ui/lanes/w2.js`, `test/fake/w2-filters.mjs`, `test/suites/w2-filters.mjs`). My edits to W0's `sources.js` and `scenes.js` are gone; W1 and W3 add `ctx.ui.filterMenuItems` to their menus.
+- **W5's requests:** `GetSourceCaps` and `GetKinds` (filters) now sort the two lists exactly as OBS does, with the kind table as fallback. Both paths are tested, the second through the fake's "older plugin" switch.
+- **W6's form:** used through `ctx.ui.mountFilterProperties`. If `settle()` rejects (OBS refused a value), the filter stays selected.
+- **Fixes:** kinds load before the filters (an unknown kind could miss its "Not on server" mark); focus returns to the opener's row even after it's redrawn.
+- **CI scare:** my fake's `GetKinds` replaced the base one, and W4's Profiles tests failed. Fixed. I asked W0 for handler chaining in the fake loader.
 
 ## Found in other lanes (reported)
 - **W0:** Esc in a context menu opened over a modal closes the modal (the overlay's capture-phase handler runs first). Worked around in my window. Also asked for `--color-danger`.
