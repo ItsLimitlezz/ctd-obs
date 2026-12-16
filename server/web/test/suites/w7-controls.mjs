@@ -244,12 +244,13 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   // ============================================================ Stats
   fake.state.verticalStream = 'stopped';
   fake.state.dropped = undefined;
+  fake.plugins['w7-controls'].lag(true);
   await openNav(page, 'stats');
   const ST = '#drawer-stats';
   check(await until(async () => (await page.textContent(`${ST} [data-stat=cpu]`)) === '12.5%'), 'stats: CPU');
   check((await page.textContent(`${ST} [data-stat=memory]`)) === '812 MB', 'stats: memory');
   check((await page.textContent(`${ST} [data-stat=disk]`)).includes('GB'), 'stats: disk space');
-  check((await page.textContent(`${ST} [data-stat=fps]`)) === '29.97 fps', 'stats: FPS');
+  check((await page.textContent(`${ST} [data-stat=fps]`)) === '30.00 fps', 'stats: FPS');
   check((await page.textContent(`${ST} [data-stat=render]`)) === '2.4 ms', 'stats: average render time');
   check((await page.textContent(`${ST} [data-stat=encoder]`)).startsWith('1 / 1000'), 'stats: skipped frames (encoder)');
   check((await page.textContent(`${ST} [data-stat=missed]`)).startsWith('3 / 1000'), 'stats: missed frames (render lag)');
@@ -260,6 +261,7 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   check(await until(async () => (await page.textContent(`${ST} [data-stat=network]`)).includes('/ 1500'), 6000), 'stats: network drops while streaming');
   check(await until(async () => /kb\/s|Mb\/s/.test(await page.textContent(`${ST} [data-output=simple_stream]`)), 7000), 'stats: per-output bitrate');
   fake.state.streaming = false;
+  fake.plugins['w7-controls'].lag(false);
 
   // ============================================================ Outputs
   await openNav(page, 'outputs');

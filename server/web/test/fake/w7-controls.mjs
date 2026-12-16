@@ -5,6 +5,8 @@
 export default ({ state, emit }) => ({
   state: {
     tbar: 0,
+    replay: false,
+    lag: false, // helpers.lag(true): GetStats reports render and encode lag (core reports none)
     vendorLog: true,
     vendorTransitions: true,
     // names W5's GetCapabilities adds to its list
@@ -22,6 +24,21 @@ export default ({ state, emit }) => ({
     ],
   },
   requests: {
+    // OBS's Stats window numbers; lag only when a test asks for it (helpers.lag)
+    GetStats: (d, api, next) => ({
+      ...next(d), availableDiskSpace: 52000, averageFrameRenderTime: 2.4, renderTotalFrames: 1000, outputTotalFrames: 1000,
+      ...(state.lag ? { renderSkippedFrames: 3, outputSkippedFrames: 1 } : {}),
+    }),
+    // congestion, a dropped-frames override (state.dropped) and output sizes on W10's stream and output requests
+    GetStreamStatus: (d, api, next) => ({
+      ...next(d), outputCongestion: state.congestion || 0,
+      ...(state.dropped !== undefined ? { outputSkippedFrames: state.dropped } : {}),
+    }),
+    GetOutputList: (d, api, next) => ({
+      outputs: next(d).outputs.map((o) => ({
+        ...o, ...(o.outputName === 'vertical_canvas_stream' ? { outputWidth: 1080, outputHeight: 1920 } : { outputWidth: 1920, outputHeight: 1080 }),
+      })),
+    }),
     GetTransitionKindList: () => ({ transitionKinds: ['cut_transition', 'fade_transition', 'swipe_transition', 'slide_transition'] }),
     SetTBarPosition: (d) => {
       if (!state.studio) throw [506, 'Studio mode is not active'];
@@ -93,5 +110,5 @@ export default ({ state, emit }) => ({
       return { ok: true };
     },
   },
-  helpers: {},
+  helpers: { lag: (on = true) => { state.lag = !!on; } },
 });

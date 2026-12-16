@@ -14,8 +14,7 @@ export default ({ state: st, vendorEvent }) => {
     if (st.streaming) st.streamBytes = Math.round(((Date.now() - started) / 1000) * 750000);
     return {
       outputActive: st.streaming, outputReconnecting: false, outputTimecode: '00:00:05.000',
-      outputCongestion: st.congestion || 0,
-      outputBytes: st.streaming ? st.streamBytes : 1000, outputSkippedFrames: st.dropped !== undefined ? st.dropped : st.streaming ? 3 : 0,
+      outputBytes: st.streaming ? st.streamBytes : 1000, outputSkippedFrames: st.streaming ? 3 : 0,
       outputTotalFrames: st.streaming ? 1500 : 150,
     };
   };
@@ -36,8 +35,8 @@ export default ({ state: st, vendorEvent }) => {
       GetStreamStatus: streamStatus,
       GetOutputList: () => ({
         outputs: [
-          { outputName: 'simple_stream', outputKind: 'rtmp_output', outputWidth: 1920, outputHeight: 1080, outputActive: st.streaming },
-          ...(st.verticalStream ? [{ outputName: 'vertical_canvas_stream', outputKind: 'rtmp_output', outputWidth: 1080, outputHeight: 1920,
+          { outputName: 'simple_stream', outputKind: 'rtmp_output', outputActive: st.streaming },
+          ...(st.verticalStream ? [{ outputName: 'vertical_canvas_stream', outputKind: 'rtmp_output',
             outputActive: st.verticalStream === 'live' }] : []),
         ],
       }),

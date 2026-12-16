@@ -54,14 +54,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       { transitionName: 'Cut', transitionKind: 'cut_transition', transitionFixed: true, transitionConfigurable: false },
       { transitionName: 'Fade', transitionKind: 'fade_transition', transitionFixed: false, transitionConfigurable: true },
     ],
-    replay: false,
-    outputs: [
-      { outputName: 'adv_stream', outputKind: 'rtmp_output', outputWidth: 1920, outputHeight: 1080, outputActive: false },
-      { outputName: 'adv_file_output', outputKind: 'ffmpeg_muxer', outputWidth: 1920, outputHeight: 1080, outputActive: false },
-      { outputName: 'CTD landscape', outputKind: 'ctd_landscape_output', outputWidth: 1920, outputHeight: 1080, outputActive: false },
-      { outputName: 'CTD vertical', outputKind: 'ctd_vertical_output', outputWidth: 1080, outputHeight: 1920, outputActive: false },
-    ],
-    bytes: 0,
     transition: 'Fade',
     duration: 300,
     streaming: false,
@@ -146,10 +138,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
 
   const handlers = {
     GetVersion: () => ({ obsVersion: '33.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1 }),
-    GetStats: () => ({
-      cpuUsage: 12.5, memoryUsage: 812, availableDiskSpace: 52000, activeFps: 29.97, averageFrameRenderTime: 2.4,
-      renderSkippedFrames: 3, renderTotalFrames: 1000, outputSkippedFrames: 1, outputTotalFrames: 1000,
-    }),
+    GetStats: () => ({ cpuUsage: 12.5, memoryUsage: 812, activeFps: 30, renderSkippedFrames: 0, outputSkippedFrames: 0 }),
     GetStudioModeEnabled: () => ({ studioModeEnabled: st.studio }),
     SetStudioModeEnabled: (d) => {
       st.studio = d.studioModeEnabled;
