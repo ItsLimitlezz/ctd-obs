@@ -44,7 +44,7 @@ export function panelContext({ obs, store, open }) {
     },
   };
   return {
-    ctx: { obs: scopedObs, store: scopedStore, ui, t, open },
+    ctx: { obs: scopedObs, store: scopedStore, ui, t, open, openPanel: open },
     dispose() {
       for (const off of offs.splice(0)) off();
     },

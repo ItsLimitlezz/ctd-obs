@@ -83,14 +83,14 @@ Sources, Mixer, Go Live/Record) stays on the main screen.
   - `stats` (GetStats), `connection` (`connecting|connected|reconnecting|offline`), `supervised`.
 - **`ctx.ui`** is the component library (below).
 - **`ctx.t(text, vars)`**: every visible string goes through it. The key is the English text, and `{name}` placeholders are filled from `vars`.
-- **`ctx.open(panelId)`** opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
+- **`ctx.open(panelId)`** (alias `ctx.openPanel`) opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
 
 Everything subscribed through ctx is undone when the panel unmounts, so a panel normally needs no `unmount`.
 
 ### Properties forms
 
 Source, filter and transition property forms all render from one shared `js/ui/properties-form.js` (lane W6), driven
-by the plugin vendor request `GetPropertiesSchema` (lane W5). Don't hand-build property forms in a panel.
+by the plugin vendor request `GetPropertiesSchema` (lane W5). It is exported as `ctx.ui.propertiesForm`; until W6 lands it is a placeholder that shows an empty state. Don't hand-build property forms in a panel.
 
 ### Settings tabs
 
