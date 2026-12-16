@@ -19,17 +19,19 @@ Lane W10 (Mid dev, Lucia's team). Status: **first PR open and green**: ItsLimitl
 - `js/panels/outputs-relay.js`: supervised only. Landscape and vertical going to this server's Relay, with state, bitrate and dropped frames.
 - `css/panels/ctd.css`: tokens only (with brand fallbacks until W0's `tokens.css` lands).
 - `fake-obs.mjs` extended with fake values only.
-- `test/w10.mjs`: 71 checks, in CI. `run.mjs` still 64/64.
+- `test/w10.mjs`: 83 checks, in CI. `run.mjs` still 64/64.
 
 ## Tests
-- `node w10.mjs`: 71 passed, 0 failed. Covers the flows, ≥ 44 px targets (desktop and phone), WCAG AA contrast measured on the page, no sideways scroll at 390 px, unmount stops polling, and the pairing code never reaches the console.
+- `node w10.mjs`: 83 passed, 0 failed. Covers the flows, ≥ 44 px targets (desktop and phone), WCAG AA contrast measured on the page, no sideways scroll at 390 px, unmount stops polling, and the pairing code never reaches the console.
 - `node run.mjs`: 64 passed, 0 failed.
 
+## Updates (same day)
+- **Lucia (plugin as shipped, #76, spec 2dd73fa):** there is no `CancelRelayPairing` and no `RelayStatusChanged`. The panel now offers **Get a new code**, plus **Disconnect** while not yet paired or **Unpair** during a re-pair. During a re-pair the old token keeps working until the new code is approved, and the help text says so. `GetRelayStatus` is polled every 2 s while pairing and every 5 s otherwise.
+- **Managed mode:** supervised is now detected from `config.json` (or `ctx.store`) or from `GetRelayStatus` `managed: true`. It shows "Linked to this server's Relay" with the profile name read-only and sends no changing requests. `fake-obs` refuses those requests with "managed by Relay Pro".
+- **Outputs to Relay:** the plugin's Send status is stubbed as `GetRelaySendStatus`, asked once, with a fallback to obs-websocket's outputs.
+- **W7:** no platform or stream-key settings to hide in supervised mode. Its `_w7.js` `fmt.kbps` (PR #66) uses the same bitrate formula as mine; I'll switch to it once #66 merges.
+
 ## Open points
-1. **Plugin gap (Lucia)**: PR #76 has `DisconnectRelay`, but not `CancelRelayPairing` and not the `RelayStatusChanged` event. Until they land, the panel:
-   - falls back to `DisconnectRelay` to cancel a pairing that isn't paired yet;
-   - polls every 2 s while pairing and every 5 s otherwise, instead of reacting to the event.
-2. **W0**: register the 4 panels in `js/panels/index.js` and remove `loadRelay`/`loadFeeds`/`loadSync`/`loadVertical` and their sections from `app.js`/`index.html`. Confirm the token names (`--ctd-*`) and the `ctx.ui.toast`/`confirm`/`openProperties` API.
-3. **W6**: the properties form needs to accept `{kind: 'output', outputName: 'vertical_canvas_stream'}`, through `ctx.ui.openProperties` or the `ctd-ui:open-properties` event.
-4. **W7**: the generic Outputs/Stats should not repeat platform and stream-key settings in supervised mode. My Outputs to Relay card covers that view.
-5. **Supervised flag**: read from `config.json` (`{supervised, basePath}`, Lucia's web-server), or from `ctx.store.supervised` if the shell sets it. Nothing missing.
+1. **W0:** register the 4 panels in `js/panels/index.js`, remove the old relay/feeds/sync/vertical code from `app.js` and `index.html`, put `supervised` in the store, and confirm the `--ctd-*` tokens and the `ctx.ui` API. #68 merges after W0's shell, rebased on it.
+2. **W6:** the properties form needs to accept `{kind: 'output', outputName: 'vertical_canvas_stream'}`.
+3. **Plugin:** the real name and shape of the supervised Send status request (`docs/supervised.md` on lucia/supervised-mode).
