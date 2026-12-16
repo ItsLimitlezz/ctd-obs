@@ -181,6 +181,9 @@ body.signed-in .foot {
 
 .workspace {
   display: grid;
+  /* one explicit column that may shrink: an implicit one would grow to the docks' content (wider fonts,
+     more docks) and push the page sideways */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto var(--dock-h);
   min-height: 0;
   min-width: 0;
@@ -243,6 +246,8 @@ body.signed-in .foot {
 .docks {
   display: flex;
   min-height: 0;
+  min-width: 0;
+  overflow-x: auto; /* more docks than fit: the row scrolls, the page doesn't */
   padding: 0 var(--space-3) var(--space-3);
 }
 .dock {

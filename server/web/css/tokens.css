@@ -43,6 +43,8 @@
   --text-faint: #6f8794; /* the floor for any text */
   --accent: #39e7ff; /* cyan: focus, selection */
   --accent-fg: #04070c; /* text on --accent, --danger, --rec, --success fills */
+  --accent-text: var(--accent); /* cyan used as text (a light theme darkens it) */
+  --accent-fill: var(--accent); /* cyan used as a fill under dark text (stays bright in every theme) */
   --accent-soft: #0d2b33;
   --magenta: #ff00b8;
   --success: #23d161; /* PREVIEW, OK */
@@ -51,6 +53,7 @@
   --rec: #ff3b4e; /* REC: the OBS mark's red record dot */
   --on-air: var(--magenta); /* LIVE, PROGRAM: on air is magenta (hub CONVENTIONS: "live scene in magenta"); void text on it */
   --danger-soft: rgb(255 90 110 / 14%);
+  --on-air-text: var(--on-air); /* on air as text (a light theme darkens it; fills keep --on-air) */
   --brand-from: #0b8fb0;
   --brand-to: #c2008c;
   --brand-gradient: linear-gradient(135deg, var(--brand-from), var(--brand-to));

@@ -1,4 +1,5 @@
 import { editMonitors } from '../ui/preview-editor.js';
+import { streamWords } from '../core/outputs.js';
 
 let monitors = null;
 
@@ -32,7 +33,7 @@ export const panel = {
 
     const renderProgramPill = () => {
       const live = (store.get('stream') || {}).active;
-      programPill.replaceChildren(live ? ui.statusPill('live', t('LIVE')) : ui.statusPill('program', t('PROGRAM')));
+      programPill.replaceChildren(live ? ui.statusPill('live', streamWords(store, t).chip) : ui.statusPill('program', t('PROGRAM')));
     };
     store.on('stream', renderProgramPill);
     store.on('program', (name) => (programName.textContent = name || ''));
