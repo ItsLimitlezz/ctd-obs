@@ -1,0 +1,97 @@
+// Lane W7's mock requests: Controls, Scene Transitions (add/rename/remove, T-bar), Studio Mode (duplicate scene), Logs.
+// Everything here is additive; the transition list's shape (kind, fixed, configurable) lives in fake-obs.mjs.
+// Flip state.vendorLog / state.vendorTransitions to false to play an older plugin that hasn't got those requests.
+
+export default ({ state, emit }) => ({
+  state: {
+    tbar: 0,
+    vendorLog: true,
+    vendorTransitions: true,
+    // names W5's GetCapabilities adds to its list
+    extraRequests: () => [
+      ...(state.vendorLog ? ['GetCurrentLog'] : []),
+      ...(state.vendorTransitions ? ['CreateTransition', 'RemoveTransition', 'RenameTransition'] : []),
+    ],
+    log: [
+      '12:00:01.000: CTD OBS 33.0.1 (linux)',
+      '12:00:01.100: [ctd] relay link: connected to 203.0.113.9:30080',
+      '12:00:02.000: warning: Encoder buffer is filling up',
+      '12:00:03.000: rtmp_custom: connecting to rtmp://live.example.invalid/app/live_123456789_abcdefghijklmnopqrstuvwx',
+      '12:00:04.000: error: Failed to open the capture device',
+      '12:00:05.000: [ctd] pairing token=ZXhhbXBsZXRva2Vu1234567890abcdef ok',
+    ],
+  },
+  requests: {
+    GetTransitionKindList: () => ({ transitionKinds: ['cut_transition', 'fade_transition', 'swipe_transition', 'slide_transition'] }),
+    SetTBarPosition: (d) => {
+      if (!state.studio) throw [506, 'Studio mode is not active'];
+      state.tbar = d.position;
+    },
+    ReleaseTBar: () => {
+      if (!state.studio) throw [506, 'Studio mode is not active'];
+      if (state.tbar >= 0.98) {
+        const old = state.program;
+        state.program = state.preview;
+        state.preview = old;
+        emit('CurrentProgramSceneChanged', { sceneName: state.program });
+        emit('CurrentPreviewSceneChanged', { sceneName: state.preview });
+        emit('SceneTransitionEnded', { transitionName: state.transition });
+        state.tbar = 0;
+      }
+    },
+    CreateScene: (d) => {
+      if (state.scenes.includes(d.sceneName)) throw [601, 'A scene with that name already exists'];
+      state.scenes.push(d.sceneName);
+      state.items[d.sceneName] = [];
+      emit('SceneCreated', { sceneName: d.sceneName });
+    },
+    CreateSceneItem: (d) => {
+      const list = state.items[d.sceneName];
+      const sceneItemId = list.length + 1;
+      list.push({
+        sceneItemId, sourceName: d.sourceName, sceneItemEnabled: d.sceneItemEnabled !== false, sceneItemLocked: false,
+        sceneItemIndex: list.length,
+      });
+      return { sceneItemId };
+    },
+    StartReplayBuffer: () => {
+      state.replay = true;
+      emit('ReplayBufferStateChanged', { outputActive: true });
+    },
+    StopReplayBuffer: () => {
+      state.replay = false;
+      emit('ReplayBufferStateChanged', { outputActive: false });
+    },
+    SaveReplayBuffer: () => {
+      if (!state.replay) throw [501, 'The replay buffer is not active'];
+      emit('ReplayBufferSaved', { savedReplayPath: '/recordings/replay.mkv' });
+    },
+  },
+  vendor: {
+    GetCurrentLog: (d) => {
+      if (!state.vendorLog) throw [100, 'No such vendor request'];
+      if (d.sinceOffset !== undefined) return { lines: state.log.slice(d.sinceOffset), offset: state.log.length };
+      return { lines: state.log.slice(-(d.tail || 500)), offset: state.log.length };
+    },
+    CreateTransition: (d) => {
+      if (state.transitions.some((t) => t.transitionName === d.transitionName)) return { ok: false, error: 'name taken' };
+      state.transitions.push({
+        transitionName: d.transitionName, transitionKind: d.transitionKind,
+        transitionFixed: d.transitionKind === 'cut_transition', transitionConfigurable: true,
+      });
+      return { ok: true };
+    },
+    RemoveTransition: (d) => {
+      state.transitions = state.transitions.filter((t) => t.transitionName !== d.transitionName);
+      if (state.transition === d.transitionName) state.transition = state.transitions[0].transitionName;
+      return { ok: true };
+    },
+    RenameTransition: (d) => {
+      const t = state.transitions.find((x) => x.transitionName === d.transitionName);
+      t.transitionName = d.newTransitionName;
+      if (state.transition === d.transitionName) state.transition = d.newTransitionName;
+      return { ok: true };
+    },
+  },
+  helpers: {},
+});

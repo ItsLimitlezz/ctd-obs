@@ -1,6 +1,6 @@
 // Scene Transitions dock: the transition list, duration, Quick Transitions and the T-bar (OBS "Scene Transitions").
 // Adding, removing and renaming a transition are not in obs-websocket 5; they are CTD vendor requests
-// (CreateTransition, RemoveTransition, RenameTransition), shown only when the server lists them in GetCtdCapabilities.
+// (CreateTransition, RemoveTransition, RenameTransition), shown only when the plugin lists them in its GetCapabilities.
 import { h, ensureCss, owner, attempt, savedSetting, saveSetting } from './_w7.js';
 
 const DEFAULT_QUICK = [
@@ -75,7 +75,7 @@ export const panel = {
         s.kinds = [];
       }
       try {
-        s.caps = new Set((await obs.vendor('GetCtdCapabilities')).requests || []);
+        s.caps = new Set(((await obs.vendor('GetCapabilities')).requests || []).map((r) => (typeof r === 'string' ? r : r.name)));
       } catch {
         s.caps = new Set();
       }

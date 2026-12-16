@@ -20,14 +20,8 @@ export function h(tag, attrs = {}, ...children) {
 
 // ------------------------------------------------------------------ css
 
-let cssAdded = false;
-export function ensureCss() {
-  if (cssAdded || typeof document === 'undefined') return;
-  cssAdded = true;
-  const href = new URL('../../css/w7.css', import.meta.url).href;
-  if (document.querySelector(`link[href="${href}"]`)) return;
-  document.head.append(h('link', { rel: 'stylesheet', href }));
-}
+// the styles are css/lanes/w7.css, linked by index.html
+export function ensureCss() {}
 
 // ------------------------------------------------------------------ formatting
 

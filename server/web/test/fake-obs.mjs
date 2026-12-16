@@ -3,6 +3,23 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Plugins: every test/fake/*.mjs is loaded, so each lane keeps its mock requests in its own file (no shared edits).
+// A plugin's default export is a function (api) → { state?, requests?, vendor?, helpers? }, or that object itself.
+//   api = { state, emit(eventType, data), vendorEvent(eventType, data), calls }
+//   state:    defaults merged into the shared state (keys already there are kept)
+//   requests: { RequestType: (requestData, api) => responseData }   (throw [code, comment] to fail)
+//   vendor:   { CtdVendorRequest: (requestData, api) => responseData }
+//   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
+const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
+const plugins = [];
+for (const file of readdirSync(fakeDir).filter((f) => f.endsWith('.mjs')).sort()) {
+  const mod = await import(pathToFileURL(join(fakeDir, file)).href);
+  plugins.push({ name: file.replace(/\.mjs$/, ''), make: mod.default });
+}
 
 // a 2×2 grey JPEG
 const JPEG =
@@ -69,19 +86,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       { transitionName: 'Cut', transitionKind: 'cut_transition', transitionFixed: true, transitionConfigurable: false },
       { transitionName: 'Fade', transitionKind: 'fade_transition', transitionFixed: false, transitionConfigurable: true },
     ],
-    tbar: 0,
     replay: false,
-    // set false to play an older server without the CTD vendor requests W7 needs
-    vendorLog: true,
-    vendorTransitions: true,
-    log: [
-      '12:00:01.000: CTD OBS 33.0.1 (linux)',
-      '12:00:01.100: [ctd] relay link: connected to 203.0.113.9:30080',
-      '12:00:02.000: warning: Encoder buffer is filling up',
-      '12:00:03.000: rtmp_custom: connecting to rtmp://live.example.invalid/app/live_123456789_abcdefghijklmnopqrstuvwx',
-      '12:00:04.000: error: Failed to open the capture device',
-      '12:00:05.000: [ctd] pairing token=ZXhhbXBsZXRva2Vu1234567890abcdef ok',
-    ],
     outputs: [
       { outputName: 'adv_stream', outputKind: 'rtmp_output', outputWidth: 1920, outputHeight: 1080, outputActive: false },
       { outputName: 'adv_file_output', outputKind: 'ffmpeg_muxer', outputWidth: 1920, outputHeight: 1080, outputActive: false },
@@ -176,7 +181,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   };
   const w4 = {
     GetCapabilities: () => ok({
-      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs'].map((name) => ({ name })),
+      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs', ...(st.extraRequests ? st.extraRequests() : [])].map((name) => ({ name })),
       hooks: { sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
     }),
     GetKinds: (d) => (d.target === 'encoder'
@@ -353,35 +358,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       st.sync.nudgeMs = d.nudgeMs;
       return { ok: true };
     },
-    GetCtdCapabilities: () => ({
-      requests: [
-        ...(st.vendorLog ? ['GetCurrentLog'] : []),
-        ...(st.vendorTransitions ? ['CreateTransition', 'RemoveTransition', 'RenameTransition'] : []),
-      ],
-    }),
-    GetCurrentLog: (d) => {
-      if (!st.vendorLog) throw [100, 'No such vendor request'];
-      if (d.sinceOffset !== undefined) {
-        return { lines: st.log.slice(d.sinceOffset), offset: st.log.length };
-      }
-      return { lines: st.log.slice(-(d.tail || 500)), offset: st.log.length };
-    },
-    CreateTransition: (d) => {
-      if (st.transitions.some((t) => t.transitionName === d.transitionName)) return { ok: false, error: 'name taken' };
-      st.transitions.push({ transitionName: d.transitionName, transitionKind: d.transitionKind, transitionFixed: d.transitionKind === 'cut_transition', transitionConfigurable: true });
-      return { ok: true };
-    },
-    RemoveTransition: (d) => {
-      st.transitions = st.transitions.filter((t) => t.transitionName !== d.transitionName);
-      if (st.transition === d.transitionName) st.transition = st.transitions[0].transitionName;
-      return { ok: true };
-    },
-    RenameTransition: (d) => {
-      const t = st.transitions.find((x) => x.transitionName === d.transitionName);
-      t.transitionName = d.newTransitionName;
-      if (st.transition === d.transitionName) st.transition = d.newTransitionName;
-      return { ok: true };
-    },
     GetProgramScenes: () => ({
       scenes: [
         { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [], streaming: st.streaming,
@@ -401,18 +377,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       cpuUsage: 12.5, memoryUsage: 812, availableDiskSpace: 52000, activeFps: 29.97, averageFrameRenderTime: 2.4,
       renderSkippedFrames: 3, renderTotalFrames: 1000, outputSkippedFrames: 1, outputTotalFrames: 1000,
     }),
-    StartReplayBuffer: () => {
-      st.replay = true;
-      emit('ReplayBufferStateChanged', { outputActive: true });
-    },
-    StopReplayBuffer: () => {
-      st.replay = false;
-      emit('ReplayBufferStateChanged', { outputActive: false });
-    },
-    SaveReplayBuffer: () => {
-      if (!st.replay) throw [501, 'The replay buffer is not active'];
-      emit('ReplayBufferSaved', { savedReplayPath: '/recordings/replay.mkv' });
-    },
     GetStudioModeEnabled: () => ({ studioModeEnabled: st.studio }),
     GetVideoSettings: () => ({
       baseWidth: st.canvas.width, baseHeight: st.canvas.height, outputWidth: st.canvas.width, outputHeight: st.canvas.height,
@@ -490,7 +454,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       currentSceneTransitionName: st.transition,
       transitions: st.transitions.map((t) => ({ ...t })),
     }),
-    GetTransitionKindList: () => ({ transitionKinds: ['cut_transition', 'fade_transition', 'swipe_transition', 'slide_transition'] }),
     GetCurrentSceneTransition: () => {
       const t = st.transitions.find((x) => x.transitionName === st.transition);
       return { transitionName: st.transition, transitionKind: t.transitionKind, transitionFixed: t.transitionFixed, transitionDuration: st.duration };
@@ -503,27 +466,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     SetCurrentSceneTransitionDuration: (d) => {
       st.duration = d.transitionDuration;
       emit('CurrentSceneTransitionDurationChanged', { transitionDuration: d.transitionDuration });
-    },
-    SetTBarPosition: (d) => {
-      if (!st.studio) throw [506, 'Studio mode is not active'];
-      st.tbar = d.position;
-    },
-    ReleaseTBar: () => {
-      if (!st.studio) throw [506, 'Studio mode is not active'];
-      if (st.tbar >= 0.98) handlers.TriggerStudioModeTransition();
-      st.tbar = st.tbar >= 0.98 ? 0 : st.tbar;
-    },
-    CreateScene: (d) => {
-      if (st.scenes.includes(d.sceneName)) throw [601, 'A scene with that name already exists'];
-      st.scenes.push(d.sceneName);
-      st.items[d.sceneName] = [];
-      emit('SceneCreated', { sceneName: d.sceneName });
-    },
-    CreateSceneItem: (d) => {
-      const list = st.items[d.sceneName];
-      const sceneItemId = list.length + 1;
-      list.push({ sceneItemId, sourceName: d.sourceName, sceneItemEnabled: d.sceneItemEnabled !== false, sceneItemLocked: false, sceneItemIndex: list.length, sceneItemTransform: makeTransform({}) });
-      return { sceneItemId };
     },
     GetSourceScreenshot: () => ({ imageData: JPEG }),
     GetStreamStatus: () => {
@@ -668,6 +610,20 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     },
   };
 
+  // plugins (test/fake/*.mjs)
+  const api = { state: st, emit, vendorEvent, calls };
+  const loaded = {};
+  for (const { name, make } of plugins) {
+    const p = (typeof make === 'function' ? make(api) : make) || {};
+    for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
+    for (const [type, fn] of Object.entries(p.requests || {})) {
+      if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
+      handlers[type] = (d) => fn(d, api);
+    }
+    for (const [type, fn] of Object.entries(p.vendor || {})) vendor[type] = (d) => fn(d, api);
+    loaded[name] = p.helpers || {};
+  }
+
   wss.on('connection', (ws) => {
     const salt = randomBytes(16).toString('base64');
     const challenge = randomBytes(16).toString('base64');
@@ -713,6 +669,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   });
 
   return {
+    plugins: loaded,
     state: st,
     calls,
     batches,

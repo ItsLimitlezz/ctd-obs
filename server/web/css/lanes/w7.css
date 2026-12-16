@@ -1,3 +1,4 @@
+/* Lane W7: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs. Linked by index.html; reads css/tokens.css only. */
 /* Lane W7: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs. Reads css/tokens.css only: no hex, no font-family. */
 .w7 {
   --w7-ink: var(--text);
