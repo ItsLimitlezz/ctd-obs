@@ -1,6 +1,8 @@
 // Lane W2: filters for the fake obs-websocket. obs-websocket 5's filter requests and events, plus the CTD plugin's
-// GetKinds / GetSourceCaps (W5) so the page can sort kinds into OBS's two lists. fake.plugins['w2-filters'].plugin(false)
-// answers those two as an older plugin would (no such request), to test the page's fallback.
+// GetSourceCaps (W5), which says whether a source has sound, a picture, async video. fake.plugins['w2-filters'].plugin(false)
+// answers it as an older plugin would (no such request), to test the page's fallback.
+// GetKinds stays the base fake's (W4 probes it with target 'encoder'): for filters it answers an empty list, so the
+// page sorts kinds with its own table, as with a plugin that doesn't list filter kinds yet.
 
 // a 2×2 grey JPEG (the base fake's picture)
 const JPEG =
@@ -125,12 +127,6 @@ export default ({ state, emit }) => {
       },
     },
     vendor: {
-      GetKinds: (d) => {
-        if (!plugin) noRequest();
-        if (d.target !== 'filter') return { ok: false, error: 'only filters in this fake' };
-        return { ok: true, kinds: Object.entries(KINDS).filter(([, k]) => d.includeDeprecated || !k.deprecated)
-          .map(([kind, k]) => ({ kind, displayName: k.displayName, deprecated: !!k.deprecated, video: !!k.video, audio: !!k.audio, async: !!k.async })) };
-      },
       GetSourceCaps: (d) => {
         if (!plugin) noRequest();
         if ((state.scenes || []).includes(d.sourceName)) {
