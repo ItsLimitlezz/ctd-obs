@@ -2,7 +2,7 @@
 // (as in OBS). Editing (lane W1): add, rename, duplicate, remove (confirmed; never the Program scene), reorder
 // (drag, buttons, Alt+↑/↓, menu; needs the CTD plugin), per-scene transition override, list or grid view.
 
-import { promptName, subMenu, uniqueName, capabilities, vendorCall, NEEDS_PLUGIN } from './scene-tools.js';
+import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModule, NEEDS_PLUGIN } from './scene-tools.js';
 
 const VIEW_KEY = 'ctd-obs-web.scenes.view';
 
@@ -12,9 +12,12 @@ export const panel = {
   icon: 'scenes',
   area: 'dock',
   order: 10,
-  mount(el, { obs, store, ui, t }) {
+  mount(el, ctx) {
+    const { obs, store, ui, t } = ctx;
     const { h } = ui;
     let caps = {};
+    let filtersMod = null;
+    optionalModule('./filters.js').then((m) => (filtersMod = m));
     const names = () => (store.get('scenes') || []).map((s) => s.sceneName);
     // the scene the dock has selected: Preview in Studio Mode, Program otherwise
     const selected = () => (store.get('studio') && store.get('preview') ? store.get('preview') : store.get('program'));
@@ -85,8 +88,8 @@ export const panel = {
       const order = names();
       const from = order.indexOf(name);
       if (!caps.sceneOrder || from < 0 || to < 0 || to >= order.length || to === from) return;
-      order.splice(to, 0, ...order.splice(from, 1));
-      ui.attempt(() => vendorCall(obs, 'SetSceneOrder', { scenes: order }), t('Reorder scenes'));
+      // W5's SetSceneIndex: index 0 is the top, as the dock shows it
+      ui.attempt(() => vendorCall(obs, 'SetSceneIndex', { sceneName: name, index: to }), t('Reorder scenes'));
     }
 
     async function transitionOverride(name) {
@@ -154,9 +157,11 @@ export const panel = {
         { label: t('Remove…'), icon: 'trash', danger: true, onselect: () => removeScene(name) },
         '-',
         caps.sceneOrder
-          ? subMenu(ui, t('Order'), order, rowOf(name))
+          ? subMenu(ui, t('Order'), order, rowOf(name), {}, { label: t('Scene actions'), items: () => sceneMenu(s) })
           : { label: `${t('Order')} (${t(NEEDS_PLUGIN)})`, disabled: true },
         { label: t('Transition override…'), icon: 'transition', onselect: () => transitionOverride(name) },
+        // W2: Filters / Copy Filters / Paste Filters for the scene, once filters.js has landed
+        ...(filtersMod && filtersMod.filterMenuItems ? ['-', ...filtersMod.filterMenuItems(ctx, { sourceName: name, sourceType: 'scene' })] : []),
       ];
     }
 

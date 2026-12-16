@@ -54,25 +54,37 @@ export function promptName(ui, t, { title, label, value = '', action, validate }
   });
 }
 
-// a menu item that opens a second menu at the same place (W0's menus are one level)
-export function subMenu(ui, label, items, anchor, extra = {}) {
+// a menu item that opens a second menu in place of the first (W0's menus are one level). The submenu starts with
+// "‹ <parent>", so a phone drills down and back instead of stacking menus.
+export function subMenu(ui, label, items, anchor, extra = {}, parent = null) {
   return {
     label: `${label} ▸`,
     ...extra,
     onselect: () => {
       const r = anchor.getBoundingClientRect();
-      const x = Math.min(r.left + 48, window.innerWidth - 8);
-      const y = Math.max(8, Math.min(r.top + 8, window.innerHeight - 8));
-      ui.openMenu(items.filter(Boolean), { x, y, back: anchor, label });
+      const at = { x: Math.min(r.left + 48, window.innerWidth - 8), y: Math.max(8, Math.min(r.top + 8, window.innerHeight - 8)) };
+      const back = parent ? [{ label: `‹ ${parent.label}`, onselect: () => ui.openMenu(parent.items().filter(Boolean), { ...at, back: anchor, label: parent.label }) }, '-'] : [];
+      ui.openMenu([...back, ...items.filter(Boolean)], { ...at, back: anchor, label });
     },
   };
 }
 
-// what this CTD plugin build can do beyond obs-websocket (asked once per connection)
+// what this CTD plugin build can do beyond obs-websocket (W5's GetCapabilities, asked once per connection):
+// sceneOrder (SetSceneIndex through CTD OBS's frontend hook), groups (CreateGroup/UngroupSceneItem),
+// options (Get/SetSceneItemOptions: scale filtering, blending method)
 const capsCache = new WeakMap();
 export function capabilities(obs) {
   if (!capsCache.has(obs)) {
-    capsCache.set(obs, obs.vendor('GetWebCapabilities').then((r) => r || {}, () => ({})));
+    capsCache.set(obs, obs.vendor('GetCapabilities').then((r) => {
+      const names = new Set(((r && r.requests) || []).map((x) => (typeof x === 'string' ? x : x.name)));
+      const hooks = (r && r.hooks) || {};
+      return {
+        sceneOrder: !!hooks.sceneReorder && names.has('SetSceneIndex'),
+        groups: names.has('CreateGroup') && names.has('UngroupSceneItem'),
+        options: names.has('SetSceneItemOptions'),
+        optionsList: names.has('GetSceneItemOptionsList'),
+      };
+    }, () => ({})));
   }
   return capsCache.get(obs);
 }

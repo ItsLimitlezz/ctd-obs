@@ -3,7 +3,7 @@
 // Sections that OBS locks while live (Stream while streaming; Output, Video, Advanced while any output is on) are
 // read-only then, with the reason shown.
 
-import { h, ensureCss, useShellUi, notify, dialog, watchLive, liveWords, isSupervised, listen } from './settings-kit.js';
+import { h, useShellUi, notify, dialog, watchLive, liveWords, isSupervised, listen } from './settings-kit.js';
 import { buildStream } from './settings-stream.js';
 import { buildOutput } from './settings-output.js';
 import { buildVideo, buildAdvanced } from './settings-video.js';
@@ -29,7 +29,6 @@ export const panel = {
   order: 10,
   drawerSize: 'wide',
   mount(el, ctx) {
-    ensureCss();
     useShellUi(ctx.ui);
     inst = createSettings(el, ctx);
   },

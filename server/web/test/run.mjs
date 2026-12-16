@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
-import { settingsTests } from './settings.mjs';
 import { transformTests, TEST_PAGES } from './transform.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -284,6 +283,8 @@ async function fakeTests(browser) {
   check(await until(() => page.isVisible('#signin')), 'sign out');
   check((await page.evaluate(() => sessionStorage.length)) === 0, 'sign out forgets the password');
 
+  await runSuites(browser, base, fake, asked);
+
   // phone
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.goto(base);
@@ -313,6 +314,38 @@ async function fakeTests(browser) {
   await transformTests(browser, { base, fake, check, until, sleep, webRoot });
   fake.close();
   server.close();
+}
+
+// lane suites: every test/suites/*.mjs, each with a fresh signed-in page (see suites/README.md)
+async function runSuites(browser, base, fake, asked) {
+  const dir = join(webRoot, 'test', 'suites');
+  const { readdirSync } = await import('node:fs');
+  const { pathToFileURL } = await import('node:url');
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mjs')).sort()) {
+    const pages = [];
+    const errors = [];
+    const open = async (viewport, extra = {}) => {
+      const p = await browser.newPage({ viewport, ...extra });
+      p.on('pageerror', (e) => errors.push(e.message));
+      pages.push(p);
+      await p.goto(base);
+      await signIn(p, 'test-pass');
+      await until(() => p.isVisible('#app'));
+      return p;
+    };
+    try {
+      const run = (await import(pathToFileURL(join(dir, file)).href)).default;
+      const page = await open({ width: 1440, height: 900 });
+      await run({
+        page, fake, check, until, sleep, answer, openNav, asked, base, browser,
+        phone: () => open({ width: 390, height: 844 }, { isMobile: true, hasTouch: true }),
+      });
+    } catch (err) {
+      check(false, `suite ${file}: ${err.stack || err}`);
+    }
+    check(errors.length === 0, `suite ${file}: no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
+    for (const p of pages) await p.close().catch(() => {});
+  }
 }
 
 // the shell and the design system: shortcuts, context menus, drag-reorder, splitters, batch, a11y basics
@@ -345,7 +378,7 @@ async function shellTests(page, fake, asked) {
   await page.click('#sources li[data-source="Lower third"]', { button: 'right' });
   check(await until(() => page.isVisible('.menu[role=menu]')), 'right-click opens the source menu');
   check(await page.evaluate(() => document.activeElement.classList.contains('menu-item')), 'the menu has focus');
-  await page.click('.menu .menu-item:has-text("Order ▸")'); // OBS's Order submenu
+  await page.click('.menu .menu-item:has-text("Order ▸")'); // OBS's Order submenu (lane W1)
   await page.click('.menu .menu-item:has-text("Move Down")');
   check(await until(async () => (await page.$$eval('#sources li .name', (e) => e.map((x) => x.textContent)))[0] === 'CTD cam A'),
     'Move Down reorders the sources');
@@ -640,9 +673,6 @@ try {
   else {
     await fakeTests(browser);
     await supervisedTests(browser);
-    await settingsTests(browser, { check, until });
-    const { w1Tests } = await import('./w1.test.mjs'); // lane W1: Scenes and Sources editing
-    await w1Tests(browser, { check, until, sleep, serve, webRoot, createFakeObs });
   }
 } catch (err) {
   failures++;

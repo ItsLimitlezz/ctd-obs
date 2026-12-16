@@ -26,6 +26,7 @@ const BLEND_MODES = [
   ['OBS_BLEND_NORMAL', 'Normal'], ['OBS_BLEND_ADDITIVE', 'Additive'], ['OBS_BLEND_SUBTRACT', 'Subtract'],
   ['OBS_BLEND_SCREEN', 'Screen'], ['OBS_BLEND_MULTIPLY', 'Multiply'], ['OBS_BLEND_LIGHTEN', 'Lighten'], ['OBS_BLEND_DARKEN', 'Darken'],
 ];
+const BLEND_METHODS = [['default', 'Default'], ['srgb_off', 'SRGB off']];
 const SCALE_FILTERS = [['disable', 'Disable'], ['point', 'Point'], ['bicubic', 'Bicubic'], ['bilinear', 'Bilinear'], ['lanczos', 'Lanczos'], ['area', 'Area']];
 const isScene = (i) => i.sourceType === 'OBS_SOURCE_TYPE_SCENE' && !i.isGroup;
 const isInput = (i) => !i.isGroup && !isScene(i);
@@ -51,6 +52,12 @@ export const panel = {
     let selection = []; // keys of the selected rows
     const mods = { props: null, filters: null, transform: null };
     const key = (i) => `${i.parent}\u0000${i.sceneItemId}`;
+    const options = new Map(); // key -> W5's scene item options (scaleFilter, blendingMethod, …)
+    const opt = (i) => options.get(key(i)) || {};
+    const setOption = (i, change, what) => ui.attempt(async () => {
+      await vendorCall(obs, 'SetSceneItemOptions', { sceneName: i.parent, sceneItemId: i.sceneItemId, ...change });
+      options.set(key(i), { ...opt(i), ...change });
+    }, what);
 
     // ------------------------------------------------------------ actions
 
@@ -201,7 +208,8 @@ export const panel = {
       const groupName = await promptName(ui, t, { title: t('Group selected sources'), label: t('Group name'), value: uniqueName(t('Group'), names),
         action: t('Group'), validate: takenMsg(names) });
       if (!groupName) return;
-      const ok = await ui.attempt(() => vendorCall(obs, 'GroupSceneItems', { sceneName, sceneItemIds: picked.map((x) => x.sceneItemId), groupName }), t('Group'));
+      // W5's CreateGroup: ids as objects (obs-websocket drops plain numbers inside arrays on the way to a vendor)
+      const ok = await ui.attempt(() => vendorCall(obs, 'CreateGroup', { sceneName, groupName, sceneItemIds: picked.map((x) => ({ sceneItemId: x.sceneItemId })) }), t('Group'));
       if (ok) expanded.add(groupName);
       load();
     }
@@ -209,7 +217,7 @@ export const panel = {
       const names = await allSourceNames();
       const groupName = await promptName(ui, t, { title: t('Add group'), label: t('Group name'), value: uniqueName(t('Group'), names),
         action: t('Add'), validate: takenMsg(names) });
-      if (groupName) await ui.attempt(() => vendorCall(obs, 'GroupSceneItems', { sceneName, sceneItemIds: [], groupName }), t('Add group'));
+      if (groupName) await ui.attempt(() => vendorCall(obs, 'CreateGroup', { sceneName, groupName, sceneItemIds: [] }), t('Add group'));
       load();
     }
     async function ungroup(i) {
@@ -218,9 +226,8 @@ export const panel = {
       load();
     }
 
-    const openProperties = (i) => mods.props && mods.props.openSourceProperties && mods.props.openSourceProperties(ctx, i.sourceName);
-    const openFilters = (i) => mods.filters && mods.filters.openFilters
-      && mods.filters.openFilters(ctx, { sourceName: i.sourceName, sourceType: isInput(i) ? 'input' : 'scene' });
+    const propsFn = () => ui.openSourceProperties || (mods.props && mods.props.openSourceProperties) || null;
+    const openProperties = (i) => propsFn() && propsFn()(ctx, i.sourceName);
     const openTransform = (i) => mods.transform && mods.transform.openTransform && mods.transform.openTransform(ctx, i.parent, i.sceneItemId);
 
     // ------------------------------------------------------------ adding sources
@@ -307,7 +314,7 @@ export const panel = {
           } else if (!scene) {
             const inputName = nameInput.value.trim();
             created = await ui.attempt(() => obs.call('CreateInput', { sceneName: target, inputName, inputKind: kind, inputSettings: {}, sceneItemEnabled: enabled }), t('Add source'));
-            if (created && mods.props && mods.props.openSourceProperties) mods.props.openSourceProperties(ctx, inputName); // as OBS does
+            if (created && propsFn()) propsFn()(ctx, inputName); // as OBS does
           }
           await load();
           if (created) select({ parent: target, sceneItemId: created.sceneItemId });
@@ -360,6 +367,14 @@ export const panel = {
       const row = rowOf(i);
       const clip = store.get(CLIP);
       const multi = selection.length > 1;
+      const parent = { label: t('Source actions'), items: () => itemMenu(i) };
+      // W2's filterMenuItems (Filters, Copy Filters, Paste Filters) once filters.js has landed; W1's copy until then
+      const filterItems = mods.filters && mods.filters.filterMenuItems
+        ? mods.filters.filterMenuItems(ctx, { sourceName: i.sourceName, sourceType: isInput(i) ? 'input' : 'scene' })
+        : [
+          { label: t('Copy Filters'), onselect: () => copyFilters(i) },
+          { label: t('Paste Filters'), disabled: !hasFilterClip(), onselect: () => pasteFilters(i) },
+        ];
       const order = [
         { label: t('Move Up'), icon: 'up', disabled: at <= 0, onselect: () => moveTo(i, at - 1) },
         { label: t('Move Down'), icon: 'down', disabled: at >= last, onselect: () => moveTo(i, at + 1) },
@@ -370,7 +385,7 @@ export const panel = {
         ? mods.transform.transformMenuItems(ctx, i.parent, [i.sceneItemId]).map((x) => ({ label: x.label, disabled: x.disabled || (i.sceneItemLocked && x.id !== 'copy' && x.id !== 'edit'), onselect: x.run }))
         : null;
       return [
-        kinds ? subMenu(ui, t('Add'), addItems(kinds), row, { icon: 'plus' }) : { label: t('Add'), icon: 'plus', onselect: () => openAddMenu(row) },
+        kinds ? subMenu(ui, t('Add'), addItems(kinds), row, { icon: 'plus' }, parent) : { label: t('Add'), icon: 'plus', onselect: () => openAddMenu(row) },
         '-',
         { label: t('Copy'), onselect: () => copyItem(i) },
         { label: t('Paste (Reference)'), disabled: !clip, onselect: () => paste('reference') },
@@ -378,14 +393,13 @@ export const panel = {
         { label: t('Duplicate'), disabled: !!i.isGroup, onselect: () => duplicateItem(i) },
         { label: t('Add reference'), disabled: !!i.isGroup, onselect: () => referenceItem(i) },
         '-',
-        { label: t('Copy Filters'), onselect: () => copyFilters(i) },
-        { label: t('Paste Filters'), disabled: !hasFilterClip(), onselect: () => pasteFilters(i) },
+        ...filterItems.filter((x) => x.label !== t('Filters')),
         '-',
         { label: t('Rename…'), onselect: () => renameItem(i) },
         { label: t('Remove…'), icon: 'trash', danger: true, onselect: () => removeItem(i) },
         '-',
-        subMenu(ui, t('Order'), order, row),
-        transform ? subMenu(ui, t('Transform'), transform, row) : null,
+        subMenu(ui, t('Order'), order, row, {}, parent),
+        transform ? subMenu(ui, t('Transform'), transform, row, {}, parent) : null,
         '-',
         { label: t('Visible'), checked: !!i.sceneItemEnabled, onselect: () => setEnabled(i, !i.sceneItemEnabled) },
         { label: t('Lock'), checked: !!i.sceneItemLocked, onselect: () => setLocked(i, !i.sceneItemLocked) },
@@ -394,17 +408,20 @@ export const panel = {
           ? (caps.groups ? { label: multi ? t('Group selected items…') : t('Group…'), onselect: groupSelected } : { label: `${t('Group…')} (${t(NEEDS_PLUGIN)})`, disabled: true })
           : null,
         i.isGroup ? (caps.groups ? { label: t('Ungroup'), onselect: () => ungroup(i) } : { label: `${t('Ungroup')} (${t(NEEDS_PLUGIN)})`, disabled: true }) : null,
-        caps.scaleFilter
-          ? subMenu(ui, t('Scale filtering'), SCALE_FILTERS.map(([v, l]) => ({ label: t(l), checked: (i.scaleFilter || 'disable') === v,
-            onselect: () => ui.attempt(() => vendorCall(obs, 'SetSceneItemScaleFilter', { sceneName: i.parent, sceneItemId: i.sceneItemId, scaleFilter: v })
-              .then(() => (i.scaleFilter = v)), t('Scale filtering')) })), row)
+        caps.options
+          ? subMenu(ui, t('Scale filtering'), SCALE_FILTERS.map(([v, l]) => ({ label: t(l), checked: (opt(i).scaleFilter || 'disable') === v,
+            onselect: () => setOption(i, { scaleFilter: v }, t('Scale filtering')) })), row, {}, parent)
           : { label: `${t('Scale filtering')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        caps.options
+          ? subMenu(ui, t('Blending method'), BLEND_METHODS.map(([v, l]) => ({ label: t(l), checked: (opt(i).blendingMethod || 'default') === v,
+            onselect: () => setOption(i, { blendingMethod: v }, t('Blending method')) })), row, {}, parent)
+          : { label: `${t('Blending method')} (${t(NEEDS_PLUGIN)})`, disabled: true },
         subMenu(ui, t('Blending mode'), BLEND_MODES.map(([v, l]) => ({ label: t(l), checked: (i.sceneItemBlendMode || 'OBS_BLEND_NORMAL') === v,
           onselect: () => ui.attempt(() => obs.call('SetSceneItemBlendMode', { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemBlendMode: v })
-            .then(() => (i.sceneItemBlendMode = v)), t('Blending mode')) })), row),
+            .then(() => (i.sceneItemBlendMode = v)), t('Blending mode')) })), row, {}, parent),
         '-',
-        mods.filters && mods.filters.openFilters ? { label: t('Filters…'), icon: 'filters', onselect: () => openFilters(i) } : null,
-        isInput(i) && mods.props && mods.props.openSourceProperties ? { label: t('Properties…'), icon: 'settings', onselect: () => openProperties(i) } : null,
+        ...filterItems.filter((x) => x.label === t('Filters')),
+        isInput(i) && propsFn() ? { label: t('Properties…'), icon: 'settings', onselect: () => openProperties(i) } : null,
       ];
     }
 
@@ -437,9 +454,10 @@ export const panel = {
             else expanded.add(i.sourceName);
             load();
           } }) : null,
+        // the "Hidden" pill sits under the name, next to the type, so a narrow dock never squeezes the name away
         h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
-          h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind)))),
-        i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')),
+          h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind))),
+            i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')))),
         h('span', { class: 'row-actions' },
           ui.iconButton({ icon: i.sceneItemEnabled ? 'eye' : 'eye-off', class: `eye ${i.sceneItemEnabled ? 'on' : ''}`,
             label: i.sceneItemEnabled ? t('Hide {name}', { name: i.sourceName }) : t('Show {name}', { name: i.sourceName }),
@@ -516,7 +534,7 @@ export const panel = {
       const at = cur ? sib.indexOf(cur) : -1;
       addBtn.disabled = !sceneName;
       removeBtn.disabled = !cur;
-      propsBtn.hidden = !(mods.props && mods.props.openSourceProperties);
+      propsBtn.hidden = !propsFn();
       propsBtn.disabled = !cur || !isInput(cur);
       upBtn.disabled = !cur || at <= 0;
       downBtn.disabled = !cur || at < 0 || at >= sib.length - 1;
@@ -551,6 +569,13 @@ export const panel = {
         if (it.isGroup && expanded.has(it.sourceName)) rows.push(...await fetchItems(it.sourceName, true, 1).catch(() => []));
       }
       if (n !== seq) return;
+      if (caps.optionsList) {
+        for (const scene of new Set(rows.map((x) => x.parent))) {
+          const r = await obs.vendor('GetSceneItemOptionsList', { sceneName: scene }).catch(() => null);
+          for (const o of (r && (r.items || r.sceneItems || r.options)) || []) options.set(`${scene}\u0000${o.sceneItemId}`, o);
+        }
+      }
+      if (n !== seq) return;
       list.update(rows);
       const keys = new Set(rows.map(key));
       const kept = selection.filter((k) => keys.has(k));
@@ -567,7 +592,7 @@ export const panel = {
       load();
       capabilities(obs).then((c) => {
         caps = c || {};
-        paint();
+        load(); // options (scale filtering, blending method) come with the list once the plugin has them
       });
       loadKinds();
     });
