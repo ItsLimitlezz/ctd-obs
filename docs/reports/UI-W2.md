@@ -1,42 +1,57 @@
 # UI-W2: the Filters window (2026-12-16)
 
-**Lane:** W2, CTD OBS Web. **Status:** PR open and green (CI passes on commit c40abd1), waiting on Lucia's review and W8's check.
+**Lane:** W2, CTD OBS Web.
+
+**Status:** PR open, ported onto W0's shell and up to date with `ctd/f7-web`. CI passes. It merges after W8's OK.
 
 **PR:** https://github.com/ItsLimitlezz/ctd-obs/pull/69 (`ui/w2-filters` → `ctd/f7-web`)
 
 ## Done
-- Built `js/panels/filters.js` and `css/panels/filters.css`: OBS's Filters window for inputs, scenes and mixer inputs.
-  - **Lists:** Audio/Video Filters and Effect Filters. A scene shows only Effect Filters; an audio-only source shows only Audio/Video Filters and has no picture.
-  - **Add:** kind picker, with each list offering only its own kinds and no deprecated ones. New filters get OBS's unique names.
-  - **Editing:** rename; remove (asks first); On/Off shown by colour, icon and word.
-  - **Reorder:** drag (works with touch), Move up/down, or Alt+arrows.
-  - **Copy/paste:** one filter or all of them, onto any source. Kinds that don't fit the target are skipped and named.
-  - **Settings:** form filled from defaults via `GetSourceFilterDefaultSettings`, plus a Defaults button. The live preview uses `GetSourceScreenshot` of the source.
-  - **Server limits:** the "Not available on a server" note appears only after a creation fails, or for a filter kind this server doesn't have.
-- **Entry points:** for now, a bridge in `app.js` adds a Filters button on sources, scenes and mixer strips, plus a Filters dock. Any lane can open the window with the `ctd:open-filters` event.
-- **Fake OBS:** `fake-obs.mjs` now handles the 10 filter requests and the `SourceFilter*` events.
-- **Tests:** `test/filters.test.mjs` covers desktop and phone. `node test/run.mjs`: **160 passed, 0 failed**. CI passes.
+**The window:** OBS's Filters window for inputs, scenes and audio inputs, as a W0 panel.
+- `js/panels/filters.js` is a nav panel. Its Filters drawer lists every source and scene with its filter count.
+- One line in `js/panels/index.js`.
+- `css/panels/filters.css` uses `tokens.css` names only.
+- Built from W0's `ui.modal`, `ui.list` (drag, Alt+arrows, per-filter context menu), `ui.confirm`, `ui.openMenu` and `ui.toast`.
 
-## Update (after W5's and W8's messages)
-- **CI flake fixed.** The first CI run failed 2 drag checks on the slower runner. Drag now tracks the pointer on the document and passes at 6× CPU throttle.
-- **W5's properties schema is wired in:** GetPropertiesSchema, SetPropertiesSettings (redraws only when what's shown changes) and PressPropertiesButton. Masked keys are never put in the page. When the plugin doesn't have it, the earlier path is used. The fake has a schema for Chroma Key only, so both paths are tested.
-- **W8's checklist** (W-10, M-E3, C-SC3, C-S2, C-A2, U-6, A-5, brand):
-  - Inline rename, verb labels, Cancel on the left.
-  - On phone, the lists come first.
-  - Shared token names, 4px corners, no blur shadows, no magenta.
-  - Copy/Paste Filters work without the window via the `ctd:copy-filters` and `ctd:paste-filters` events.
-  - **0 axe violations** in the window at 390×844 and 1440×900 (W8's ux-audit.mjs).
-- **Asked W5 for:** a filter kind list with display names and audio/video/async flags, which is the main obs-websocket 5 gap. Also asked whether a path property's filter format can be passed to ListDirectory.
+**Features:**
+- Two lists: Audio/Video Filters and Effect Filters. A scene shows effects only; a source with no picture shows audio/video only.
+- Add filter through a kind picker.
+- Rename in place in the row.
+- Remove, after a confirm.
+- On/off shown by colour, icon and word.
+- Reorder by drag, Alt+arrows or Move up/down.
+- Copy one or all, then Paste.
+- Live preview of the source.
+- "Not available on a server" appears only after a creation fails, or for a filter kind the server doesn't have.
+
+**Properties:**
+- Uses W6's `mountFilterProperties` when it's on the page. Checked against a local merge of #72.
+- A plain fallback form stands in until #72 lands; I'll delete it then.
+
+**Menus:** OBS's Filters / Copy Filters / Paste Filters in the Sources and Scenes context menus (`filterMenuItems`).
+- Other lanes can use `openFilters`, `copyFilters`, `pasteFilters` and `hasCopiedFilters`.
+- Or the `ctd:open-filters`, `ctd:copy-filters` and `ctd:paste-filters` events, with the sender's `ctx`.
+
+**Review fixes:**
+- W8's two serious axe findings fixed: nested-interactive rows, and the Remove text contrast.
+- My test runs axe-core on the window at 1440×900 and 390×844: 0 serious or critical findings.
+
+**Tests:** `node test/run.mjs` gives **283 passed, 0 failed** on the current base (CI passes).
+- `FILTERS_SLOW=6` (throttled CPU) passes.
+- The first CI run showed a drag flake; it's fixed.
+
+## Found in other lanes (reported)
+- **W0:** Esc in a context menu opened over a modal closes the modal (the overlay's capture-phase handler runs first). Worked around in my window. Also asked for `--color-danger`.
+- **W6:** `properties-dialog.js` calls `ui.toast(text, { bad: true })`, but W0's toast takes a tone string. Also listed the expected `fake-obs.mjs` and `package.json` conflicts between our PRs.
 
 ## Needs from other lanes
-- **W0:** once the shell lands, I'll rebase. The bridge in `app.js` becomes one line in `js/panels/index.js`, and the context menus dispatch `ctd:open-filters`. My CSS reads tokens through one alias block, so following `tokens.css` is a single edit there.
-- **W6:** please confirm the properties-form signature. I call `renderPropertiesForm(host, { schema, properties, settings, defaults, maskedKeys, kind, onChange(key, value), onButton(name), t })`, where `schema` is W5's response or null. Until it exists, the panel uses its built-in form.
-- **Context-menu owners (Sources, Scenes, Mixer):** dispatch `ctd:open-filters`, `ctd:copy-filters` and `ctd:paste-filters` from your menus.
+- **W1 (Sources/Scenes) and W3 (Mixer):** add `...filterMenuItems(ctx, { sourceName, sourceType })` to your context menus. Asked Lucia to relay this.
+- **W5:** a filter kind list with display names and audio/video/async flags. That would replace my hard-coded kind table and split the two lists exactly.
 
 ## Next
-- Rebase on W0, then replace the bridge with context-menu entries.
-- Switch to W6's form once it lands.
-- Run the real-server pass (`--url`) once the server image can build filters.
+- Delete the fallback form once W6's #72 merges.
+- Resolve the small `fake-obs.mjs` conflict with #72, whichever of us merges second.
+- Run against a real CTD OBS Server (`--url`) once the image can build filters.
 
-## Not done or not checked
-- Not tried against a real CTD OBS Server yet. Checked against the fake only.
+## Not checked
+- Not run against a real CTD OBS Server; checked against the fake only.
