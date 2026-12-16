@@ -1,6 +1,6 @@
-// Lane W9: Edit Transform dialog and the preview editor, against fake-obs.mjs.
-// A test-only page (served by page.route, never shipped) mounts the editor on a program picture the way the shell does.
-// Called from run.mjs; also runs the geometry unit tests (geometry.test.mjs).
+// Lane W9's suite (run by run.mjs): the Edit Transform dialog and the preview editor, against the fake obs-websocket
+// (test/fake/w9-transforms.mjs). A test-only page, written into a same-origin tab (never shipped), mounts the editor
+// on a program picture the way the shell does. Also runs the geometry unit tests (../geometry.test.mjs).
 
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const webRoot = join(here, '..', '..');
 
 const HARNESS = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -61,12 +62,9 @@ window.__ed = createPreviewEditor(ctx, img, { sceneName: scene });
 window.__ready = true;
 </script></body></html>`;
 
-// test-only pages run.mjs serves (never part of the page)
-export const TEST_PAGES = { '/__test/transform.html': HARNESS };
-
-export async function transformTests(browser, { base, fake, check, until, sleep, webRoot }) {
+export default async function ({ browser, base, fake, check, until, sleep }) {
   // geometry unit tests
-  const unit = spawnSync(process.execPath, ['--test', join(here, 'geometry.test.mjs')], { encoding: 'utf8' });
+  const unit = spawnSync(process.execPath, ['--test', join(here, '..', 'geometry.test.mjs')], { encoding: 'utf8' });
   const passed = /# pass (\d+)/.exec(unit.stdout)?.[1];
   check(unit.status === 0, `geometry unit tests (${passed ?? '?'} passed)${unit.status ? `\n${unit.stdout}${unit.stderr}` : ''}`);
 
@@ -76,17 +74,18 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   const near = (a, b, eps) => Math.abs(a - b) <= eps;
 
   async function open(page, scene = 'Camera 1') {
-    await page.goto(`${base}__test/transform.html?scene=${encodeURIComponent(scene)}`);
+    // a same-origin URL (a 404 is fine), then the harness written into it, so /ws and the modules are same-origin
+    await page.goto(`${base}__w9-harness?scene=${encodeURIComponent(scene)}`);
+    await page.setContent(HARNESS);
     await until(() => page.evaluate(() => window.__ready === true), 8000);
     await until(() => page.evaluate(() => window.__ed.state.items.length > 0));
   }
 
   fake.state.program = 'Camera 1';
   fake.state.studio = false;
-  // the page tests hid, locked and reordered the lower third: put the scene back as fake-obs starts it
-  fake.state.items['Camera 1'].sort((a, b) => a.sceneItemId - b.sceneItemId).forEach((i, n) => {
-    Object.assign(i, { sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: n });
-  });
+  // the page tests hid, locked, reordered and moved things: put the scene back as the fake starts it
+  fake.plugins['w9-transforms'].resetScene('Camera 1');
+  fake.plugins['w9-transforms'].resetScene('Camera 2');
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -360,4 +359,8 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   }
   check(perr.length === 0, `transform phone: no page errors${perr.length ? `: ${perr.join('; ')}` : ''}`);
   await phone.close();
+  // leave the fake as the other suites expect it
+  fake.state.program = 'Camera 1';
+  fake.plugins['w9-transforms'].resetScene('Camera 1');
+  fake.plugins['w9-transforms'].resetScene('Camera 2');
 }

@@ -320,17 +320,25 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     status.classList.toggle('pe-warn', isLive);
     overlay.dataset.editable = String(canEdit);
     overlay.dataset.selected = [...st.selected].join(',');
+    // prose in the body font; position and size in --font-num (.pe-num)
     let text;
+    let nums = '';
     if (!st.scene) text = '';
     else if (isLive && !st.editLive) text = T('On Program: read-only. Turn on Edit live to change the show.');
     else if (!sel.length) text = isLive ? T('Editing the live picture.') : T('Click a source to select it.');
     else if (sel.length === 1) {
       const t = sel[0].transform;
       const b = t ? g.aabb(t) : null;
-      text = `${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}` +
-        (b ? ` · ${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}` : '');
+      text = `${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}`;
+      if (b) nums = `${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}`;
     } else text = `${sel.length} ${T('sources selected')}`;
-    status.textContent = text;
+    status.replaceChildren(document.createTextNode(text));
+    if (nums) {
+      const n = document.createElement('span');
+      n.className = 'pe-num';
+      n.textContent = nums;
+      status.append(document.createTextNode(' · '), n);
+    }
     draw();
   }
 
