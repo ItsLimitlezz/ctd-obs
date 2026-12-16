@@ -489,6 +489,8 @@ public:
 	int GetProfileStreamKeyintSec() const;
 	bool HasCtdRelayOutput(bool enabled_only) const;
 	bool UseProfileStreamEncoder(std::string &error);
+	// CTD: ctd_vertical_set_video (Relay Pro Max's fresh supervised profile): canvas size, refused while an output runs
+	bool CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error);
 	void KeepCtdKeyint();
 	inline obs_output_t *GetRecordOutput() const { return obs_output_get_ref(recordOutput); }
 	void UpdateMulti();
