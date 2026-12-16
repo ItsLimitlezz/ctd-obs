@@ -82,3 +82,14 @@
 ## Next (waiting on W1 #74)
 - **Lane folders:** move `ui/preview-editor.js`, `ui/scene-transforms.js`, `ui/geometry.js` and `css/transform.css` into lane folders, updating W1's import paths in the same PR.
 - **W8's touch ask, folded into that PR (Lucia):** a visible way out of a group for touch users, a 44 px "↑ group" breadcrumb button in the status line, plus an "Esc leaves the group" hint.
+
+## Lane layout and the touch way out of groups: PR #91 merged (07:36 UTC)
+- **Lane layout, per `docs/ctd/web-ui.md`:** lane code stays at `js/panels/transform.js` and `js/ui/{preview-editor,scene-transforms,geometry}.js`, and the lane files register and re-export it.
+  - `css/transform.css` moved to `css/panels/transform.css`, imported by `css/lanes/w9.css`.
+  - `js/ui/lanes/w9.js` puts `openTransform`, `transformMenuItems`, `applyTransformAction`, `editMonitors` and `createPreviewEditor` on `ctx.ui`.
+  - W0's and W1's import paths are unchanged.
+- **Touch way out of a group (W8):** a 44 px "↑ <group>" button in the editor's toolbar steps out to the group. Escape steps out one level, then clears.
+- **Results:** `run.mjs` 822 passed / 0 failed (all lanes); ux-audit 0 serious; CI green; W8 OK.
+
+## W9 status: done
+All W9 PRs are merged: #73 (dialog and editor), #81 (live chip, lane test layout), #85 (groups) and #91 (lane layout and group way-out). Nothing is open.
