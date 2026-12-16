@@ -39,7 +39,7 @@ Under Relay's `/obs/`, CTD OBS Web **follows Relay Pro**:
 - Relay's tokens and fonts: Space Mono body text, Chakra Petch headings.
 - **Relay Pro's header and menu**, read from `GET /api/pro/shell` (the Studio's `pro-shell.js` pattern; the answer is treated as untrusted, and the page falls back to its own header).
 
-Standalone CTD OBS Web keeps its own look. **Built in ctd-obs #96 (W8 OK at e47383e)**: Relay header and menu, the right LIVE pill in Night and Paper, a fit at 1280 (asserted in tests), and under `/obs/` the copy "Send to Relay" / "Stop sending" with a **SENDING** chip. It's in the gallery under "CTD OBS inside Relay Pro Max".
+Standalone CTD OBS Web keeps its own look. **Built in ctd-obs #96 (W8 OK at e47383e)**: Relay header and menu, the right LIVE pill in Night and Paper, a fit at 1280 (asserted in tests), and under `/obs/` the copy "Send to Relay" / "Stop sending" with a **SENDING** chip. It's in the gallery under "CTD OBS inside Relay Pro Max". **ctd-obs #98 (merged, W8 OK at 159c6a1)** adds a warning before "Stop sending" while Relay is live, and shows the plugin's supervised state in the Outputs to Relay card: Sending (magenta), Starting/Reconnecting (amber), Error (red), Stopped/Not set up (neutral), each with a word and a reason line.
 
 W8 acceptance for that PR:
 - one header only;
