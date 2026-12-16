@@ -33,3 +33,16 @@
 ## Notes
 - A force-push after rebasing was refused, so `origin/ctd/f7-web` was merged into the branch instead. The tree is the same as the rebase, and it was tested.
 - The dialog is a native `<dialog>` styled with W0 tokens. It can move to `ui.modal` once W0 is merged, if Lucia or W8 want it to match exactly.
+
+## Update: rebased on W0's shell
+- Merged `ui/w0-shell` (PR #71) into the branch, as W0 asked all lanes to do.
+- Styling:
+  - `css/transform.css` uses W0's token names only (no hex colours, no font names).
+  - Edit transform opens in `ui.modal`.
+  - Snap, Edit live and Crop to bounding box use W0's switches.
+  - The box and handles take their colours from `--danger` and `--accent`.
+- Done myself, so these are no longer asks for W0: `panels/program.js` now mounts `editMonitors()`, and `core/obsws.js` subscribes to SceneItemTransformChanged.
+- Results:
+  - `run.mjs`: 184 passed, 0 failed.
+  - `ux-audit.mjs --strict`: 0 serious or critical issues. The one minor finding was already there before my changes.
+- Still waiting on W1 to add the Sources menu items (`transformMenuItems`) and to set the shared selection when a row is selected.
