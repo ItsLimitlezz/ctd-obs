@@ -19,4 +19,7 @@ export default ({ state, emit }) => ({
 });
 ```
 
+A plugin can also announce CTD vendor requests and hooks in the plugin's `GetCapabilities` answer:
+`capabilities: { requests: ['SetSceneIndex'], hooks: { sceneReorder: true } }` (a hook can be `() => bool`).
+
 A handler throws `[code, comment]` to fail, like OBS. Shared state is `fake.state`; every call is in `fake.calls`.

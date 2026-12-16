@@ -9,7 +9,8 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   // other suites share this fake: start from a quiet show
   Object.assign(fake.state, { streaming: false, recording: false, paused: false, replay: false, studio: false, program: 'Camera 1', preview: 'Camera 1',
-    transition: 'Fade', duration: 300, vendorLog: true, vendorTransitions: true, dropped: undefined, congestion: 0, tbar: 0, verticalStream: 'stopped' });
+    transition: 'Fade', duration: 300, dropped: undefined, congestion: 0, tbar: 0, verticalStream: 'stopped' });
+  fake.plugins['w7-controls'].older(false);
   await page.reload();
   await page.waitForSelector('#app:not([hidden])').catch(() => {});
   await until(() => page.isVisible('.w7-controls'));
@@ -308,8 +309,7 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   await page.keyboard.press('Escape');
 
   // ============================================================ older server: nothing broken is shown
-  fake.state.vendorLog = false;
-  fake.state.vendorTransitions = false;
+  fake.plugins['w7-controls'].older(true);
   const old = await phone();
   await old.click('.tabbar-item[data-view=more]');
   await old.locator('[data-nav=logs]:visible').first().click();
@@ -321,8 +321,7 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   check(await old.$eval('#stream-btn', (b) => b.offsetWidth > 0 || true), 'old server: controls still work');
 
   // ============================================================ phone
-  fake.state.vendorLog = true;
-  fake.state.vendorTransitions = true;
+  fake.plugins['w7-controls'].older(false);
   fake.state.studio = true;
   const ph = await phone();
   check(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone: no sideways scroll');

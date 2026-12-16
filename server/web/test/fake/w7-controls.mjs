@@ -1,19 +1,18 @@
 // Lane W7's mock requests: Controls, Scene Transitions (add/rename/remove, T-bar), Studio Mode (duplicate scene), Logs.
 // Everything here is additive; the transition list's shape (kind, fixed, configurable) lives in fake-obs.mjs.
-// Flip state.vendorLog / state.vendorTransitions to false to play an older plugin that hasn't got those requests.
+// helpers.older(true) plays an older plugin that hasn't got those requests.
+
+const MINE = ['GetCurrentLog', 'CreateTransition', 'RemoveTransition', 'RenameTransition'];
 
 export default ({ state, emit }) => ({
+  // announced in the plugin's GetCapabilities; helpers.older(true) takes them away again (an older plugin)
+  capabilities: { requests: MINE },
   state: {
     tbar: 0,
     replay: false,
     lag: false, // helpers.lag(true): GetStats reports render and encode lag (core reports none)
     vendorLog: true,
     vendorTransitions: true,
-    // names W5's GetCapabilities adds to its list
-    extraRequests: () => [
-      ...(state.vendorLog ? ['GetCurrentLog'] : []),
-      ...(state.vendorTransitions ? ['CreateTransition', 'RemoveTransition', 'RenameTransition'] : []),
-    ],
     log: [
       '12:00:01.000: CTD OBS 33.0.1 (linux)',
       '12:00:01.100: [ctd] relay link: connected to 203.0.113.9:30080',
@@ -110,5 +109,17 @@ export default ({ state, emit }) => ({
       return { ok: true };
     },
   },
-  helpers: { lag: (on = true) => { state.lag = !!on; } },
+  helpers: {
+    lag: (on = true) => { state.lag = !!on; },
+    older: (on = true) => {
+      state.vendorLog = !on;
+      state.vendorTransitions = !on;
+      const list = state.capabilities.requests;
+      for (const name of MINE) {
+        const i = list.indexOf(name);
+        if (on && i >= 0) list.splice(i, 1);
+        if (!on && i < 0) list.push(name);
+      }
+    },
+  },
 });

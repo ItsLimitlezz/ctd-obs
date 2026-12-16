@@ -41,10 +41,16 @@ export default ({ state: st, emit }) => {
     'YouTube - RTMPS': [['Primary YouTube ingest server', 'rtmps://a.rtmps.youtube.com:443/live2'], ['Backup', 'rtmps://b.rtmps.youtube.com:443/live2?backup=1']],
   };
   const w4 = {
-    GetCapabilities: () => ok({
-      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs', ...(st.extraRequests ? st.extraRequests() : [])].map((name) => ({ name })),
-      hooks: { sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
-    }),
+    // other lanes add their names and hooks through their plugin's `capabilities` (state.capabilities, fake-obs.mjs)
+    GetCapabilities: () => {
+      const extra = st.capabilities || { requests: [], hooks: {} };
+      const hooks = Object.fromEntries(Object.entries(extra.hooks).map(([k, v]) => [k, typeof v === 'function' ? !!v() : !!v]));
+      return ok({
+        requests: [...new Set(['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs',
+          ...extra.requests])].map((name) => ({ name })),
+        hooks: { ...hooks, sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
+      });
+    },
     GetKinds: (d) => (d.target === 'encoder'
       ? ok({ kinds: [
         { kind: 'obs_x264', displayName: 'x264', deprecated: false, codec: 'h264', type: 'video' },
