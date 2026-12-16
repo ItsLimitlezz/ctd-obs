@@ -26,40 +26,41 @@ Lane W4 of the CTD OBS Web parity work. PR: **#70** `ui/w4-settings` → `ctd/f7
   - **Hotkeys**: "not on a server", pointing at `?`.
 - **Profiles / Scene Collections** (`profiles.js`, `collections.js`, shared `settings-namedlist.js`)
   - List, switch, new, and Remove profile (with a confirmation).
-  - Switching is blocked while live, with the reason. Profiles are blocked while any output is on; collections while streaming or recording.
-  - Rename, duplicate, import, export and Remove collection show only when the plugin lists them in `GetCapabilities`.
+  - Switching is blocked while anything is live, with the reason.
+  - Rename, duplicate, import and export show only when the plugin has them; rename and remove collection wait for CTD OBS's hooks. Every changing action is off while live.
 - **Tests**
-  - `server/web/test/settings.mjs`, run by `run.mjs`: 105 checks, 169 for the whole suite, all green.
+  - `server/web/test/settings.mjs`, run by `run.mjs`: 110 checks, 174 for the whole suite, all green.
   - axe-core WCAG 2.2 AA finds 0 serious or critical issues on every section, at phone and desktop sizes, and on the dialogs.
   - On a phone, every control is at least 44 px and there is no sideways scroll.
   - The suite also runs against an older plugin with no new vendor requests.
 
-## Vendor-request gaps for W5 (obs-websocket can't do these)
+## CTD plugin requests in use (W5, ctd-obs-plugin #81)
 
-The page hides each control until the plugin has the request, so nothing is broken either way. `fake-obs.mjs` implements them as proposed (switch off with `state.w4vendor = false`).
+The page detects the plugin with `GetKinds` and never probes a request that changes something. It uses:
+- `GetKinds {target: "encoder"}` for the encoder pickers;
+- `GetPropertiesSchema` and `SetPropertiesSettings {target: "encoder", outputName: "adv_stream" | "adv_file_output"}` for the Advanced encoders' settings, drawn by W6's form when it's present;
+- `RenameProfile`, `DuplicateProfile`, `ExportProfile` and `ImportProfile` (exported files keep the key masked);
+- `DuplicateSceneCollection`, `ExportSceneCollection` and `ImportSceneCollection`.
 
-| Request | Data → answer | For |
+`fake-obs.mjs` answers them as documented; turn them off with `state.w4vendor = false`.
+
+## Gaps still open for W5 (obs-websocket and the plugin can't do these yet)
+
+| Need | Why | Until then |
 |---|---|---|
-| `GetCapabilities` | → `{requests: [names]}` | lets the page show rename, remove and the other changing actions without probing them |
-| `GetEncoderList` | → `{encoders: [{id, name, codec, type: video\|audio}]}` | encoder pickers (GPU encoders only when present) |
-| `GetOutputEncoderSettings` | `{output: stream\|record}` → `{encoderId, settings}` | Advanced encoder settings (streamEncoder.json / recordEncoder.json) |
-| `SetOutputEncoderSettings` | `{output, encoderId, settings}` | same, refused while outputs are active |
-| `GetStreamServiceList` | → services.json names + servers | picking a named service (Twitch, YouTube…) by name |
-| `GetGlobalConfig` / `SetGlobalConfig` | `{items: [{section, name, value?}]}`, allowlist | BasicWindow/SwapScenesMode, SceneDuplicationMode, EditPropertiesMode (and later WarnBeforeStarting/StoppingStream if the desktop's prompts should follow) |
-| `RenameProfile` / `DuplicateProfile` | `{name, newName}` | Profiles |
-| `ExportProfile` / `ImportProfile` | `{name}` → `{fileName, mimeType, data(base64 zip)}` / `{name, fileName, data}` | Profiles |
-| `RemoveSceneCollection` | `{name}` | Collections (switch away first if current) |
-| `RenameSceneCollection` / `DuplicateSceneCollection` | `{name, newName}` | Collections |
-| `ExportSceneCollection` / `ImportSceneCollection` | as profiles, JSON | Collections |
-
-Also not on the page yet: the "Custom Output (FFmpeg)" recording type's settings, which get a plain note if a profile uses it. That needs a GetPropertiesSchema for the ffmpeg output, or the W6 form.
+| `GetGlobalConfig` / `SetGlobalConfig` `{items: [{section, name, value?}]}`, allowlisted (BasicWindow/SwapScenesMode, SceneDuplicationMode, EditPropertiesMode) | OBS's global Studio Mode options live in user.ini | rows hidden, with a note |
+| `GetStreamServiceList` (services.json names + servers) | pick Twitch or YouTube by name | use the RTMP address with Custom |
+| Reset outputs after an Output mode change (OBSBasic::ResetOutputs) | switching Simple ↔ Advanced with SetProfileParameter takes effect only when OBS rebuilds its outputs | a note asks the user to restart the server if the encoder settings don't appear |
+| Does `SetPropertiesSettings` on `adv_stream`'s encoder save `streamEncoder.json` / `recordEncoder.json`? | otherwise the change is lost at the next output reset or restart | asked W5 |
+| A signal that the scene collection hooks exist (e.g. in `GetKinds` or a version field) | so Rename and Remove collection can show only where they work | hidden |
+| Custom Output (FFmpeg) recording settings | the `ffmpeg_output` schema | a plain note if a profile uses it |
 
 ## Notes for other lanes
 
 - **W0**: register the three panels with one import line each in `js/panels/index.js`. Call `panel.beforeLeave()` before switching away from Settings; `ctx.ui.toast/confirm/closePanel` are used when present. The CSS uses the Part 3 token names (`--bg`, `--bg-elev`, `--accent`, `--border-control`, `--brand-gradient`, `--font-*`).
 - **W7**: read `ctd-obs-web.prefs` (`confirmStartStream`, `confirmStopRecord`, `studioDoubleClick`; `confirmStopStream` is always true) and listen for `window` `ctd:prefs`.
 - **W3**: your Audio settings save on change; Settings shows them as they are. If you add `dirty/apply/reset`, Settings can put them behind Apply.
-- **W6**: the encoder settings use built-in fields for x264, plus generic fields for other encoders. They can switch to your form, from `GetPropertiesSchema {kind: "encoder"}`, once it's merged.
+- **W6**: Settings › Output imports `../ui/properties-form.js` and calls `createPropertiesForm(obs, {target: "encoder", outputName}, {t, onChange, onError})`. It uses `dirty`, `revert()` (on Cancel), `settle()` (on Apply) and `destroy()`. Without the form, plain fields are drawn from the same schema.
 
 ## Not done / blocked
 
