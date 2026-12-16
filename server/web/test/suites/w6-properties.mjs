@@ -1,104 +1,49 @@
-// CTD OBS Web: Properties form and dialogs (lane W6), every property type, against the fake obs-websocket.
-//   node test/properties.mjs                       desktop and phone runs
-//   SHOTS=/some/dir node test/properties.mjs       also saves screenshots there
-// Exits non-zero if any check fails.
+// Lane W6: the Properties form and dialogs, every property type, on desktop (1440×900) and phone (390×844).
+// Run by ../run.mjs (see README.md) against the shared fake obs-websocket and its W6 plugin (../fake/w6-properties.mjs).
+// The forms are opened on the real page (its CSS and its CSP, so an inline style fails the run) with the W6 modules
+// imported into it; axe (WCAG 2.2 AA) runs on every dialog.
+//   SHOTS=/some/dir node run.mjs   also saves screenshots there
 
 import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { extname, join, normalize, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium, devices } from 'playwright';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { createFakeObs } from './fake-obs.mjs';
+import { devices } from 'playwright';
 
 const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
-
-const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
-let failures = 0;
-let passes = 0;
-function check(cond, what) {
-  if (cond) {
-    passes++;
-    console.log(`ok   ${what}`);
-  } else {
-    failures++;
-    console.log(`FAIL ${what}`);
-  }
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 4000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    try {
-      if (await fn()) return true;
-    } catch {
-      // not yet
-    }
-    await sleep(50);
-  }
-  return false;
-}
-
-// the shell's CSS and CSP, so a style attribute or an inline script would fail the run
-const HARNESS = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:">
-<title>W6 harness</title>
-<link rel="stylesheet" href="css/tokens.css"><link rel="stylesheet" href="css/base.css">
-<link rel="stylesheet" href="css/components.css"><link rel="stylesheet" href="css/properties-form.css"></head>
-<body><main id="panel"></main><div id="layers"></div><script type="module" src="__w6.js"></script></body></html>`;
-const HARNESS_JS = `
-import { ObsWs } from './js/core/obsws.js';
-import * as ui from './js/ui/index.js';
-import * as form from './js/ui/properties-form.js';
-import { panel } from './js/panels/source-properties.js';
-const obs = new ObsWs(new URL('ws', location.href).href);
-await obs.connect('test-pass');
-window.ctx = { obs, store: {}, ui, t: (s) => s };
-Object.assign(window, { ui, form, panel });
-window.open2 = (fn, ...a) => { window.result = undefined; ui[fn](window.ctx, ...a).then((r) => { window.result = r; }); };
-window.ready = true;
-`;
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
-function serve(fake) {
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x');
-    if (url.pathname === '/__w6.html') {
-      res.writeHead(200, { 'content-type': 'text/html' }).end(HARNESS);
-      return;
-    }
-    if (url.pathname === '/__w6.js') {
-      res.writeHead(200, { 'content-type': 'text/javascript' }).end(HARNESS_JS);
-      return;
-    }
-    const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
-    const file = join(webRoot, path === '/' ? 'index.html' : path);
-    if (!file.startsWith(webRoot) || file.includes(join(webRoot, 'test'))) {
-      res.writeHead(404).end();
-      return;
-    }
-    try {
-      res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(await readFile(file));
-    } catch {
-      res.writeHead(404).end();
-    }
+// The test harness: the real page (its CSS and CSP), with the W6 modules imported into it and their own connection.
+async function startHarness(page, base) {
+  await page.goto(base);
+  await page.evaluate(async () => {
+    const { ObsWs } = await import('./js/core/obsws.js');
+    const ui = await import('./js/ui/index.js');
+    const form = await import('./js/ui/properties-form.js');
+    const { panel } = await import('./js/panels/source-properties.js');
+    const obs = new ObsWs(new URL('ws', location.href).href);
+    await obs.connect('test-pass');
+    const host = document.createElement('section');
+    host.id = 'w6-panel';
+    document.body.append(host);
+    window.ctx = { obs, store: {}, ui, t: (s) => s };
+    Object.assign(window, { ui, form, panel });
+    window.open2 = (fn, ...a) => {
+      window.result = undefined;
+      ui[fn](window.ctx, ...a).then((r) => {
+        window.result = r;
+      });
+    };
+    window.ready = true;
   });
-  server.on('upgrade', (req, socket, head) => {
-    if (req.url === '/ws') fake.handleUpgrade(req, socket, head);
-    else socket.destroy();
-  });
-  return new Promise((r) => server.listen(0, '127.0.0.1', () => r(server)));
 }
 
 const D = '.pf-props'; // the open Properties dialog
 const row = (name) => `${D} [data-prop="${name}"]`;
 
-async function suite(browser, base, fake, label, contextOpts) {
+async function suite({ browser, base, fake, check, until, sleep }, label, contextOpts) {
+  const P = fake.plugins['w6-properties'];
   const context = await browser.newContext(contextOpts);
   const page = await context.newPage();
   const errors = [];
@@ -108,10 +53,10 @@ async function suite(browser, base, fake, label, contextOpts) {
     if (/Content Security Policy/i.test(m.text())) errors.push(`CSP: ${m.text()}`);
   });
   const phone = label === 'phone';
-  const t = (s) => `[${label}] ${s}`;
+  const t = (s) => `W6 [${label}] ${s}`;
   const sets = () => fake.calls.filter((c) => c.requestData.requestType === 'SetPropertiesSettings').map((c) => c.requestData.requestData);
   const lastSet = () => sets().at(-1);
-  const user = (key) => fake.props.user[key] || {};
+  const user = (key) => P.user[key] || {};
   const shot = async (name) => {
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${label}-${name}.png`) });
   };
@@ -136,8 +81,11 @@ async function suite(browser, base, fake, label, contextOpts) {
     return until(async () => (await page.$(D)) === null);
   };
 
-  await page.goto(`${base}__w6.html`);
-  await page.waitForFunction(() => window.ready === true);
+  try {
+    await startHarness(page, base);
+  } catch (err) {
+    throw new Error(`the W6 test page didn't start: ${err.message} ${errors.join(' | ')}`);
+  }
 
   // --- Media Source: bool, path, info warning, int sliders with suffix, list, visibility, Cancel reverts ---------------
   await open('openSourceProperties', 'Intro video');
@@ -194,7 +142,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(sets().length === b0, t('deferred: nothing sent before OK'));
   check(await page.isVisible(`${row('css')} textarea`), t('multiline text is a textarea'));
   await page.click(`${row('refreshnocache')} button`);
-  check(await until(() => fake.props.pressed.some((p) => p.property === 'refreshnocache')), t('button calls PressPropertiesButton'));
+  check(await until(() => P.pressed.some((p) => p.property === 'refreshnocache')), t('button calls PressPropertiesButton'));
   await page.click(`${row('is_local_file')} label`);
   check(await until(() => page.isVisible(`${row('no_file')} .pf-info-warning`)), t('warning appears for a local file with none chosen'));
   await page.click(`${row('local_file')} [data-role="browse"]`);
@@ -386,7 +334,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(() => user('filter:CTD cam A/Chroma Key').key_color_type === undefined), t('Chroma Key: reverted'));
 
   // --- x264 encoder: nested groups, rate control visibility --------------------------------------------------------------
-  await open('openEncoderProperties', { outputName: 'adv_stream' });
+  await open('openEncoderProperties', { outputName: 'w6_stream' });
   check(await page.isVisible(`${row('rate_group')} .pf-group-body [data-prop="bitrate"]`), t('x264: bitrate inside the Rate Control group'));
   await page.selectOption(`${row('rate_control')} select`, 'CRF');
   check(await until(() => page.isVisible(row('crf'))), t('x264: CRF shows the CRF slider'));
@@ -400,8 +348,8 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await closeWith('ok'), t('x264: OK'));
 
   // --- service: secrets masked, reveal through RevealStreamKey, URL button --------------------------------------------------
-  fake.props.user['service:'] = { key: 'live_secret_key_123', password: 'hunter2-secret' };
-  await open('openServiceProperties', {});
+  P.user['service:w6-rtmp'] = { key: 'live_secret_key_123', password: 'hunter2-secret' };
+  await open('openServiceProperties', { name: 'w6-rtmp' });
   check((await page.getAttribute(`${row('key')} input`, 'type')) === 'password', t('stream key masked'));
   check((await page.getAttribute(`${row('password')} input`, 'type')) === 'password', t('password masked'));
   check((await page.inputValue(`${row('key')} input`)) === '' && (await page.getAttribute(`${row('key')} input`, 'placeholder')).includes('Saved'), t('a saved key is never put in the page'));
@@ -426,11 +374,11 @@ async function suite(browser, base, fake, label, contextOpts) {
   await sleep(700);
   check(!sets().slice(s0).some((x) => 'key' in x.settings), t('a typed secret is not sent before OK'));
   check(await closeWith('cancel'), t('service: Cancel'));
-  check(fake.props.user['service:'].key === 'live_secret_key_123', t('the key survives a Cancel'));
-  await open('openServiceProperties', {});
+  check(P.user['service:w6-rtmp'].key === 'live_secret_key_123', t('the key survives a Cancel'));
+  await open('openServiceProperties', { name: 'w6-rtmp' });
   await page.fill(`${row('key')} input`, 'typed-new-key-456');
   check(await closeWith('ok'), t('service: OK'));
-  check(fake.props.user['service:'].key === 'typed-new-key-456' && lastSet().endEdit, t('OK sends the typed secret and ends the edit'));
+  check(P.user['service:w6-rtmp'].key === 'typed-new-key-456' && lastSet().endEdit, t('OK sends the typed secret and ends the edit'));
 
   // --- transitions -------------------------------------------------------------------------------------------------------------
   await open('openTransitionProperties', 'Slide');
@@ -443,7 +391,7 @@ async function suite(browser, base, fake, label, contextOpts) {
 
   // --- errors: a missing object shows a message, not a broken form -------------------------------------------------------------
   await page.evaluate(() => window.open2('openSourceProperties', 'Ghost'));
-  check(await until(async () => (await page.textContent(`${D} .modal-body`)).includes('No such source')), t('unknown source: error shown'));
+  check(await until(async () => (await page.textContent(`${D} .modal-body`)).includes("Couldn't load the properties")), t('unknown source: error shown'));
   check(await page.isDisabled(`${D} [data-action="ok"]`), t('unknown source: OK disabled'));
   await page.keyboard.press('Escape');
   await until(async () => (await page.$(D)) === null);
@@ -492,9 +440,9 @@ async function suite(browser, base, fake, label, contextOpts) {
   await closeWith('cancel');
 
   // --- the panel ------------------------------------------------------------------------------------------------------------------
-  await page.evaluate(() => window.panel.mount(document.getElementById('panel'), window.ctx));
-  check(await until(async () => (await page.$$('#panel .pf-source-row')).length === 3), t('panel lists the inputs'));
-  await page.click('#panel button[data-source="Mic"]');
+  await page.evaluate(() => window.panel.mount(document.getElementById('w6-panel'), window.ctx));
+  check(await until(async () => (await page.$$('#w6-panel .pf-source-row')).length === 3), t('panel lists the inputs'));
+  await page.click('#w6-panel button[data-source="Mic"]');
   await page.waitForSelector(`${D} .pf-form`);
   check(await page.isVisible(`${row('device_id')} select`), t('panel opens a source\'s Properties'));
   check(await until(async () => page.isHidden(`${D} .pf-preview`)), t('no picture for an audio source: preview hidden'));
@@ -504,23 +452,11 @@ async function suite(browser, base, fake, label, contextOpts) {
   await context.close();
 }
 
-const browser = await chromium.launch();
-const fake = createFakeObs({ password: 'test-pass' });
-const server = await serve(fake);
-const base = `http://127.0.0.1:${server.address().port}/`;
-try {
-  await suite(browser, base, fake, 'desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1, reducedMotion: 'reduce' });
-  // a fresh fake state for the phone run
-  for (const k of Object.keys(fake.props.user)) delete fake.props.user[k];
-  fake.props.pressed.length = 0;
-  await suite(browser, base, fake, 'phone', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
-} catch (err) {
-  failures++;
-  console.log(`FAIL ${err.stack || err}`);
-} finally {
-  await browser.close();
-  fake.close();
-  server.close();
+
+export default async function (api) {
+  const P = api.fake.plugins['w6-properties'];
+  P.reset();
+  await suite(api, 'desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1, reducedMotion: 'reduce' });
+  P.reset();
+  await suite(api, 'phone', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 }
-console.log(`\n${passes} passed, ${failures} failed`);
-process.exit(failures ? 1 : 0);

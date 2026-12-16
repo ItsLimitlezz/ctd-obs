@@ -1,5 +1,5 @@
-/* CTD OBS Web: Properties form, dialog and file picker (lane W6). Tokens only (css/tokens.css); the controls
-   themselves are the shell's components (css/components.css: .field, .input, .select, .toggle, .slider, .btn). */
+/* Lane W6's styles: the Properties form, its dialog and the file picker. Only W6 edits this file; index.html links it.
+   Tokens only (css/tokens.css); the controls themselves are the shell's components (css/components.css). */
 
 /* --- form ---------------------------------------------------------------------------------------------------------- */
 .pf-form { display: grid; gap: var(--space-4); }

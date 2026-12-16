@@ -14,9 +14,17 @@ export { statusPill, setPill, badge } from './badge.js';
 export { meter } from './meter.js';
 export { empty, skeleton } from './empty.js';
 export * as shortcuts from './shortcuts.js';
-export { propertiesForm, createPropertiesForm, propertiesApi } from './properties-form.js';
-export {
-  openPropertiesDialog, mountPropertiesForm, openSourceProperties, openFilterProperties, mountFilterProperties,
-  openTransitionProperties, openEncoderProperties, openServiceProperties, openOutputProperties,
-} from './properties-dialog.js';
-export { pickPath } from './file-picker.js';
+export { propertiesForm } from './properties-form.js';
+
+// lane additions (each lane edits only its own file)
+export * from './lanes/w0.js';
+export * from './lanes/w1.js';
+export * from './lanes/w2.js';
+export * from './lanes/w3.js';
+export * from './lanes/w4.js';
+export * from './lanes/w5.js';
+export * from './lanes/w6.js';
+export * from './lanes/w7.js';
+export * from './lanes/w8.js';
+export * from './lanes/w9.js';
+export * from './lanes/w10.js';

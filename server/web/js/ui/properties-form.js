@@ -4,7 +4,7 @@
 // re-renders from the schema that comes back, so visibility, enabled flags and list items follow the settings live.
 //
 // Uses the shell's component classes (css/components.css: field, input, select, toggle, slider, btn) and tokens only
-// (css/properties-form.css). Everything from the server is shown as text, never as HTML. No inline style attributes
+// (css/lanes/w6.css). Everything from the server is shown as text, never as HTML. No inline style attributes
 // (the page's CSP refuses them): styles are set through element.style.
 
 export const PROPERTY_TYPES = [
@@ -25,14 +25,14 @@ const COMMON_FONTS = [
 let formCount = 0;
 let stylesAdded = false;
 
-// The page links css/properties-form.css in index.html; this adds it when a module is used on its own (tests).
+// The page links css/lanes/w6.css (index.html); this adds it when a module is used on a page without it.
 export function ensureStyles() {
   if (stylesAdded || typeof document === 'undefined') return;
   stylesAdded = true;
-  if (document.querySelector('link[href$="css/properties-form.css"]')) return;
+  if (document.querySelector('link[href$="css/lanes/w6.css"]')) return;
   const link = document.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('../../css/properties-form.css', import.meta.url).href;
+  link.href = new URL('../../css/lanes/w6.css', import.meta.url).href;
   document.head.append(link);
 }
 
@@ -399,6 +399,10 @@ export function createPropertiesForm(obs, target, opts = {}) {
     }
   }
 
+  // data-key="<object>-<property>" on each property's main control: the shell's settings convention, a stable hook
+  // for other lanes and their tests (opts.keyPrefix overrides the object part)
+  const keyPrefix = opts.keyPrefix || target.outputName || target.name || target.filterName || target.sourceName || target.kind || 'pf';
+
   // label above, control, help text under (docs/ctd/web-ui-review.md U-7)
   function field(p, disabled, labelFor, control, { label = true, wide = false } = {}) {
     const hintId = p.longDescription ? `${uid}-${p.name}-hint` : null;
@@ -411,6 +415,8 @@ export function createPropertiesForm(obs, target, opts = {}) {
     }) : null,
     control,
     hintId ? h('span', { class: 'field-hint pf-hint', id: hintId, text: p.longDescription }) : null);
+    const main = row.querySelector('[data-role="value"]');
+    if (main) main.dataset.key = `${keyPrefix}-${p.name}`;
     if (hintId) {
       for (const c of row.querySelectorAll('input, select, textarea, button')) {
         const prev = c.getAttribute('aria-describedby');

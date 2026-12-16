@@ -1,6 +1,8 @@
-// Properties for the fake obs-websocket (lane W6): the CTD plugin's GetPropertiesSchema / SetPropertiesSettings /
-// PressPropertiesButton / ListDirectory, with schemas modelled on OBS's own sources, filters, transitions, x264 and
-// the custom RTMP service. Visibility and enabled flags change with the settings, as they do in OBS.
+// Fake obs-websocket plugin (lane W6, loaded by ../fake-obs.mjs): the CTD plugin's GetPropertiesSchema /
+// SetPropertiesSettings / PressPropertiesButton / ListDirectory / RevealStreamKey (ctd-obs-plugin docs/api.md, #81/#82),
+// with schemas modelled on OBS's own sources, filters, transitions, x264 and the custom RTMP service. Visibility and
+// enabled flags change with the settings, as in OBS. Objects it doesn't know (W4's Settings encoders and services)
+// go to the next handler. Helpers: fake.plugins['w6-properties'].{ user, pressed, reset() }.
 
 const MEDIA_FILTER =
   'Media Files (*.mp4 *.ts *.mov *.flv *.mkv *.avi *.mp3 *.ogg *.aac *.wav *.gif *.webm);;' +
@@ -221,7 +223,8 @@ const KINDS = {
       P.float('gamma', 'Gamma', -1, 1),
     ],
   },
-  obs_x264: {
+  // named w6_x264 so kind-mode requests for W4's encoders (obs_x264) go on to W4's fake
+  w6_x264: {
     defaults: {
       rate_control: 'CBR', bitrate: 2500, use_bufsize: false, buffer_size: 2500, crf: 23, keyint_sec: 0,
       preset: 'veryfast', profile: '', tune: '', advanced: false, x264opts: '', threads: 0,
@@ -292,8 +295,8 @@ const OBJECTS = {
   'transition:Cut': 'fade_transition',
   'transition:Slide': 'slide_transition',
   'transition:Stinger': 'obs_stinger_transition',
-  'encoder:adv_stream/0': 'obs_x264',
-  'service:': 'rtmp_custom',
+  'encoder:w6_stream/0': 'w6_x264',
+  'service:w6-rtmp': 'rtmp_custom',
 };
 
 function keyOf(d) {
@@ -321,7 +324,7 @@ const MASK = '\u2022'.repeat(8);
 const SECRETS = ['key', 'password'];
 const underRoots = (p) => ROOTS.some((r) => p === r.path || p.startsWith(`${r.path}/`));
 
-export function createPropertiesFake() {
+export default function w6Properties(api) {
   const user = {}; // key → the object's user settings (secrets in the clear, as OBS keeps them)
   const pressed = [];
   const edits = new Map(); // editId → { key, snapshot } (ctd-obs-plugin #82)
@@ -357,15 +360,15 @@ export function createPropertiesFake() {
   const current = (o) => ({ ...o.kind.defaults, ...(user[o.key] || (user[o.key] = {})) });
 
   const vendor = {
-    GetPropertiesSchema: (d) => {
+    GetPropertiesSchema: (d, _api, next) => {
       if (d.kind && !d.sourceName && !d.name) {
         // kind mode: a schema for these settings without touching any object
         const kind = KINDS[d.kind];
-        if (!kind) return { ok: false, error: 'No such kind' };
+        if (!kind) return next(d);
         return schema(kind, d.kind, { ...kind.defaults, ...(d.settings || {}) });
       }
       const o = resolve(d);
-      if (!o) return { ok: false, error: 'No such source' };
+      if (!o) return next(d);
       if (d.beginEdit) {
         const editId = `edit-${nextEdit++}`;
         edits.set(editId, { key: o.key, snapshot: JSON.parse(JSON.stringify(user[o.key] || {})) });
@@ -373,9 +376,9 @@ export function createPropertiesFake() {
       }
       return schema(o.kind, o.kindName, current(o));
     },
-    SetPropertiesSettings: (d) => {
+    SetPropertiesSettings: (d, _api, next) => {
       const o = resolve(d);
-      if (!o) return { ok: false, error: 'No such source' };
+      if (!o) return next(d);
       if (d.revertEdit) {
         const e = edits.get(d.revertEdit);
         if (!e || e.key !== o.key) return { ok: false, error: 'That edit has expired' };
@@ -405,9 +408,9 @@ export function createPropertiesFake() {
       for (const r of d.remove || []) delete s[r.name];
       return schema(o.kind, o.kindName, current(o));
     },
-    PressPropertiesButton: (d) => {
+    PressPropertiesButton: (d, _api, next) => {
       const o = resolve(d);
-      if (!o) return { ok: false, error: 'No such source' };
+      if (!o) return next(d);
       const find = (props) => props.flatMap((p) => (p.type === 'group' ? find(p.properties) : [p]));
       const prop = find(o.kind.build(current(o))).find((p) => p.name === d.property && p.type === 'button');
       if (!prop) return { ok: false, error: 'No such button' };
@@ -441,11 +444,31 @@ export function createPropertiesFake() {
           .filter((e) => (d.dirsOnly ? e.dir : e.dir || !patterns || patterns.some((p) => e.name.toLowerCase().endsWith(p)))),
       };
     },
-    RevealStreamKey: (d) => {
+    RevealStreamKey: (d, _api, next) => {
+      if (!(`service:${d.name || ''}` in OBJECTS)) return next(d);
       const s = user[`service:${d.name || ''}`] || {};
       return { ok: true, key: s.key || '' };
     },
   };
 
-  return { vendor, user, pressed, KINDS, OBJECTS };
+  return {
+    // audio-only sources have no picture, as in OBS
+    requests: {
+      GetSourceScreenshot: (d, _api, next) => {
+        const i = (api.state.inputs || []).find((x) => x.inputName === d.sourceName);
+        if (i && i.inputKind === 'pulse_input_capture') throw [702, 'Failed to render screenshot'];
+        return next(d);
+      },
+    },
+    vendor,
+    helpers: {
+      user,
+      pressed,
+      reset() {
+        for (const k of Object.keys(user)) delete user[k];
+        pressed.length = 0;
+        edits.clear();
+      },
+    },
+  };
 }
