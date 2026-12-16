@@ -2,7 +2,7 @@
 // import, export. Each action shows only when obs-websocket or the CTD plugin can do it; switching is blocked while
 // live, with the reason.
 
-import { h, ensureCss, useShellUi, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests, listen } from './settings-kit.js';
+import { h, ensureCss, useShellUi, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests, listen, maybeVendor } from './settings-kit.js';
 
 // kind: {
 //   what: 'profile', title: 'Profiles', listEvent, currentEvent,
@@ -44,8 +44,12 @@ export function createNamedList(root, ctx, kind) {
 
   async function probe() {
     const plugin = await hasWebRequests(obs);
+    // some actions need a CTD OBS hook as well as the plugin request (GetCapabilities.hooks)
+    const capsAnswer = plugin && kind.hooks ? await maybeVendor(obs, 'GetCapabilities').catch(() => null) : null;
+    const hooks = (capsAnswer && capsAnswer.ok !== false && capsAnswer.hooks) || {};
     for (const cap of ['rename', 'duplicate', 'remove', 'export', 'import']) {
-      if (!caps[cap]) caps[cap] = plugin && typeof kind.extra[cap] === 'function';
+      const needs = kind.hooks && kind.hooks[cap];
+      if (!caps[cap]) caps[cap] = plugin && typeof kind.extra[cap] === 'function' && (!needs || !!hooks[needs]);
     }
     importBtn.hidden = !caps.import;
     const missing = ['rename', 'duplicate', 'remove', 'export', 'import'].filter((c) => !caps[c]);
@@ -90,8 +94,10 @@ export function createNamedList(root, ctx, kind) {
       if (caps.remove) {
         actions.push(h('button', {
           type: 'button', class: 'w4-btn ghost danger', 'data-action': 'remove',
-          disabled: state.names.length < 2 || b,
-          title: state.names.length < 2 ? `OBS needs at least one ${kind.what}.` : null, onclick: () => remove(name),
+          disabled: state.names.length < 2 || b || (isCurrent && !kind.remove),
+          'aria-description': state.names.length < 2 ? `OBS needs at least one ${kind.what}.`
+            : isCurrent && !kind.remove ? `Switch to another ${kind.what} first.` : null,
+          onclick: () => remove(name),
         }, 'Remove'));
       }
       return h('li', {

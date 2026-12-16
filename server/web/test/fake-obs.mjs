@@ -77,6 +77,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     replay: false,
     // the CTD plugin's newer vendor requests (W5); false = an older plugin that hasn't got them
     w4vendor: true,
+    hooks: false, // CTD OBS's scene collection hooks (GetCapabilities.hooks)
     encoders: {
       stream: { encoderId: 'obs_x264', settings: { rate_control: 'CBR', bitrate: 6000, keyint_sec: 2, preset: 'veryfast', profile: 'high', tune: '' } },
       record: { encoderId: 'obs_x264', settings: { rate_control: 'CRF', crf: 20, keyint_sec: 0, preset: 'veryfast', profile: '', tune: '' } },
@@ -116,7 +117,15 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   const refuse = (error) => ({ ok: false, error });
   const LIVE_ERR = 'stop streaming, recording, the replay buffer and the virtual camera first';
   const encoderFor = (d) => (d.outputName === 'adv_stream' ? 'stream' : d.outputName === 'adv_file_output' ? 'record' : null);
+  const SERVICES = {
+    Twitch: [['Auto (recommended)', 'auto'], ['US West: Seattle', 'rtmp://sea.contribute.live-video.net/app']],
+    'YouTube - RTMPS': [['Primary YouTube ingest server', 'rtmps://a.rtmps.youtube.com:443/live2'], ['Backup', 'rtmps://b.rtmps.youtube.com:443/live2?backup=1']],
+  };
   const w4 = {
+    GetCapabilities: () => ok({
+      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings'],
+      hooks: { sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
+    }),
     GetKinds: (d) => (d.target === 'encoder'
       ? ok({ kinds: [
         { kind: 'obs_x264', displayName: 'x264', deprecated: false, codec: 'h264', type: 'video' },
@@ -124,6 +133,21 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       ] })
       : ok({ kinds: [] })),
     GetPropertiesSchema: (d) => {
+      if (d.target === 'service' && d.kind === 'rtmp_common') {
+        const service = (d.settings && d.settings.service) || 'Twitch';
+        const servers = SERVICES[service] || [];
+        return ok({
+          target: 'service', kind: 'rtmp_common', deferUpdate: true, maskedKeys: [{ name: 'key' }],
+          properties: [
+            { name: 'service', type: 'list', description: 'Service', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+              items: Object.keys(SERVICES).map((n) => ({ name: n, value: n, enabled: true })) },
+            { name: 'server', type: 'list', description: 'Server', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+              items: servers.map(([name, value]) => ({ name, value, enabled: true })) },
+            { name: 'key', type: 'text', textType: 'password', description: 'Stream Key', longDescription: '', visible: true, enabled: true },
+          ],
+          settings: { service, server: servers[0] ? servers[0][1] : '', key: '' }, defaults: {},
+        });
+      }
       const which = d.target === 'encoder' && encoderFor(d);
       if (!which) return refuse('no such object');
       const e = st.encoders[which];
@@ -169,8 +193,22 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
       return ok({ profileName: d.profileName });
     },
-    RenameSceneCollection: () => refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)"),
-    DeleteSceneCollection: () => refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)"),
+    RenameSceneCollection: (d) => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)");
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.newSceneCollectionName)) return refuse('that name is taken');
+      st.collections = st.collections.map((c) => (c === d.sceneCollectionName ? d.newSceneCollectionName : c));
+      if (st.collection === d.sceneCollectionName) st.collection = d.newSceneCollectionName;
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.newSceneCollectionName });
+    },
+    DeleteSceneCollection: (d) => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)");
+      if (d.sceneCollectionName === st.collection) return refuse('not the current scene collection');
+      st.collections = st.collections.filter((c) => c !== d.sceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.sceneCollectionName });
+    },
     DuplicateSceneCollection: (d) => {
       if (outputsActive()) return refuse(LIVE_ERR);
       if (nameTaken(st.collections, d.newSceneCollectionName)) return refuse('that name is taken');

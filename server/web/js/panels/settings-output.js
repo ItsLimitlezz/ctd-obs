@@ -258,6 +258,17 @@ async function encoderFields(ctx, form, outputName, schema, visible) {
     return { el, apply: async () => {} };
   }
 
+  // W6's form through the shell (ctx.ui.mountPropertiesForm), or its module directly
+  if (ctx.ui && typeof ctx.ui.mountPropertiesForm === 'function') {
+    const ctl = await ctx.ui.mountPropertiesForm(el, ctx, target);
+    if (ctl) {
+      form.add({
+        key: `${outputName}-pf`, el, initial: false, get: () => !!ctl.dirty, set: (v) => { if (!v && ctl.dirty) ctl.revert?.(); },
+        show: visible, lock: (on) => el.toggleAttribute('inert', on),
+      });
+      return { el, apply: async () => { await ctl.settle?.(); }, destroy: () => ctl.destroy?.() };
+    }
+  }
   let pf = null;
   try {
     pf = await import('../ui/properties-form.js');

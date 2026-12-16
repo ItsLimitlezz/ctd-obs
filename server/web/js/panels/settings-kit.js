@@ -395,7 +395,7 @@ export function selectField(form, { key, label, help, value, options, show, lock
   };
   fill(options, value);
   const shell = fieldShell(id, label, help, input);
-  const field = { key, initial: input.value, get: () => input.value, set: (v) => (input.value = String(v)), setOptions: (o) => fill(o, input.value) };
+  const field = { key, initial: input.value, get: () => input.value, set: (v) => (input.value = String(v)), setOptions: (o, keep = true) => fill(o, keep || !o.length ? input.value : o[0][0]) };
   return wire(form, field, input, shell, { show, lockedBy, validate });
 }
 

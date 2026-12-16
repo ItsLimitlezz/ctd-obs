@@ -287,8 +287,16 @@ export async function settingsTests(browser, { check, until, shots }) {
     await shell.waitForSelector(field('output-mode'));
     await axe(shell, 'settings in the shell drawer (desktop)');
     if (shots) await shell.screenshot({ path: join(shots, 'w4-shell-settings-desktop.png') });
+    await shell.selectOption(field('rec-format'), 'mkv').catch(() => {});
+    await shell.selectOption(field('adv-rec-format'), 'mov');
     await shell.keyboard.press('Escape');
-    await until(async () => (await shell.$('.drawer')) === null);
+    check(await until(() => shell.isVisible('.w4-modal')), 'shell: closing with unapplied changes asks first');
+    await shell.click('.w4-modal [data-value=stay]');
+    check(await until(async () => (await shell.$('.w4-modal')) === null) && await shell.isVisible('#drawer-settings'), 'shell: Keep editing keeps the drawer open');
+    await shell.keyboard.press('Escape');
+    await until(() => shell.isVisible('.w4-modal'));
+    await shell.click('.w4-modal [data-value=discard]');
+    check(await until(async () => (await shell.$('.drawer')) === null), 'shell: Discard closes it');
     await shell.click('#rail [data-nav="profiles"]');
     check(await until(async () => (await shell.$$('#drawer-profiles .w4-nameitem')).length > 0), 'shell: Profiles opens in its drawer');
     await axe(shell, 'profiles in the shell drawer (desktop)');
@@ -404,6 +412,43 @@ export async function settingsTests(browser, { check, until, shots }) {
     check(cw <= 0, `collections: no sideways scrolling on a phone (${cw}px)`);
     if (shots) await cp.screenshot({ path: join(shots, 'w4-collections-phone.png') });
     await cp.close();
+
+    // ------------------------------------------------------------ a named streaming service (rtmp_common), by name
+    const sv = await newPage({ width: 1280, height: 860 });
+    await open(sv, 'settings');
+    await sv.click('#w4-tab-stream');
+    await sv.waitForSelector(field('stream-type'));
+    const svcs = await sv.$$eval(`${field('stream-type')} option`, (os) => os.map((o) => o.textContent));
+    check(svcs.includes('Twitch') && svcs.includes('YouTube - RTMPS'), 'stream: named services listed (service Properties schema)');
+    await sv.selectOption(field('stream-type'), 'svc:YouTube - RTMPS');
+    check(await until(async () => (await sv.$$eval(`${field('stream-named-server')} option`, (os) => os.map((o) => o.value))).includes('rtmps://a.rtmps.youtube.com:443/live2')),
+      'stream: the server list follows the service');
+    check(await sv.isHidden(field('stream-server')), 'stream: no address to type for a named service');
+    await sv.fill(field('stream-key'), 'yt-secret-key');
+    await sv.click('[data-action=apply]');
+    check(await until(() => fake.state.service.type === 'rtmp_common' && fake.state.service.settings.service === 'YouTube - RTMPS'), 'stream: named service saved');
+    check(fake.state.service.settings.server === 'rtmps://a.rtmps.youtube.com:443/live2' && fake.state.service.settings.key === 'yt-secret-key', 'stream: with its server and key');
+    await sv.waitForSelector(field('stream-type'));
+    check(await until(async () => (await sv.inputValue(field('stream-type'))) === 'svc:YouTube - RTMPS'), 'stream: reopens on the named service');
+    await sv.close();
+
+    // ------------------------------------------------------------ scene collection rename/remove where CTD OBS has the hooks
+    fake.state.hooks = true;
+    const hk = await newPage({ width: 1100, height: 800 });
+    await open(hk, 'collections');
+    check(await until(async () => (await hk.$$('[data-action=rename]')).length > 0), 'collections: Rename shows when CTD OBS has the hooks');
+    const cur = fake.state.collection;
+    const other = fake.state.collections.find((c) => c !== cur);
+    check(await hk.isDisabled(`[data-name="${cur}"] [data-action=remove]`), 'collections: the current one can\'t be removed');
+    await hk.click(`[data-name="${other}"] [data-action=rename]`);
+    await hk.fill('[role=dialog].modal input', 'Renamed set');
+    await hk.click('.w4-modal .btn-primary');
+    check(await until(() => fake.state.collections.includes('Renamed set')), 'collections: Rename (RenameSceneCollection)');
+    await hk.click('[data-name="Renamed set"] [data-action=remove]');
+    await hk.click('.modal [data-confirm]');
+    check(await until(() => !fake.state.collections.includes('Renamed set')), 'collections: Remove (DeleteSceneCollection) after the yes');
+    await hk.close();
+    fake.state.hooks = false;
 
     // ------------------------------------------------------------ an older plugin without the new vendor requests
     fake.state.w4vendor = false;

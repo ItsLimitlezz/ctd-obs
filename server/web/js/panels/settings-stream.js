@@ -11,8 +11,15 @@ export async function buildStream(ctx, env) {
   const r = await obs.call('GetStreamServiceSettings');
   const type = r.streamServiceType;
   const settings = r.streamServiceSettings || {};
-  // named services (rtmp_common) come from OBS's services list; the plugin may offer it (vendor gap otherwise)
-  const serviceList = await maybeVendor(obs, 'GetStreamServiceList').catch(() => null);
+  // named services (rtmp_common: Twitch, YouTube…) and their servers come from OBS's services list, through the CTD
+  // plugin's Properties schema for that service (its server list refills for the chosen service, as in OBS)
+  const named = async (service) => {
+    const sr = await maybeVendor(obs, 'GetPropertiesSchema', { target: 'service', kind: 'rtmp_common', settings: service ? { service } : {} }).catch(() => null);
+    if (!sr || sr.ok === false || !Array.isArray(sr.properties)) return null;
+    const list = (name) => ((sr.properties.find((p) => p.name === name) || {}).items || []).filter((i) => i.enabled !== false);
+    return { services: list('service').map((i) => String(i.value)), servers: list('server').map((i) => [String(i.value), i.name]) };
+  };
+  const namedNow = await named(type === 'rtmp_common' ? settings.service : '');
 
   const form = new Form(env.onChange);
   const body = h('div', { class: 'w4-section-body' });
@@ -35,15 +42,22 @@ export async function buildStream(ctx, env) {
   }
 
   const typeOptions = [['rtmp_custom', 'Custom (RTMP, RTMPS, SRT, RIST)'], ['whip_custom', 'WHIP']];
-  if (type === 'rtmp_common') typeOptions.unshift(['rtmp_common', settings.service || 'Streaming service']);
-  else if (!known) typeOptions.unshift([type, describe(type, settings)]);
+  // a named service is the value "svc:<name>"
+  const startValue = type === 'rtmp_common' && namedNow ? `svc:${settings.service || ''}` : type;
+  if (namedNow) typeOptions.push(...namedNow.services.map((n) => [`svc:${n}`, n]));
+  else if (type === 'rtmp_common') typeOptions.unshift(['rtmp_common', settings.service || 'Streaming service']);
+  if (!known) typeOptions.unshift([type, describe(type, settings)]);
   const service = selectField(form, {
-    key: 'type', label: 'Service', value: type, options: typeOptions, testid: 'stream-type',
-    help: serviceList ? null : 'Picking another named service (Twitch, YouTube…) by name needs a CTD OBS update; use its RTMP address with Custom for now.',
+    key: 'type', label: 'Service', value: startValue, options: typeOptions, testid: 'stream-type',
+    help: namedNow
+      ? 'Pick your platform, or Custom to type an address yourself.'
+      : 'Picking another named service (Twitch, YouTube…) by name needs a CTD OBS update; use its RTMP address with Custom for now.',
   });
-  const isType = (...t) => () => t.includes(service.get());
+  const isNamed = () => service.get().startsWith('svc:');
+  const isType = (...t) => () => t.includes(service.get()) || (t.includes('rtmp_common') && isNamed());
   const server = textField(form, {
-    key: 'server', label: 'Server', value: settings.server || '', testid: 'stream-server', show: isType('rtmp_custom', 'whip_custom', 'rtmp_common'),
+    key: 'server', label: 'Server', value: settings.server || '', testid: 'stream-server',
+    show: () => ['rtmp_custom', 'whip_custom'].includes(service.get()) || (service.get() === 'rtmp_common' && !namedNow),
     placeholder: 'rtmp://live.example.com/app',
     help: 'The ingest address your platform gives you, for example rtmp://a.rtmp.youtube.com/live2.',
     validate: (v) => {
@@ -52,6 +66,22 @@ export async function buildStream(ctx, env) {
       if (t === 'whip_custom') return HTTP_URL.test(v.trim()) ? '' : 'A WHIP server starts with https:// (or http://).';
       return RTMP_URL.test(v.trim()) ? '' : 'Start the server with rtmp://, rtmps://, srt:// or rist://.';
     },
+  });
+  // the named service's servers, refilled when another service is picked
+  const namedServer = selectField(form, {
+    key: 'namedServer', label: 'Server', testid: 'stream-named-server', show: isNamed,
+    value: type === 'rtmp_common' ? settings.server || '' : '', options: namedNow ? namedNow.servers : [],
+    help: 'The platform\'s ingest server. "Auto" picks the nearest one.',
+    validate: (v) => (isNamed() && !v ? 'Pick a server.' : ''),
+  });
+  service.el.querySelector('select').addEventListener('change', async () => {
+    if (!isNamed()) return;
+    const pick = service.get().slice(4);
+    const next = await named(pick);
+    if (!next || service.get() !== `svc:${pick}`) return;
+    const cur = namedServer.get();
+    namedServer.setOptions(next.servers, next.servers.some(([v]) => v === cur));
+    form.refresh();
   });
   const key = secretField(form, {
     key: 'key', label: 'Stream key', value: settings.key || '', testid: 'stream-key', show: isType('rtmp_custom', 'rtmp_common'),
@@ -74,10 +104,17 @@ export async function buildStream(ctx, env) {
     key: 'password', label: 'Password', value: settings.password || '', testid: 'stream-pass',
     show: () => service.get() === 'rtmp_custom' && useAuth.get(),
   });
-  for (const f of [service, server, key, bearer, useAuth, user, pass]) body.append(f.el);
+  for (const f of [service, server, namedServer, key, bearer, useAuth, user, pass]) body.append(f.el);
   form.refresh();
 
   async function apply() {
+    if (isNamed()) {
+      const name = service.get().slice(4);
+      const next = type === 'rtmp_common' && settings.service === name ? { ...settings } : {};
+      Object.assign(next, { service: name, server: namedServer.get(), key: key.get().trim() });
+      await obs.call('SetStreamServiceSettings', { streamServiceType: 'rtmp_common', streamServiceSettings: next });
+      return;
+    }
     const t = service.get();
     const next = t === type ? { ...settings } : {};
     if (t === 'rtmp_common') Object.assign(next, { server: server.get().trim(), key: key.get().trim() });

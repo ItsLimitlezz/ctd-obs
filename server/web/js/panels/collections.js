@@ -1,7 +1,7 @@
 // Scene Collections (lane W4): OBS's Scene Collection menu for a server. A collection holds the scenes and sources.
 // obs-websocket: GetSceneCollectionList, SetCurrentSceneCollection, CreateSceneCollection. Duplicate, import and
-// export come from the CTD plugin's requests when it has them. Rename and remove need CTD OBS's scene collection hooks,
-// which no CTD OBS has yet, so they aren't offered.
+// export come from the CTD plugin's requests when it has them. Rename and remove also need CTD OBS's scene collection
+// hooks, so they show only where GetCapabilities says the hooks are there.
 
 import { createNamedList } from './settings-namedlist.js';
 import { ctdCall } from './settings-kit.js';
@@ -29,7 +29,12 @@ export const panel = {
       create: (obs, name) => obs.call('CreateSceneCollection', { sceneCollectionName: name }),
       createSwitches: true,
       removeWarning: 'Its scenes and sources are deleted from the server.',
+      hooks: { rename: 'sceneCollectionRename', remove: 'sceneCollectionRemove' },
       extra: {
+        rename: (obs, sceneCollectionName, newSceneCollectionName) =>
+          ctdCall(obs, 'RenameSceneCollection', { sceneCollectionName, newSceneCollectionName }),
+        // the plugin refuses the current one; switch to another first
+        remove: (obs, sceneCollectionName) => ctdCall(obs, 'DeleteSceneCollection', { sceneCollectionName }),
         duplicate: (obs, sceneCollectionName, newSceneCollectionName) =>
           ctdCall(obs, 'DuplicateSceneCollection', { sceneCollectionName, newSceneCollectionName }),
         async export(obs, sceneCollectionName) {
