@@ -19,15 +19,29 @@ docker build -f server/Dockerfile -t ctd-obs-server .
 ```
 
 The image is Ubuntu 26.04 (OBS Studio 33 needs FFmpeg 8, which Ubuntu ships from 26.04 on). CTD OBS is built from this
-repository with the `ubuntu` CMake preset, without the browser source (CEF), Wayland, PipeWire, VLC and scripting. The
-first build takes a while (about an hour on 4 cores). The image isn't published anywhere yet. Publishing it is a
+repository with the `ubuntu` CMake preset into a relocatable `/opt/ctd-obs`, **with the browser source** (CEF 7871,
+the version and checksum OBS's build spec names) and without Wayland, PipeWire, VLC and scripting. The first build
+takes a while (15 to 60 minutes depending on the cores). The image isn't published anywhere yet. Publishing it is a
 public release, and Juan decides when that happens.
+
+Build arguments: `CTD_OBS_COMMIT` (short commit for the version string), and `CTD_OBS_REVISION`,
+`CTD_OBS_PLUGIN_REVISION`, `CTD_OBS_CANVAS_REVISION` (full commits for the licence notices in
+`/usr/share/doc/ctd-obs` and the image's OCI labels; `server/NOTICES.md`). Behind a proxy that intercepts TLS, pass its
+CA for npm: `--secret id=extra_ca,src=<ca.pem>`.
+
+```sh
+docker build -f server/Dockerfile -t ctd-obs-server \
+  --build-arg CTD_OBS_COMMIT=$(git rev-parse --short=7 HEAD) \
+  --build-arg CTD_OBS_REVISION=$(git rev-parse HEAD) \
+  --build-arg CTD_OBS_PLUGIN_REVISION=$(git rev-parse HEAD:plugins/ctd-live-source) \
+  --build-arg CTD_OBS_CANVAS_REVISION=$(git rev-parse HEAD:plugins/ctd-vertical-canvas) .
+```
 
 ## Run
 
 ```sh
 mkdir -p recordings
-docker run -d --name ctd-obs --stop-timeout 40 \
+docker run -d --name ctd-obs --stop-timeout 40 --shm-size 1g \
   -v ctd-obs:/config -v "$PWD/recordings":/recordings \
   -p 127.0.0.1:8080:8080 \
   ctd-obs-server
@@ -44,6 +58,7 @@ sign in with the password. With compose: `docker compose -f server/docker-compos
 | `CTD_OBS_DOMAIN` | a domain name pointed at this server: Caddy gets a certificate for it and serves HTTPS on 443 (80 redirects). Publish `-p 80:80 -p 443:443` instead of 8080. |
 | `CTD_OBS_SCREEN` | the virtual screen, default `1920x1080x24` (CTD OBS's default canvas follows it on a fresh config) |
 | `CTD_OBS_ARGS` | extra CTD OBS command-line arguments, e.g. `--verbose` |
+| `CTD_OBS_BROWSER_GPU=1` | keep the browser source's GPU compositing (only with a GPU passed in; in software otherwise) |
 
 | Volume | |
 |---|---|
@@ -59,6 +74,65 @@ the web server and the screen stop (allow it 30 s or more: `--stop-timeout 40`, 
 Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD Relay Feed sources pull from CTD Relay.
 Nothing needs to reach into the container but the web page. With a GPU and drivers passed in (NVIDIA Container
 Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the CPU (Mesa llvmpipe, x264).
+
+## Supervised mode (Relay Pro Max)
+
+In Relay Pro Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/ctd-obs-supervised.sh` (also
+`/opt/ctd-obs/bin/ctd-obs-server`), source `server/ctd-obs-supervised.sh`. It starts a screen in memory on a free
+display, CTD OBS in headless mode and CTD OBS Web's server (`node web-server/server.mjs`: the page, `/healthz`, the
+signed identity check, the `/ws` proxy). No Caddy and no tini; it can be exec'd.
+
+| Environment | |
+|---|---|
+| `CTD_OBS_DATA_DIR` | required: CTD OBS's config root (settings, scene collections, profiles, plugin config, logs in `<dir>/ctd-obs`), created 0700 |
+| `CTD_OBS_WS_PASSWORD_FILE` | required: obs-websocket's password (0600, written by Relay Pro). Only read: never generated or printed |
+| `CTD_OBS_IDENTITY_FILE` | required by the web server: Relay Pro's signed-identity secret |
+| `CTD_OBS_WS_PORT` | obs-websocket's port, default `4455` |
+| `CTD_OBS_WEB_PORT`, `CTD_OBS_WEB_HOST`, `CTD_OBS_WEB_BASE_PATH` | the web server: `4860`, `127.0.0.1`, `/obs` |
+| `CTD_OBS_RELAY_URL`, `CTD_OBS_RELAY_PROFILE`, `CTD_OBS_RELAY_TOKEN_FILE` | passed through to CTD OBS (the CTD plugin's link to the local Relay) |
+| `CTD_OBS_RECORDINGS_DIR` | recording folder of new profiles, default `<data dir>/recordings` |
+| `CTD_OBS_SCREEN`, `CTD_OBS_ARGS` | the screen (`1920x1080x24`), extra CTD OBS arguments |
+| `CTD_OBS_OBS_BIN`, `CTD_OBS_NODE`, `CTD_OBS_WEB_SERVER`, `CTD_OBS_WEB_ROOT` | where things are, when not in the installed tree |
+| `CTD_OBS_BROWSER_GPU=1` | keep the browser source's GPU compositing (only with a GPU passed in) |
+
+Behaviour: ready when `GET /healthz` on the web port answers 200. stdout is JSON lines only (the script's lifecycle
+steps and the web server's lines); CTD OBS's own log is in `<data dir>/ctd-obs/logs`. SIGTERM: CTD OBS stops its
+outputs, saves and quits, then the web server and the screen; exit 0 (well within Relay Pro's 30 s). If CTD OBS
+crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healthz` reports it; if the web server or
+the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
+capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
+
+Try it with this image: `server/test/supervised-test.sh ctd-obs-server` runs it the way Relay Pro does and checks
+all of the above.
+
+## Using CTD OBS in another image
+
+The Dockerfile's `ctd-obs` stage is `/opt/ctd-obs` on its own (`FROM scratch`): CTD OBS, the supervised-mode
+launcher, CTD OBS Web and its server (with `node_modules`), `share/ctd-obs-server/runtime-packages.sh` (the one list
+of runtime packages) and the licence notice sources. A product image (ctd-live-server-pro, with ctd-obs as a
+submodule at `ctd-obs/`) builds it and copies it in. The product image must be **Ubuntu 26.04** (CTD OBS links
+against its Qt, FFmpeg and glibc):
+
+```sh
+docker build --target ctd-obs -f ctd-obs/server/Dockerfile -t ctd-obs-dist \
+  --build-arg CTD_OBS_REVISION=... --build-arg CTD_OBS_PLUGIN_REVISION=... --build-arg CTD_OBS_CANVAS_REVISION=... \
+  ctd-obs
+docker build --build-context ctd-obs=docker-image://ctd-obs-dist -t product .
+```
+
+```dockerfile
+FROM ubuntu:26.04
+COPY --from=ctd-obs /opt/ctd-obs /opt/ctd-obs
+RUN sh /opt/ctd-obs/share/ctd-obs-server/runtime-packages.sh install \
+ && set -a && . /opt/ctd-obs/share/ctd-obs-server/notices/revisions.env && set +a \
+ && sh /opt/ctd-obs/share/ctd-obs-server/write-notices.sh /opt/ctd-obs/share/ctd-obs-server/notices
+# Relay Pro then runs CTD_OBS_BIN=/opt/ctd-obs/ctd-obs-supervised.sh
+```
+
+`write-notices.sh` writes `/usr/share/doc/ctd-obs` (NOTICES.md, COPYING files, SOURCES.txt with the commits,
+packages.txt); `server/NOTICES.md` says what a published image must carry. The same stage also works from a parent
+context with a named context (`--build-context`) in bake or compose. amd64 for now; OBS's build spec names CEF for
+linux aarch64 too, so arm64 can follow.
 
 ## Security
 

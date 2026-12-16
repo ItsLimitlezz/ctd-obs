@@ -147,14 +147,23 @@ void AnswerModal()
 
 void CtdHeadlessInit(bool flag)
 {
-	const char *env = std::getenv("CTD_OBS_HEADLESS");
-	const bool fromEnv = env && (std::strcmp(env, "1") == 0 || std::strcmp(env, "true") == 0);
-	headless = flag || fromEnv;
+	auto envOn = [](const char *name) {
+		const char *value = std::getenv(name);
+		return value && (std::strcmp(value, "1") == 0 || std::strcmp(value, "true") == 0);
+	};
+	/* CTD_OBS_SUPERVISED=1: run by Relay Pro (server/ctd-obs-supervised.sh), which implies headless */
+	headless = flag || envOn("CTD_OBS_HEADLESS") || envOn("CTD_OBS_SUPERVISED");
 }
 
 bool CtdHeadless()
 {
 	return headless;
+}
+
+bool CtdHeadlessBrowserGpu()
+{
+	const char *value = std::getenv("CTD_OBS_BROWSER_GPU");
+	return value && std::strcmp(value, "1") == 0;
 }
 
 void CtdHeadlessStartWatchdog()

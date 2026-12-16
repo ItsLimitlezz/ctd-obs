@@ -9,7 +9,7 @@ server's /ws, exactly as CTD OBS Web connects:
 
 Checks: the page and its security headers; obs-websocket refuses a wrong password and accepts the right one (v5
 challenge); GetVersion; the CTD plugin's vendor "ctd"; a scene with a colour source; switching the program scene;
-a screenshot of it that shows the colour; a 3 s recording whose file lands in the recordings folder; and in CTD OBS's
+a screenshot of it that shows the colour; a browser source (CEF) that draws a page; a 3 s recording whose file lands in the recordings folder; and in CTD OBS's
 log: headless mode on, the CTD plugin loaded, no dialog left unanswered.
 
 Needs Python 3.9+ and `websockets` (pip install websockets). Exits 1 with a message on the first failure.
@@ -268,6 +268,33 @@ async def run(args: argparse.Namespace) -> None:
         check(green > 200 and red < 60 and blue < 60, f"the screenshot isn't green in the middle: rgb{tuple(middle)}")
         step(f"GetSourceScreenshot: {width}x{height} PNG, green as set")
 
+        # 6b. the browser source (CEF) draws a page
+        if not args.no_browser:
+            browser_scene = f"{scene} browser"
+            await obs.request("CreateScene", {"sceneName": browser_scene})
+            page = "data:text/html,<html><body style='margin:0;background:%23ff0000'></body></html>"
+            await obs.request("CreateInput", {
+                "sceneName": browser_scene, "inputName": f"{scene} page", "inputKind": "browser_source",
+                "inputSettings": {"url": page, "width": 1920, "height": 1080},
+                "sceneItemEnabled": True,
+            })
+            # a browser source paints while it is shown: put it on program for the check
+            await obs.request("SetCurrentProgramScene", {"sceneName": browser_scene})
+            deadline = time.monotonic() + 30
+            while True:
+                shot = await obs.request("GetSourceScreenshot", {"sourceName": browser_scene, "imageFormat": "png",
+                                                                 "imageWidth": 160, "imageHeight": 90})
+                width, height, channels, rows = png_pixels(base64.b64decode(shot["imageData"].split(",", 1)[1]))
+                middle = rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
+                if middle[0] > 200 and middle[1] < 60 and middle[2] < 60:
+                    break
+                check(time.monotonic() < deadline,
+                      f"the browser source didn't draw its red page in 30 s: rgb{tuple(middle)}")
+                await asyncio.sleep(1)
+            step("browser source (CEF) draws a page")
+            await obs.request("SetCurrentProgramScene", {"sceneName": scene})
+            await obs.request("RemoveScene", {"sceneName": browser_scene})
+
         # 7. a recording lands in the recordings folder
         record_dir = (await obs.request("GetRecordDirectory")).get("recordDirectory")
         step(f"recording folder: {record_dir}")
@@ -320,7 +347,9 @@ async def run(args: argparse.Namespace) -> None:
     log = read_log(args.log_command, args.log_file)
     if args.log_command or args.log_file:
         check(log.strip() != "", "the log is empty")
-        check("[CTD] headless: on" in log, "the log has no '[CTD] headless: on': not started in headless mode?")
+        # the log file starts after the first lines, so it may only have the command line
+        check("[CTD] headless: on" in log or ("Command Line Arguments:" in log and "--ctd-headless" in log),
+              "the log has no '[CTD] headless: on' nor --ctd-headless: not started in headless mode?")
         check("plugin loaded" in log, "the log has no 'plugin loaded' from the CTD plugin")
         answered = [line for line in log.splitlines() if "[CTD] headless: answered" in line]
         for line in answered:
@@ -346,6 +375,7 @@ def main() -> int:
     parser.add_argument("--log-command", help="prints CTD OBS's log (e.g. 'docker logs ctd-obs-e2e')")
     parser.add_argument("--log-file", help="CTD OBS's log file")
     parser.add_argument("--allow-unclean", action="store_true", help="don't fail on an unclean-shutdown warning")
+    parser.add_argument("--no-browser", action="store_true", help="skip the browser source check")
     parser.add_argument("--cleanup", action="store_true", help="remove the test scene at the end")
     parser.add_argument("--leave-recording", action="store_true",
                         help="start a recording at the end and leave it running (to test a stop while recording)")

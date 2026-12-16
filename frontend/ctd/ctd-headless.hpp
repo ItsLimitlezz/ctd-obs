@@ -16,11 +16,14 @@
 #pragma once
 
 /* Called once from main() while reading the command line (before the QApplication exists): flag is true when
- * --ctd-headless was given. Also reads CTD_OBS_HEADLESS. */
+ * --ctd-headless was given. Also reads CTD_OBS_HEADLESS and CTD_OBS_SUPERVISED (Relay Pro's supervised mode). */
 void CtdHeadlessInit(bool flag);
 
 /* True in headless mode */
 bool CtdHeadless();
+
+/* CTD_OBS_BROWSER_GPU=1: keep the browser source's hardware acceleration in headless mode (a GPU is passed in) */
+bool CtdHeadlessBrowserGpu();
 
 /* Starts the modal-window watchdog (UI thread, after the QApplication exists; once). Does nothing unless headless. */
 void CtdHeadlessStartWatchdog();

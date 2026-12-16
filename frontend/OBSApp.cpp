@@ -1327,6 +1327,11 @@ bool OBSApp::OBSInit()
 
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
 	bool browserHWAccel = config_get_bool(appConfig, "General", "BrowserHWAccel");
+	/* CTD OBS: headless mode (no GPU, Mesa llvmpipe): CEF's GPU compositing paints nothing there, so the browser
+	 * source renders in software, unless CTD_OBS_BROWSER_GPU=1 (a GPU passed into the container) */
+	if (CtdHeadless() && !CtdHeadlessBrowserGpu()) {
+		browserHWAccel = false;
+	}
 
 	OBSDataAutoRelease settings = obs_data_create();
 	obs_data_set_bool(settings, "BrowserHWAccel", browserHWAccel);

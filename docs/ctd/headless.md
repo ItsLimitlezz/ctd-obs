@@ -15,17 +15,25 @@ server, run remote". A step toward CTD Server.
 
 ### S. The server (ctd-obs `server/`)
 
-- **Image**: Ubuntu 26.04 (planned as 24.04; OBS Studio 33 needs FFmpeg 8, which Ubuntu ships from 26.04 on, and upstream OBS builds on 26.04 too). CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`, with the
-  CTD plugin and vertical canvas submodules). Runtime parts: Xvfb (a screen in memory), Mesa (OpenGL on the CPU,
-  llvmpipe; a GPU is used when one is passed in), fonts, Caddy (web server).
-- **Not in v1**: the browser source (CEF), so CTD Overlay overlays don't draw on the server yet; NVENC/VAAPI
-  encoders are used only if the host passes a GPU and drivers in.
+- **Image**: Ubuntu 26.04 (planned as 24.04; OBS Studio 33 needs FFmpeg 8, which Ubuntu ships from 26.04 on, and
+  upstream OBS builds on 26.04 too). CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`,
+  with the CTD plugin and vertical canvas submodules) into a relocatable `/opt/ctd-obs` (the Dockerfile's `ctd-obs`
+  stage, which other images copy in). Runtime parts (`server/runtime-packages.sh`, the one list): Xvfb (a screen in
+  memory), Mesa (OpenGL on the CPU, llvmpipe; a GPU is used when one is passed in), fonts, Node.js (supervised mode);
+  the standalone image adds Caddy (web server) and tini.
+- **Browser source: on.** CEF 7871 for linux_x86_64, the version and checksum OBS's own build spec names
+  (`CMakePresets.json`). It renders in software in headless mode (CEF's GPU compositing paints nothing on llvmpipe;
+  `CTD_OBS_BROWSER_GPU=1` keeps it when a GPU is passed in), without CEF's sandbox (obs-browser's `no_sandbox`).
+  OBS's build spec also names CEF for linux aarch64, so an arm64 image is possible later. NVENC/VAAPI encoders are
+  used only if the host passes a GPU and drivers in.
 - **Headless mode** (`--ctd-headless`, set by the image): CTD OBS starts with nobody to answer it:
   - no first-run welcome, no Auto-Configuration Wizard, no What's New, no update check, no crash-report prompt
     (`--disable-shutdown-check`);
   - any window that would wait for an answer (a message box, a modal dialog) is answered with its default/cancel
     within a second and logged with its title and text (`[CTD] headless: answered "…"`), so nothing can hang;
-  - the main window stays minimized in the virtual screen.
+  - the main window stays minimized in the virtual screen;
+  - SIGTERM (`docker stop`) stops streaming and recording, waits for them (at most 15 s), saves and quits, never
+    asking to confirm.
 - **obs-websocket**: on, port 4455, password required. The entrypoint writes obs-websocket's config: the password
   comes from `CTD_OBS_PASSWORD`, or one is generated on first start and printed once to the container log and kept
   in the config volume. The port is **not published**: only the web server inside the container reaches it.
@@ -38,6 +46,14 @@ server, run remote". A step toward CTD Server.
 - **Run**: `docker run -d -v ctd-obs:/config -v ./recordings:/recordings -p 8080:8080 ctd-obs-server` (a compose
   file too). Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD Relay Feed sources pull
   from CTD Relay; nothing needs to reach into the container except the web page.
+- **Supervised mode (Relay Pro Max)**: `/opt/ctd-obs/ctd-obs-supervised.sh` (also `/opt/ctd-obs/bin/ctd-obs-server`)
+  is what Relay Pro runs as a child: Xvfb on a free display, CTD OBS headless, and CTD OBS Web's Node server
+  (`server/web-server`, `/healthz`, the page under `/obs/` behind Relay Pro's signed identity, the `/ws` proxy). No
+  Caddy, no tini. Environment: `CTD_OBS_SUPERVISED=1` (implies headless), `CTD_OBS_DATA_DIR` (config root, 0700),
+  `CTD_OBS_WS_PORT` (4455), `CTD_OBS_WS_PASSWORD_FILE` (0600, written by Relay Pro, only read), `CTD_OBS_WEB_PORT`
+  (4860), `CTD_OBS_WEB_BASE_PATH` (`/obs`), `CTD_OBS_IDENTITY_FILE`; `CTD_OBS_RELAY_URL`, `CTD_OBS_RELAY_PROFILE` and
+  `CTD_OBS_RELAY_TOKEN_FILE` pass through to CTD OBS. JSON log lines on stdout; SIGTERM quits cleanly (exit 0); a
+  configuration error exits 78; if CTD OBS crashes it is restarted with a backoff while `/healthz` reports it.
 
 ### W. The web page (ctd-obs `server/web/`)
 
@@ -102,6 +118,25 @@ All of it sits in the CTD Night look, and it stays easy to use on a laptop and a
 - `server/web/test/`: Playwright against a fake obs-websocket (Node), for the page on its own: sign-in challenge,
   wrong password, scenes and Studio Mode, mixer, CTD Relay pairing flow with the new vendor requests, phone layout.
 - The plugin's vendor requests for CTD Relay get unit tests where they're pure (status → JSON).
+
+## Measured
+
+`server/test/measure.py`, run by the **CTD OBS Server** workflow (its job summary has each run's numbers): the
+landscape canvas at 1920x1080, 30 fps, showing a moving test video (with noise) and an animated browser source
+overlay; the vertical canvas at 1080x1920 showing the same video; both recorded at once with x264 veryfast (CBR
+6000 kb/s); 60 s. Software rendering (Mesa llvmpipe), no GPU.
+
+<!-- measured:start -->
+| Run | CPUs | Container CPU | Active fps (of 30) | Avg render time | Render skipped (lagged) | Encoder skipped (landscape / vertical) |
+|---|---|---|---|---|---|---|
+| Dev VM, 2026-12-16 | 4 (Xeon 2.1 GHz) | 319% avg, 349% peak (of 400%) | 7.7 | 134 ms | 1295 of 1780 (73%) | 0 / 0 |
+<!-- measured:end -->
+
+What it says: on 4 CPU cores without a GPU, rendering both canvases in software is the bottleneck, not x264: OBS
+renders about 8 of the 30 frames a second and repeats the rest (the encoders keep up: no encoder skips). One
+1080p30 canvas plus a 1080x1920 vertical canvas in software needs more cores, or a GPU (passed into the container,
+with `CTD_OBS_BROWSER_GPU=1` for the browser source), or a lower output resolution. Juan's check 3 (streaming for ten
+minutes, watching dropped frames and CPU on the page) is where a real server's numbers come from.
 
 ## Juan's checks
 
