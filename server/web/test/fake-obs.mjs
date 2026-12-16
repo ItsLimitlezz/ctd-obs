@@ -3,6 +3,23 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Plugins: every test/fake/*.mjs is loaded, so each lane keeps its mock requests in its own file (no shared edits).
+// A plugin's default export is a function (api) → { state?, requests?, vendor?, helpers? }, or that object itself.
+//   api = { state, emit(eventType, data), vendorEvent(eventType, data), calls }
+//   state:    defaults merged into the shared state (keys already there are kept)
+//   requests: { RequestType: (requestData, api) => responseData }   (throw [code, comment] to fail)
+//   vendor:   { CtdVendorRequest: (requestData, api) => responseData }
+//   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
+const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
+const plugins = [];
+for (const file of readdirSync(fakeDir).filter((f) => f.endsWith('.mjs')).sort()) {
+  const mod = await import(pathToFileURL(join(fakeDir, file)).href);
+  plugins.push({ name: file.replace(/\.mjs$/, ''), make: mod.default });
+}
 
 // a 2×2 grey JPEG
 const JPEG =
@@ -341,6 +358,20 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     },
   };
 
+  // plugins (test/fake/*.mjs)
+  const api = { state: st, emit, vendorEvent, calls };
+  const loaded = {};
+  for (const { name, make } of plugins) {
+    const p = (typeof make === 'function' ? make(api) : make) || {};
+    for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
+    for (const [type, fn] of Object.entries(p.requests || {})) {
+      if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
+      handlers[type] = (d) => fn(d, api);
+    }
+    for (const [type, fn] of Object.entries(p.vendor || {})) vendor[type] = (d) => fn(d, api);
+    loaded[name] = p.helpers || {};
+  }
+
   wss.on('connection', (ws) => {
     const salt = randomBytes(16).toString('base64');
     const challenge = randomBytes(16).toString('base64');
@@ -386,6 +417,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   });
 
   return {
+    plugins: loaded,
     state: st,
     calls,
     batches,
