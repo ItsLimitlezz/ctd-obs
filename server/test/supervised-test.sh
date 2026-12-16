@@ -62,12 +62,12 @@ say "started (as ${user}, no capabilities, loopback ports ${ws_port} and ${web_p
 
 # Ready: GET /healthz answers 200
 deadline=$((SECONDS + 180))
-until [ "$(curl -s -o "$work/healthz.json" -w '%{http_code}' "http://127.0.0.1:${web_port}/healthz" || true)" = 200 ]; do
+until [ "$(curl -s -o "$host_tmp/healthz.json" -w '%{http_code}' "http://127.0.0.1:${web_port}/healthz" || true)" = 200 ]; do
 	[ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || die "the container stopped"
-	[ $SECONDS -lt $deadline ] || die "/healthz didn't answer 200 in 180 s: $(cat "$work/healthz.json" 2>/dev/null)"
+	[ $SECONDS -lt $deadline ] || die "/healthz didn't answer 200 in 180 s: $(cat "$host_tmp/healthz.json" 2>/dev/null)"
 	sleep 2
 done
-say "/healthz 200: $(cat "$work/healthz.json")"
+say "/healthz 200: $(cat "$host_tmp/healthz.json")"
 [ "$(read_back 'stat -c %a /data/obs')" = 700 ] || die "CTD_OBS_DATA_DIR isn't 0700"
 
 # obs-websocket with the password from the file
@@ -117,8 +117,8 @@ print("supervised: the page: 401 without an identity header, 200 with a signed o
 EOF
 
 # stdout: JSON lines only, and never the password
-docker logs "$name" >"$work/stdout.log" 2>"$work/stderr.log"
-"$python" - "$work/stdout.log" <<'EOF' || die "stdout isn't JSON lines"
+docker logs "$name" >"$host_tmp/stdout.log" 2>"$host_tmp/stderr.log"
+"$python" - "$host_tmp/stdout.log" <<'EOF' || die "stdout isn't JSON lines"
 import json, sys
 lines = [l for l in open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
 bad = []
@@ -130,7 +130,7 @@ for line in lines:
 assert not bad, f"{len(bad)} non-JSON line(s) on stdout, e.g. {bad[:3]}"
 print(f"supervised: stdout is {len(lines)} JSON lines")
 EOF
-if grep -qF "$password" "$work/stdout.log" "$work/stderr.log"; then
+if grep -qF "$password" "$host_tmp/stdout.log" "$host_tmp/stderr.log"; then
 	die "the password appears in the output"
 fi
 
