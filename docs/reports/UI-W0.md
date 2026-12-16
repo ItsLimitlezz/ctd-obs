@@ -36,3 +36,16 @@
 - Hub tokens: only the icon values exist in the hub. Any Live/Ingest CSS token file wasn't found to align names with.
 - Clicking a scene outside Studio Mode still switches Program, as in OBS. A "lock Program" option is a question for Lucia.
 - Settings shows only the Stream tab (W4 adds Output, Audio, Video and Advanced).
+
+## Update (after W8's review and Lucia's notes)
+- **Merged and green:** ctd/f7-web is merged in; "CTD OBS Web" CI is green on `ad1958e`. The first run failed while setting up the runner (a 403 from packages.microsoft.com's apt repo) and passed on one re-run.
+- **Tokens:** the public names and values are now Relay Pro Max's (W8 Part 3). Text on red fills is void.
+- **Accessibility:** W8's axe audit reports 0 serious or critical violations at 390×844 and 1440×900, with no overflow.
+- **Added:**
+  - Lucia's Scenes hint while live outside Studio Mode (dismissible, remembered);
+  - a connection-lost banner, with controls inert until reconnected;
+  - "← CTD Relay" in supervised mode;
+  - the favicon from the hub's `Icons/OBS/OBS Dark.svg`;
+  - `ctx.openPanel`, and a `ui.propertiesForm` placeholder for W6.
+- **Tests:** 122 passed, 0 failed. Web-server tests: 16 passed, 0 failed.
+- All lanes have the one-pass rebase message (token names, ctx.ui calls).
