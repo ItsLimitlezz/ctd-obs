@@ -14,7 +14,10 @@
 
     obs-websocket vendor "ctd-obs" (for tests from outside OBS): requests
     "show_apply" {collection, profile} and "show_refresh" {}, which answer with
-    the same fields as the procs.
+    the same fields as the procs. Registered only when CTD OBS is started with
+    the environment variable CTD_OBS_TEST_HOOKS=1: show_apply loads a scene
+    collection and profile from any local path, so it isn't offered to every
+    WebSocket client.
 
     C2: OBS's own Scene Collection and Profile switching (menus, frontend API,
     obs-websocket) is refused while any output is active.
@@ -38,6 +41,8 @@
 #include <QMenu>
 
 #include <array>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -181,8 +186,22 @@ void wsShowRefresh(obs_data_t *, obs_data_t *response, void *)
 	calldata_free(&cd);
 }
 
+/* The vendor requests are test hooks: show_apply loads a scene collection and profile from any local path and holds an
+ * obs-websocket thread until the UI thread has done it. Only with CTD_OBS_TEST_HOOKS=1 in the environment
+ * (test/show-profiles/core-apply.ps1); the procs, which the CTD plugin uses, are always there. */
+bool wsTestHooksEnabled()
+{
+	const char *value = std::getenv("CTD_OBS_TEST_HOOKS");
+	return value && std::strcmp(value, "1") == 0;
+}
+
 void wsRegister()
 {
+	if (!wsTestHooksEnabled()) {
+		blog(LOG_INFO, "[ctd-show] obs-websocket test requests off (CTD_OBS_TEST_HOOKS=1 turns them on)");
+		return;
+	}
+
 	proc_handler_t *ph = wsProcHandler();
 	if (!ph) {
 		blog(LOG_INFO, "[ctd-show] obs-websocket not loaded; vendor requests not registered");

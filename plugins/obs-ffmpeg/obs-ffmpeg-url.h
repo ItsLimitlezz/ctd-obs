@@ -6,7 +6,9 @@
 #include <libavutil/time.h>
 #include <libavutil/error.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
+#include <util/bmem.h>
 
 #define HTTP_PROTO "http"
 #define RIST_PROTO "rist"
@@ -24,6 +26,16 @@ typedef struct URLContext {
 } URLContext;
 
 #define UDP_DEFAULT_PAYLOAD_SIZE 1316
+
+/* CTD OBS: a copy of url that is safe to log or show: without its query ('?' and everything after it), where an SRT
+ * URL carries its streamid and passphrase and a RIST URL its secret and password. bfree() the result. */
+static inline char *url_without_query(const char *url)
+{
+	if (!url)
+		return bstrdup("");
+	const char *query = strchr(url, '?');
+	return query ? bstrdup_n(url, (size_t)(query - url)) : bstrdup(url);
+}
 
 /* We need to override libsrt/win/syslog_defs.h due to conflicts w/ some libobs
  * definitions.
