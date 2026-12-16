@@ -39,7 +39,7 @@ Under Relay's `/obs/`, CTD OBS Web **follows Relay Pro**:
 - Relay's tokens and fonts: Space Mono body text, Chakra Petch headings.
 - **Relay Pro's header and menu**, read from `GET /api/pro/shell` (the Studio's `pro-shell.js` pattern; the answer is treated as untrusted, and the page falls back to its own header).
 
-Standalone CTD OBS Web keeps its own look. **This is not built yet.** It goes to W0, with Lucia's approval for ctd-obs.
+Standalone CTD OBS Web keeps its own look. **Built in ctd-obs #96 (W8 OK at e47383e)**: Relay header and menu, the right LIVE pill in Night and Paper, a fit at 1280 (asserted in tests), and under `/obs/` the copy "Send to Relay" / "Stop sending" with a **SENDING** chip. It's in the gallery under "CTD OBS inside Relay Pro Max".
 
 W8 acceptance for that PR:
 - one header only;
@@ -49,7 +49,7 @@ W8 acceptance for that PR:
 - no horizontal scroll at 390;
 - 0 serious axe issues.
 
-The gallery shows standalone CTD OBS Web today. I'll add `/obs/` with the Relay header when it lands. Relay #6's missing-name sentences now fall back to "this profile" (Lester, on `max`).
+Relay #6's missing-name sentences now fall back to "this profile" (Lester, on `max`).
 
 ### What W8 did
 
