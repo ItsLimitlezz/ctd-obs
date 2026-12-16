@@ -10,6 +10,17 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
+// the per-input audio properties OBS keeps (Advanced Audio Properties)
+function audioDefaults() {
+  return {
+    balance: 0.5,
+    syncOffset: 0,
+    monitor: 'OBS_MONITORING_TYPE_NONE',
+    tracks: { 1: true, 2: false, 3: false, 4: false, 5: false, 6: false },
+    mono: false,
+  };
+}
+
 export function createFakeObs({ password = 'test-pass' } = {}) {
   const st = {
     studio: false,
@@ -25,8 +36,8 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       'Camera 2': [{ sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 }],
     },
     inputs: [
-      { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
-      { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true },
+      { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true, ...audioDefaults() },
+      { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true, ...audioDefaults() },
       { inputName: 'Lower third', inputKind: 'image_source', audio: false },
     ],
     transitions: ['Cut', 'Fade'],
@@ -41,6 +52,10 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       profileId: '', profileLocked: false, eventsLive: false, profiles: [],
     },
     sync: { pending: true },
+    // profile.ini; GetProfileParameter / SetProfileParameter
+    profile: { Audio: { SampleRate: '48000', ChannelSetup: 'Stereo' } },
+    // does the CTD plugin answer GetInputMono / SetInputMono? (obs-websocket itself has no mono request)
+    monoSupported: true,
   };
   const calls = [];
   const clients = new Set();
@@ -57,6 +72,13 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
+  // an input that has audio, or OBS's "doesn't support audio" / "not found" errors
+  const audioInput = (name) => {
+    const i = input(name);
+    if (!i) throw [600, 'No input was found'];
+    if (!i.audio) throw [604, 'The specified input does not support audio'];
+    return i;
+  };
 
   const vendor = {
     GetRelayStatus: () => st.relay,
@@ -103,6 +125,17 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       return { ok: true };
     },
     NudgeSyncSource: () => ({ ok: true }),
+    GetInputMono: (d) => {
+      if (!st.monoSupported) throw [100, 'No such vendor request'];
+      return { ok: true, mono: audioInput(d.inputName).mono };
+    },
+    SetInputMono: (d) => {
+      if (!st.monoSupported) throw [100, 'No such vendor request'];
+      const i = audioInput(d.inputName);
+      i.mono = !!d.mono;
+      vendorEvent('InputMonoChanged', { inputName: i.inputName, mono: i.mono });
+      return { ok: true };
+    },
     GetProgramScenes: () => ({
       scenes: [
         { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [] },
@@ -204,7 +237,8 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       return { inputMuted: i.muted };
     },
     SetInputVolume: (d) => {
-      const i = input(d.inputName);
+      const i = audioInput(d.inputName);
+      if (!(d.inputVolumeDb >= -100 && d.inputVolumeDb <= 26)) throw [402, 'inputVolumeDb is out of range'];
       i.volumeDb = d.inputVolumeDb;
       emit('InputVolumeChanged', { inputName: i.inputName, inputVolumeDb: i.volumeDb });
     },
@@ -213,6 +247,54 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       i.muted = !i.muted;
       emit('InputMuteStateChanged', { inputName: i.inputName, inputMuted: i.muted });
       return { inputMuted: i.muted };
+    },
+    SetInputMute: (d) => {
+      const i = audioInput(d.inputName);
+      i.muted = !!d.inputMuted;
+      emit('InputMuteStateChanged', { inputName: i.inputName, inputMuted: i.muted });
+    },
+    SetInputName: (d) => {
+      const i = input(d.inputName);
+      if (!i) throw [600, 'No input was found'];
+      if (input(d.newInputName)) throw [601, 'A source with that name already exists'];
+      i.inputName = d.newInputName;
+      emit('InputNameChanged', { oldInputName: d.inputName, inputName: d.newInputName });
+    },
+    GetInputAudioBalance: (d) => ({ inputAudioBalance: audioInput(d.inputName).balance }),
+    SetInputAudioBalance: (d) => {
+      const i = audioInput(d.inputName);
+      if (!(d.inputAudioBalance >= 0 && d.inputAudioBalance <= 1)) throw [402, 'inputAudioBalance is out of range'];
+      i.balance = d.inputAudioBalance;
+      emit('InputAudioBalanceChanged', { inputName: i.inputName, inputAudioBalance: i.balance });
+    },
+    GetInputAudioSyncOffset: (d) => ({ inputAudioSyncOffset: audioInput(d.inputName).syncOffset }),
+    SetInputAudioSyncOffset: (d) => {
+      const i = audioInput(d.inputName);
+      if (!(d.inputAudioSyncOffset >= -950 && d.inputAudioSyncOffset <= 20000)) throw [402, 'inputAudioSyncOffset is out of range'];
+      i.syncOffset = d.inputAudioSyncOffset;
+      emit('InputAudioSyncOffsetChanged', { inputName: i.inputName, inputAudioSyncOffset: i.syncOffset });
+    },
+    GetInputAudioMonitorType: (d) => ({ monitorType: audioInput(d.inputName).monitor }),
+    SetInputAudioMonitorType: (d) => {
+      const i = audioInput(d.inputName);
+      i.monitor = d.monitorType;
+      emit('InputAudioMonitorTypeChanged', { inputName: i.inputName, monitorType: i.monitor });
+    },
+    GetInputAudioTracks: (d) => ({ inputAudioTracks: { ...audioInput(d.inputName).tracks } }),
+    SetInputAudioTracks: (d) => {
+      const i = audioInput(d.inputName);
+      for (const [k, v] of Object.entries(d.inputAudioTracks || {})) {
+        if (!(k in i.tracks)) throw [402, 'No such track'];
+        i.tracks[k] = !!v;
+      }
+      emit('InputAudioTracksChanged', { inputName: i.inputName, inputAudioTracks: { ...i.tracks } });
+    },
+    GetProfileParameter: (d) => {
+      const v = (st.profile[d.parameterCategory] || {})[d.parameterName];
+      return { parameterValue: v ?? null, defaultParameterValue: null };
+    },
+    SetProfileParameter: (d) => {
+      (st.profile[d.parameterCategory] ||= {})[d.parameterName] = d.parameterValue;
     },
     GetStreamServiceSettings: () => ({ streamServiceType: st.service.type, streamServiceSettings: st.service.settings }),
     SetStreamServiceSettings: (d) => {
@@ -271,6 +353,23 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       Object.assign(st.relay, {
         link: 'connected', pairingPending: false, pairingCode: '', approveUrl: '', message: 'Connected',
         profiles: [{ id: 'p1', name: 'Sunday service', status: 'live' }, { id: 'p2', name: 'Rehearsal', status: '' }],
+      });
+    },
+    // n more audio inputs ("Audio 1" …), announced the way OBS does
+    addAudioInputs(n, prefix = 'Audio') {
+      for (let k = 1; k <= n; k++) {
+        const inputName = `${prefix} ${k}`;
+        st.inputs.push({ inputName, inputKind: 'ffmpeg_source', volumeDb: -(k % 12), muted: false, audio: true, ...audioDefaults() });
+        emit('InputCreated', { inputName, inputKind: 'ffmpeg_source' });
+      }
+    },
+    // one InputVolumeMeters event for every audio input: peak / magnitude as multipliers (not dB)
+    metersAll({ magnitude = 0.2, peak = 0.4, channels = 2 } = {}) {
+      emit('InputVolumeMeters', {
+        inputs: st.inputs.filter((i) => i.audio).map((i) => ({
+          inputName: i.inputName,
+          inputLevelsMul: Array.from({ length: channels }, () => [magnitude, peak, peak]),
+        })),
       });
     },
     meters() {

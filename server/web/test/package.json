@@ -4,7 +4,8 @@
   "type": "module",
   "description": "CTD OBS Web end-to-end tests (CTD OBS F7)",
   "scripts": {
-    "test": "node run.mjs"
+    "test": "node run.mjs && node audio.mjs",
+    "test:audio": "node audio.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0",
