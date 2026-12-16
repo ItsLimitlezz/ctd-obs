@@ -49,7 +49,14 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   editBtn.type = 'button';
   editBtn.className = 'btn btn-secondary pe-edit';
   editBtn.textContent = T('Edit transform…');
-  toolbar.append(status, snapBox.label, liveBox.label, editBtn);
+  // shown for as long as edits go straight to air, whatever is selected (W8: the confirm can't be the only cue)
+  const liveChip = ctx.ui && typeof ctx.ui.statusPill === 'function'
+    ? ctx.ui.statusPill('live', T('Editing Program (live)'))
+    : Object.assign(document.createElement('span'), { textContent: T('Editing Program (live)') });
+  liveChip.classList.add('pe-live-chip');
+  liveChip.setAttribute('role', 'status');
+  liveChip.hidden = true;
+  toolbar.append(liveChip, status, snapBox.label, liveBox.label, editBtn);
   (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
   function labelled(text, cls) {
     // W0's switch where there is one (44 px target); a plain checkbox otherwise
@@ -70,7 +77,8 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   const st = {
     scene: sceneName,
     canvas: { width: 1920, height: 1080 },
-    items: [], // from loadSceneItems
+    items: [], // the scene's own items, from loadSceneItems (a group's children in item.childItems)
+    all: [], // items + every group's children
     selected: new Set(),
     hover: null,
     guides: { x: null, y: null },
@@ -104,9 +112,42 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   }
 
   const editable = () => !!st.scene && (!live.isLive(st.scene) || st.editLive);
-  const byId = (id) => st.items.find((i) => i.sceneItemId === id);
-  const selectedItems = () => [...st.selected].map(byId).filter(Boolean);
-  const movable = () => selectedItems().filter((i) => !i.sceneItemLocked && i.transform);
+  // Items are keyed by scene and id: a source inside a group belongs to the group (its sceneName is the group's name,
+  // as obs-websocket expects) and its transform is in the group's space. st.all = the scene's items + groups' children.
+  const keyOf = (scene, id) => `${scene}\u0000${id}`;
+  const byKey = (k) => st.all.find((i) => i.key === k);
+  const find = (scene, id) => byKey(keyOf(scene, id));
+  const selectedItems = () => [...st.selected].map(byKey).filter(Boolean);
+  const movable = () => selectedItems().filter((i) => !i.sceneItemLocked && i.transform && (!i.parent || i.parent.transform));
+  const isOurScene = (name) => name === st.scene || st.items.some((i) => i.isGroup && i.sourceName === name);
+  // between the canvas and an item's own space (the group's, for a source inside a group)
+  const toLocal = (item, p) => (item.parent ? g.canvasToGroup(item.parent.transform, p.x, p.y) || p : p);
+  const fromLocal = (item, p) => (item.parent ? g.groupToCanvas(item.parent.transform, p.x, p.y) : p);
+  const localDelta = (item, dx, dy) => (item.parent ? g.deltaInGroup(item.parent.transform, dx, dy) : { x: dx, y: dy });
+  const canvasCorners = (item) => g.corners(item.transform).map((p) => fromLocal(item, p));
+  const canvasBox = (item) => g.boxOfPoints(canvasCorners(item));
+  const groupScale = (item) => (item.parent ? Math.abs(item.parent.transform.scaleX) || 1 : 1);
+  const containsAt = (item, p, slop = 0) => {
+    const l = toLocal(item, p);
+    return g.contains(item.transform, l.x, l.y, slop / groupScale(item));
+  };
+  // the top-most visible source under p: inside `group` (a group item) if given, else at the scene's top level
+  function hitAt(p, slop, group = null) {
+    const list = group ? group.childItems : st.items;
+    return [...list].filter((i) => i.sceneItemEnabled !== false && i.transform)
+      .sort((a, b) => b.sceneItemIndex - a.sceneItemIndex).find((i) => containsAt(i, p, slop)) || null;
+  }
+  // the group whose sources are being worked on (a source inside it is selected), else null
+  const openGroup = () => selectedItems().find((i) => i.parent)?.parent || null;
+  function handleAtItem(item, p, radius) {
+    let best = null;
+    for (const hd of g.HANDLES) {
+      const q = fromLocal(item, g.toCanvas(item.transform, hd.u, hd.v));
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d <= radius && (!best || d < best.d)) best = { ...hd, d };
+    }
+    return best;
+  }
 
   // ---- geometry between CSS px on the overlay and canvas px
   function frame() {
@@ -138,11 +179,32 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       if (seq !== st.loadSeq) return;
       st.canvas = canvas;
       // keep optimistic transforms of items still being written
+      const keep = (i, scene) => {
+        const old = find(scene, i.sceneItemId);
+        const item = { ...i, scene, key: keyOf(scene, i.sceneItemId), parent: null };
+        if (old && setter.pending(scene, i.sceneItemId)) item.transform = old.transform;
+        return item;
+      };
+      const all = [];
       st.items = items.map((i) => {
-        const old = byId(i.sceneItemId);
-        return old && setter.pending(st.scene, i.sceneItemId) ? { ...i, transform: old.transform } : i;
+        const item = keep(i, st.scene);
+        all.push(item);
+        item.childItems = (i.children || []).map((c) => {
+          const child = keep(c, i.sourceName);
+          child.parent = item;
+          all.push(child);
+          return child;
+        });
+        delete item.children;
+        return item;
       });
-      for (const id of [...st.selected]) if (!byId(id)) st.selected.delete(id);
+      st.all = all;
+      for (const k of [...st.selected]) if (!byKey(k)) st.selected.delete(k);
+      // a selection made inside a group before its items were loaded (Sources list)
+      if (!st.selected.size) {
+        const sel = readSelection(ctx);
+        if (isOurScene(sel.sceneName)) st.selected = new Set(sel.sceneItemIds.map((id) => keyOf(sel.sceneName, id)).filter(byKey));
+      }
       renderUi();
     } catch (err) {
       if (seq === st.loadSeq) status.textContent = `${T('Preview editor')}: ${err.message}`;
@@ -153,28 +215,27 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   const on = (type, fn) => listen(obs, type, fn);
   const offs = [
     on('SceneItemTransformChanged', (d) => {
-      if (d.sceneName !== st.scene) return;
-      const item = byId(d.sceneItemId);
-      if (!item || setter.pending(st.scene, d.sceneItemId) || (st.drag && st.selected.has(d.sceneItemId))) return;
+      const item = find(d.sceneName, d.sceneItemId);
+      if (!item || setter.pending(d.sceneName, d.sceneItemId) || (st.drag && st.selected.has(item.key))) return;
       item.transform = g.normalise({ ...item.transform, ...d.sceneItemTransform });
       draw();
     }),
     on('SceneItemLockStateChanged', (d) => {
-      const item = d.sceneName === st.scene && byId(d.sceneItemId);
+      const item = find(d.sceneName, d.sceneItemId);
       if (item) {
         item.sceneItemLocked = d.sceneItemLocked;
         renderUi();
       }
     }),
     on('SceneItemEnableStateChanged', (d) => {
-      const item = d.sceneName === st.scene && byId(d.sceneItemId);
+      const item = find(d.sceneName, d.sceneItemId);
       if (item) {
         item.sceneItemEnabled = d.sceneItemEnabled;
         draw();
       }
     }),
     ...['SceneItemCreated', 'SceneItemRemoved', 'SceneItemListReindexed'].map((e) =>
-      on(e, (d) => d.sceneName === st.scene && load())),
+      on(e, (d) => isOurScene(d.sceneName) && load())),
     on('SceneNameChanged', (d) => {
       if (d.oldSceneName === st.scene) setScene(d.sceneName);
     }),
@@ -182,20 +243,21 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   ];
   const unsubSel = store.subscribe(SELECTION_KEY, () => {
     const sel = readSelection(ctx);
-    if (sel.sceneName !== st.scene) return;
-    const same = sel.sceneItemIds.length === st.selected.size && sel.sceneItemIds.every((id) => st.selected.has(id));
-    if (same) return;
-    st.selected = new Set(sel.sceneItemIds);
+    if (!isOurScene(sel.sceneName)) return;
+    const keys = sel.sceneItemIds.map((id) => keyOf(sel.sceneName, id));
+    if (keys.length === st.selected.size && keys.every((k) => st.selected.has(k))) return;
+    st.selected = new Set(keys);
     renderUi();
   });
   {
     const sel = readSelection(ctx);
-    if (sel.sceneName === st.scene) st.selected = new Set(sel.sceneItemIds);
+    if (sel.sceneName === st.scene) st.selected = new Set(sel.sceneItemIds.map((id) => keyOf(st.scene, id)));
   }
 
-  function select(ids) {
-    st.selected = new Set(ids);
-    writeSelection(ctx, st.scene, [...st.selected]);
+  // items: all from one scene (the scene, or one group); the selection is shared as { sceneName, sceneItemIds }
+  function select(items) {
+    st.selected = new Set(items.map((i) => i.key));
+    writeSelection(ctx, items[0]?.scene || st.scene, items.map((i) => i.sceneItemId));
     renderUi();
   }
 
@@ -251,13 +313,25 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     }
     c.setLineDash([]);
     // hover
-    const hover = st.hover !== null && !st.selected.has(st.hover) ? byId(st.hover) : null;
+    const hover = st.hover !== null && !st.selected.has(st.hover) ? byKey(st.hover) : null;
     if (hover && hover.transform) {
       c.strokeStyle = BOX;
       c.globalAlpha = 0.55;
       c.lineWidth = 1 * dpr;
-      poly(g.corners(hover.transform));
+      poly(canvasCorners(hover));
       c.stroke();
+      c.globalAlpha = 1;
+    }
+    // the group being worked in: a dashed outline round it
+    const grp = openGroup();
+    if (grp && grp.transform) {
+      c.strokeStyle = BOX;
+      c.globalAlpha = 0.6;
+      c.lineWidth = 1 * dpr;
+      c.setLineDash([3 * dpr, 3 * dpr]);
+      poly(g.corners(grp.transform));
+      c.stroke();
+      c.setLineDash([]);
       c.globalAlpha = 1;
     }
     // selection: red box, 8 handles (none when locked or read-only)
@@ -268,13 +342,13 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       c.strokeStyle = BOX;
       c.lineWidth = 2 * dpr;
       if (locked) c.setLineDash([5 * dpr, 4 * dpr]);
-      poly(g.corners(item.transform));
+      poly(canvasCorners(item));
       c.stroke();
       c.setLineDash([]);
       if (!locked && editable()) {
         const hs = (one ? HANDLE_PX : HANDLE_PX - 2) * dpr;
         for (const hd of g.HANDLES) {
-          const [x, y] = P(g.toCanvas(item.transform, hd.u, hd.v));
+          const [x, y] = P(fromLocal(item, g.toCanvas(item.transform, hd.u, hd.v)));
           c.fillStyle = ACCENT;
           c.fillRect(x - hs / 2, y - hs / 2, hs, hs);
           c.strokeStyle = VOID;
@@ -283,10 +357,10 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
         }
       }
       // name tag
-      const label = `${locked ? '🔒 ' : ''}${item.sourceName}`;
+      const label = `${locked ? '🔒 ' : ''}${item.parent ? `${item.parent.sourceName} › ` : ''}${item.sourceName}`;
       c.font = `${12 * dpr}px ${tok('--font-body', 'sans-serif')}`;
       const tw = c.measureText(label).width + 8 * dpr;
-      const box = g.aabb(item.transform);
+      const box = canvasBox(item);
       const lx = Math.min(Math.max(0, ox + box.left * s), W - tw);
       const ly = Math.max(0, oy + box.top * s - 18 * dpr);
       c.fillStyle = VOID;
@@ -302,6 +376,9 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     const isLive = live.isLive(st.scene);
     const canEdit = editable();
     overlay.classList.toggle('pe-off', !canEdit);
+    const editingLive = isLive && st.editLive;
+    liveChip.hidden = !editingLive;
+    overlay.classList.toggle('pe-editing-live', editingLive);
     liveBox.label.hidden = !isLive;
     liveBox.input.checked = st.editLive;
     liveBox.label.classList.toggle('pe-live-on', st.editLive);
@@ -309,49 +386,59 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     editBtn.disabled = sel.length !== 1 || !canEdit;
     status.classList.toggle('pe-warn', isLive);
     overlay.dataset.editable = String(canEdit);
-    overlay.dataset.selected = [...st.selected].join(',');
+    overlay.dataset.selected = sel.map((i) => i.sceneItemId).join(',');
+    overlay.dataset.selectedScene = sel.length ? sel[0].scene : '';
+    // prose in the body font; position and size in --font-num (.pe-num)
     let text;
+    let nums = '';
     if (!st.scene) text = '';
     else if (isLive && !st.editLive) text = T('On Program: read-only. Turn on Edit live to change the show.');
     else if (!sel.length) text = isLive ? T('Editing the live picture.') : T('Click a source to select it.');
     else if (sel.length === 1) {
-      const t = sel[0].transform;
-      const b = t ? g.aabb(t) : null;
-      text = `${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}` +
-        (b ? ` · ${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}` : '');
+      const b = sel[0].transform ? canvasBox(sel[0]) : null;
+      text = `${sel[0].parent ? `${sel[0].parent.sourceName} › ` : ''}${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}`;
+      if (b) nums = `${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}`;
     } else text = `${sel.length} ${T('sources selected')}`;
-    status.textContent = text;
+    status.replaceChildren(document.createTextNode(text));
+    if (nums) {
+      const n = document.createElement('span');
+      n.className = 'pe-num';
+      n.textContent = nums;
+      status.append(document.createTextNode(' · '), n);
+    }
     draw();
   }
 
   // ---- writing
   // after our writes land, read back what OBS made of them (also covers sessions without the high-volume
   // SceneItemTransformChanged subscription)
-  async function reconcile(ids) {
+  async function reconcile(keys) {
     const scene = st.scene;
-    await Promise.all(ids.map(async (id) => {
-      const t = await getTransform(obs, scene, id).catch(() => null);
-      const item = byId(id);
-      if (t && item && scene === st.scene && !setter.pending(scene, id) && !st.drag) item.transform = t;
+    const items = keys.map(byKey).filter(Boolean);
+    // OBS refits a group round what's inside it, so read the group back too
+    for (const p of new Set(items.map((i) => i.parent).filter(Boolean))) items.push(p);
+    await Promise.all(items.map(async (item) => {
+      const t = await getTransform(obs, item.scene, item.sceneItemId).catch(() => null);
+      if (t && scene === st.scene && !setter.pending(item.scene, item.sceneItemId) && !st.drag) item.transform = t;
     }));
     renderUi();
   }
   const settle = () => {
-    const ids = [...st.selected];
-    setter.flush().then(() => reconcile(ids));
+    const keys = [...st.selected];
+    setter.flush().then(() => reconcile(keys));
   };
-  function apply(id, t) {
-    const item = byId(id);
+  function apply(key, t) {
+    const item = byKey(key);
     if (!item) return;
     item.transform = t;
-    setter.queue(st.scene, id, t);
+    setter.queue(item.scene, item.sceneItemId, t);
   }
 
   function snapping(e) {
     return st.snap && !(e && (e.ctrlKey || e.metaKey));
   }
   function targets() {
-    const others = st.items.filter((i) => !st.selected.has(i.sceneItemId) && i.sceneItemEnabled !== false && i.transform)
+    const others = st.items.filter((i) => !st.selected.has(i.key) && i.sceneItemEnabled !== false && i.transform)
       .map((i) => g.aabb(i.transform));
     return g.snapTargets(st.canvas, others);
   }
@@ -363,8 +450,10 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     st.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!editable()) {
       // read-only: still let people pick a source (it syncs with the Sources list)
-      const hit = g.hitTest(st.items, ...Object.values(toCanvasPt(e)));
-      if (hit) select([hit.sceneItemId]);
+      const p = toCanvasPt(e);
+      const grp = openGroup();
+      const hit = (grp && hitAt(p, 0, grp)) || hitAt(p, 0);
+      if (hit) select([hit]);
       return;
     }
     overlay.setPointerCapture?.(e.pointerId);
@@ -375,31 +464,32 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     // a handle of the single selected item
     const sel = movable();
     if (st.selected.size === 1 && sel.length === 1) {
-      const hd = g.handleAt(sel[0].transform, p.x, p.y, radius);
+      const hd = handleAtItem(sel[0], p, radius);
       if (hd) {
-        st.drag = { mode: e.altKey ? 'crop' : 'scale', id: sel[0].sceneItemId, hd, start: sel[0].transform, p0: p };
+        st.drag = { mode: e.altKey ? 'crop' : 'scale', key: sel[0].key, hd, start: sel[0].transform, p0: p };
         e.preventDefault();
         return;
       }
     }
     const slop = e.pointerType === 'mouse' ? 0 : TOUCH_SLOP * f.k;
-    // the top-most source, like OBS; pressing on one that's already selected drags the whole selection
-    const hit = g.hitTest(st.items, p.x, p.y, slop);
+    // the top-most source, like OBS (a click on a group picks the group); while working inside a group, a click on
+    // another of its sources picks that one. Pressing on something already selected drags the whole selection.
+    const grp = openGroup();
+    const hit = (grp && hitAt(p, slop, grp)) || hitAt(p, slop);
     if (!hit) {
       if (!e.shiftKey) select([]);
       return;
     }
     if (e.shiftKey) {
-      const ids = new Set(st.selected);
-      if (ids.has(hit.sceneItemId)) ids.delete(hit.sceneItemId);
-      else ids.add(hit.sceneItemId);
-      select([...ids]);
+      // one scene (or one group) at a time
+      const same = selectedItems().filter((i) => i.scene === hit.scene);
+      select(st.selected.has(hit.key) ? same.filter((i) => i.key !== hit.key) : [...same, hit]);
       return;
     }
-    if (!st.selected.has(hit.sceneItemId)) select([hit.sceneItemId]);
+    if (!st.selected.has(hit.key)) select([hit]);
     const items = movable();
     if (!items.length) return; // locked
-    st.drag = { mode: 'move', p0: p, starts: new Map(items.map((i) => [i.sceneItemId, i.transform])), moved: false };
+    st.drag = { mode: 'move', p0: p, starts: new Map(items.map((i) => [i.key, i.transform])), moved: false };
     overlay.classList.add('pe-move');
     e.preventDefault();
   });
@@ -410,8 +500,9 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     const d = st.drag;
     if (!d) {
       if (e.pointerType === 'mouse') {
-        const hit = g.hitTest(st.items, p.x, p.y);
-        const id = hit ? hit.sceneItemId : null;
+        const grp = openGroup();
+        const hit = (grp && hitAt(p, 0, grp)) || hitAt(p, 0);
+        const id = hit ? hit.key : null;
         if (id !== st.hover) {
           st.hover = id;
           draw();
@@ -424,25 +515,31 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     const threshold = snapping(e) ? SNAP_PX * f.k : 0;
     if (d.mode === 'pinch') return movePinch();
     if (d.mode === 'move') {
-      const ids = [...d.starts.keys()];
-      const { transforms, guides } = g.moveGroup([...d.starts.values()], p.x - d.p0.x, p.y - d.p0.y, {
-        targets: threshold ? targets() : null, threshold,
+      const keys = [...d.starts.keys()];
+      // inside a group, the move is in the group's space (and canvas guides don't apply)
+      const first = byKey(keys[0]);
+      const inGroup = !!(first && first.parent);
+      const dl = first ? localDelta(first, p.x - d.p0.x, p.y - d.p0.y) : { x: 0, y: 0 };
+      const { transforms, guides } = g.moveGroup([...d.starts.values()], dl.x, dl.y, {
+        targets: threshold && !inGroup ? targets() : null, threshold,
       });
       st.guides = guides;
-      ids.forEach((id, n) => apply(id, transforms[n]));
+      keys.forEach((k, n) => apply(k, transforms[n]));
       d.moved = true;
     } else {
+      const item = byKey(d.key);
       let q = p;
       st.guides = { x: null, y: null };
-      if (threshold && d.start.rotation % 90 === 0) {
+      if (threshold && item && !item.parent && d.start.rotation % 90 === 0) {
         const s = g.snapPoint(p, targets(), threshold);
         q = s;
         st.guides = s.guides;
       }
+      if (item) q = toLocal(item, q);
       const next = d.mode === 'crop'
         ? g.cropTo(d.start, d.hd, q.x, q.y)
         : g.scaleTo(d.start, d.hd, q.x, q.y, { keepAspect: !e.shiftKey });
-      apply(d.id, next);
+      apply(d.key, next);
     }
     renderUi();
   });
@@ -470,19 +567,25 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       draw();
     }
   });
-  overlay.addEventListener('dblclick', () => {
+  // double-click: into a group (selects the source under the pointer inside it), else Edit transform
+  overlay.addEventListener('dblclick', (e) => {
     const sel = selectedItems();
-    if (sel.length === 1 && editable()) openTransform(ctx, st.scene, sel[0].sceneItemId);
+    if (sel.length !== 1) return;
+    if (sel[0].isGroup) {
+      const child = hitAt(toCanvasPt(e), e.pointerType === 'mouse' ? 0 : TOUCH_SLOP * frame().k, sel[0]);
+      if (child) return select([child]);
+    }
+    if (editable()) openTransform(ctx, sel[0].scene, sel[0].sceneItemId);
   });
 
   function handleCursor(p) {
     const sel = movable();
     if (st.selected.size !== 1 || sel.length !== 1) return '';
-    const hd = g.handleAt(sel[0].transform, p.x, p.y, HANDLE_PX * frame().k);
-    if (!hd) return g.contains(sel[0].transform, p.x, p.y) ? 'move' : '';
-    // direction on screen, after flip and rotation
-    const c = g.centreOf(sel[0].transform);
-    const q = g.toCanvas(sel[0].transform, hd.u, hd.v);
+    const hd = handleAtItem(sel[0], p, HANDLE_PX * frame().k);
+    if (!hd) return containsAt(sel[0], p) ? 'move' : '';
+    // direction on screen, after flip, rotation and the group's transform
+    const c = fromLocal(sel[0], g.centreOf(sel[0].transform));
+    const q = fromLocal(sel[0], g.toCanvas(sel[0].transform, hd.u, hd.v));
     const a = ((Math.atan2(q.y - c.y, q.x - c.x) * 180) / Math.PI + 360) % 180;
     return a < 22.5 || a >= 157.5 ? 'ew-resize' : a < 67.5 ? 'nwse-resize' : a < 112.5 ? 'ns-resize' : 'nesw-resize';
   }
@@ -495,7 +598,7 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   function startPinch() {
     const items = movable();
     if (!items.length) return;
-    st.drag = { mode: 'pinch', d0: pinchDist(), starts: new Map(items.map((i) => [i.sceneItemId, i.transform])) };
+    st.drag = { mode: 'pinch', d0: pinchDist(), starts: new Map(items.map((i) => [i.key, i.transform])) };
   }
   function movePinch() {
     const d = st.drag;
@@ -518,7 +621,10 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     if (dir) {
       e.preventDefault();
       if (!editable()) return;
-      for (const item of movable()) apply(item.sceneItemId, g.move(item.transform, ...dir));
+      for (const item of movable()) {
+        const dl = localDelta(item, ...dir);
+        apply(item.key, g.move(item.transform, dl.x, dl.y));
+      }
       renderUi();
       return;
     }
@@ -529,7 +635,7 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       const sel = selectedItems();
       if (sel.length === 1 && editable()) {
         e.preventDefault();
-        openTransform(ctx, st.scene, sel[0].sceneItemId);
+        openTransform(ctx, sel[0].scene, sel[0].sceneItemId);
       }
     }
   });
@@ -550,7 +656,7 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   });
   editBtn.addEventListener('click', () => {
     const sel = selectedItems();
-    if (sel.length === 1) openTransform(ctx, st.scene, sel[0].sceneItemId);
+    if (sel.length === 1) openTransform(ctx, sel[0].scene, sel[0].sceneItemId);
   });
 
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(draw) : null;
@@ -563,8 +669,9 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     st.editLive = false;
     st.drag = null;
     const sel = readSelection(ctx);
-    st.selected = new Set(sel.sceneName === st.scene ? sel.sceneItemIds : []);
+    st.selected = new Set(sel.sceneName === st.scene ? sel.sceneItemIds.map((id) => keyOf(st.scene, id)) : []);
     st.items = [];
+    st.all = [];
     load();
     renderUi();
   }

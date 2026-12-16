@@ -330,3 +330,38 @@ export function moveGroup(transforms, dx, dy, { targets = null, threshold = 0 } 
   }
   return { transforms: moved, guides };
 }
+
+// ------------------------------------------------------------ groups
+// A source inside a group has its transform in the group's own space: (0, 0) is the group's top-left and the group's
+// sourceWidth × sourceHeight is its size. The group's transform then maps that space onto the canvas.
+
+export function groupToCanvas(groupT, x, y) {
+  const gt = normalise(groupT);
+  const sw = gt.sourceWidth || 1;
+  const sh = gt.sourceHeight || 1;
+  return toCanvas(gt, x / sw, y / sh);
+}
+
+export function canvasToGroup(groupT, x, y) {
+  const gt = normalise(groupT);
+  const u = toUnit(gt, x, y);
+  if (!u) return null;
+  return { x: u.u * (gt.sourceWidth || 1), y: u.v * (gt.sourceHeight || 1) };
+}
+
+// a canvas-space delta (dx, dy) as a delta in the group's space (for moving and nudging what's inside)
+export function deltaInGroup(groupT, dx, dy) {
+  const a = canvasToGroup(groupT, 0, 0);
+  const b = canvasToGroup(groupT, dx, dy);
+  return a && b ? { x: b.x - a.x, y: b.y - a.y } : { x: dx, y: dy };
+}
+
+export function boxOfPoints(points) {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const right = Math.max(...xs);
+  const bottom = Math.max(...ys);
+  return { left, top, right, bottom, cx: (left + right) / 2, cy: (top + bottom) / 2, w: right - left, h: bottom - top };
+}

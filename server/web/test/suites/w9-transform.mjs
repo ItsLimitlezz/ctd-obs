@@ -1,12 +1,15 @@
-// Lane W9: Edit Transform dialog and the preview editor, against fake-obs.mjs.
-// A test-only page (served by page.route, never shipped) mounts the editor on a program picture the way the shell does.
-// Called from run.mjs; also runs the geometry unit tests (geometry.test.mjs).
+// Lane W9's suite (run by run.mjs): the Edit Transform dialog and the preview editor, against the fake obs-websocket
+// (test/fake/w9-transforms.mjs). A test-only page, written into a same-origin tab (never shipped), mounts the editor
+// on a program picture the way the shell does. Also runs the geometry unit tests (../geometry.test.mjs).
 
 import { spawnSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const webRoot = join(here, '..', '..');
 
 const HARNESS = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -59,12 +62,9 @@ window.__ed = createPreviewEditor(ctx, img, { sceneName: scene });
 window.__ready = true;
 </script></body></html>`;
 
-// test-only pages run.mjs serves (never part of the page)
-export const TEST_PAGES = { '/__test/transform.html': HARNESS };
-
-export async function transformTests(browser, { base, fake, check, until, sleep, webRoot }) {
+export default async function ({ browser, base, fake, check, until, sleep }) {
   // geometry unit tests
-  const unit = spawnSync(process.execPath, ['--test', join(here, 'geometry.test.mjs')], { encoding: 'utf8' });
+  const unit = spawnSync(process.execPath, ['--test', join(here, '..', 'geometry.test.mjs')], { encoding: 'utf8' });
   const passed = /# pass (\d+)/.exec(unit.stdout)?.[1];
   check(unit.status === 0, `geometry unit tests (${passed ?? '?'} passed)${unit.status ? `\n${unit.stdout}${unit.stderr}` : ''}`);
 
@@ -74,17 +74,18 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   const near = (a, b, eps) => Math.abs(a - b) <= eps;
 
   async function open(page, scene = 'Camera 1') {
-    await page.goto(`${base}__test/transform.html?scene=${encodeURIComponent(scene)}`);
+    // a same-origin URL (a 404 is fine), then the harness written into it, so /ws and the modules are same-origin
+    await page.goto(`${base}__w9-harness?scene=${encodeURIComponent(scene)}`);
+    await page.setContent(HARNESS);
     await until(() => page.evaluate(() => window.__ready === true), 8000);
     await until(() => page.evaluate(() => window.__ed.state.items.length > 0));
   }
 
   fake.state.program = 'Camera 1';
   fake.state.studio = false;
-  // the page tests hid, locked and reordered the lower third: put the scene back as fake-obs starts it
-  fake.state.items['Camera 1'].sort((a, b) => a.sceneItemId - b.sceneItemId).forEach((i, n) => {
-    Object.assign(i, { sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: n });
-  });
+  // the page tests hid, locked, reordered and moved things: put the scene back as the fake starts it
+  fake.plugins['w9-transforms'].resetScene('Camera 1');
+  fake.plugins['w9-transforms'].resetScene('Camera 2');
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -124,13 +125,20 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   page.once('dialog', (d) => d.accept());
   await page.click('.pe-live input');
   check(await until(async () => (await attr('data-editable')) === 'true'), 'editor: "Edit live" after confirming');
+  check(await until(() => page.isVisible('.pe-live-chip')), 'editor: "Editing Program (live)" chip while editing live');
+  check(await page.$eval('.pe-overlay', (e) => e.classList.contains('pe-editing-live')), 'editor: on-air frame while editing live');
+  await page.click('.pe-overlay', { position: { x: 200 / k, y: 850 / k } });
+  check(await page.isVisible('.pe-live-chip') && (await attr('data-selected')) === '2', 'editor: the chip stays with a source selected');
+  await page.screenshot({ path: join(webRoot, 'test', 'out-transform-live.png') }).catch(() => {});
   await page.uncheck('.pe-live input');
+  check(await until(() => page.isHidden('.pe-live-chip')), 'editor: chip gone once "Edit live" is off');
 
   // off Program: editable
   fake.state.program = 'Camera 2';
   fake.emit('CurrentProgramSceneChanged', { sceneName: 'Camera 2' });
   check(await until(async () => (await attr('data-editable')) === 'true'), 'editor: editable once the scene leaves Program');
   check(await page.isHidden('.pe-live'), 'editor: no "Edit live" off Program');
+  check(await page.isHidden('.pe-live-chip'), 'editor: no live chip off Program');
 
   // hit testing
   await page.click('.pe-overlay', { position: { x: 1000 / k, y: 300 / k } });
@@ -211,6 +219,48 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   await page.evaluate(() => window.__ctx.obs.call('SetSceneItemLocked', { sceneName: 'Camera 1', sceneItemId: 2, sceneItemLocked: false }));
   await until(async () => !(await status()).includes('locked'));
 
+  // ---- groups: a click picks the group; double-click goes in; then its sources are edited in the group's space
+  const w9 = fake.plugins['w9-transforms'];
+  w9.addGroup('Camera 1');
+  check(await until(() => page.evaluate(() => window.__ed.state.all.some((i) => i.sourceName === 'Bug'))), 'groups: the editor loads what is inside a group');
+  const selScene = () => attr('data-selected-scene');
+  const bug = () => fake.state.items['Corner group'].find((i) => i.sourceName === 'Bug').sceneItemTransform;
+  await page.click('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check((await attr('data-selected')) === '10' && (await selScene()) === 'Camera 1', 'groups: a click on a group picks the group, like OBS');
+  await page.dblclick('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check(await until(async () => (await attr('data-selected')) === '1' && (await selScene()) === 'Corner group'),
+    'groups: double-click goes into the group and picks the source under the pointer');
+  const gsel = await page.evaluate(() => window.__store.get('selectedSceneItem'));
+  check(gsel.sceneName === 'Corner group' && gsel.sceneItemIds.join() === '1', 'groups: shared selection names the group as the scene (obs-websocket)');
+  check((await status()).startsWith('Corner group › Logo'), 'groups: status shows group › source');
+  await page.click('.pe-overlay', { position: { x: 1300 / k, y: 330 / k } });
+  check((await attr('data-selected')) === '2' && (await selScene()) === 'Corner group', 'groups: inside a group, a click picks another of its sources');
+  await page.uncheck('.pe-snap input');
+  await drag([1300, 330], [1350, 350], { steps: 8 });
+  check(await until(() => near(bug().positionX, 500, 2 * k + 1) && near(bug().positionY, 340, 2 * k + 1)),
+    `groups: dragging moves it in the group's space (×2 for a ×0.5 group: ${bug().positionX.toFixed(1)}, ${bug().positionY.toFixed(1)})`);
+  check(sets().slice(-1)[0].requestData.sceneName === 'Corner group', 'groups: SetSceneItemTransform names the group as the scene');
+  const bx = bug().positionX;
+  await page.focus('.pe-overlay');
+  await page.keyboard.press('ArrowRight');
+  check(await until(() => near(bug().positionX, bx + 2, 1e-6)), 'groups: nudge moves one canvas pixel (2 px in a ×0.5 group)');
+  const b0 = { ...bug() };
+  const brC = [1000 + (b0.positionX + 400) * 0.5, 100 + (b0.positionY + 300) * 0.5]; // its bottom-right on the canvas
+  await drag(brC, [brC[0] + 100, brC[1] + 50], { steps: 10 });
+  check(await until(() => bug().scaleX > 1.3 && near(bug().scaleX, bug().scaleY, 1e-6)),
+    `groups: a handle scales it, aspect kept (${bug().scaleX.toFixed(3)})`);
+  check(near(bug().positionX, b0.positionX, 1e-6) && near(bug().positionY, b0.positionY, 1e-6), 'groups: the opposite corner stays put');
+  await sleep(300);
+  await page.screenshot({ path: join(webRoot, 'test', 'out-transform-group.png') }).catch(() => {});
+  await page.evaluate(() => window.__store.set('selectedSceneItem', { sceneName: 'Corner group', sceneItemIds: [1], sceneItemId: 1 }));
+  check(await until(async () => (await attr('data-selected')) === '1' && (await selScene()) === 'Corner group'),
+    'groups: a source inside a group picked in the Sources list shows on the preview');
+  await page.keyboard.press('Escape');
+  await page.click('.pe-overlay', { position: { x: 1100 / k, y: 170 / k } });
+  check((await attr('data-selected')) === '10', 'groups: after Escape, a click picks the group again');
+  w9.removeGroup('Camera 1');
+  check(await until(() => page.evaluate(() => !window.__ed.state.all.some((i) => i.sourceName === 'Bug'))), 'groups: removing the group clears it');
+
   // screenshot: selection with a guide showing
   await page.check('.pe-snap input');
   await page.mouse.move(...at(300, 760));
@@ -275,6 +325,16 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   await page.evaluate(() => window.__transform.openTransform(window.__ctx, 'Camera 1', 2));
   check(await until(() => page.isVisible('.tf-live')), 'dialog: warns when the scene is on Program');
   check(await page.isDisabled('#tf-positionX'), 'dialog: fields locked on Program');
+  {
+    const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+    await sleep(400);
+    await page.addScriptTag({ content: axe });
+    const bad = await page.evaluate(async () => (await window.axe.run(document.querySelector('.tf-dialog'), {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+    })).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${(n.failureSummary || '').split('\n')[1] || ''}`).join(' | ')}`));
+    check(bad.length === 0, `dialog: axe finds nothing serious while locked on Program${bad.length ? ` (${bad.join('; ')})` : ''}`);
+  }
   page.once('dialog', (d) => d.accept());
   await page.click('#tf-edit-live');
   check(await until(() => page.isEnabled('#tf-positionX')), 'dialog: "Edit live" unlocks after confirming');
@@ -320,6 +380,29 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   const dOverflow = await phone.evaluate(() => document.querySelector('.tf-dialog').scrollWidth - document.querySelector('.tf-dialog').clientWidth);
   check(dOverflow <= 0, `transform phone: dialog fits (${dOverflow}px)`);
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-dialog-phone.png') }).catch(() => {});
+  const unitLabel = await phone.$eval('.tf-dialog .tf-unit', (e) => {
+    const cs = getComputedStyle(e);
+    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim();
+    return { color: cs.color, opacity: cs.opacity, muted };
+  });
+  console.log(`     unit label colour on phone: ${unitLabel.color} (opacity ${unitLabel.opacity}; --text-muted ${unitLabel.muted})`);
+  check(unitLabel.opacity === '1' && !/83,\s*99,\s*108/.test(unitLabel.color), 'transform phone: unit labels at full --text-muted, not #53636c');
+  // axe (WCAG 2.2 AA) on the open dialog, as W8's audit does
+  try {
+    const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+    await phone.addScriptTag({ content: axe });
+    const bad = await phone.evaluate(async () => (await window.axe.run(document.querySelector('.tf-dialog'), {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+    })).violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${(n.failureSummary || '').split('\n')[1] || ''}`).join(' | ')}`));
+    check(bad.length === 0, `transform phone: axe finds nothing serious in the dialog${bad.length ? ` (${bad.join('; ')})` : ''}`);
+  } catch (err) {
+    check(false, `transform phone: axe ran (${err.message})`);
+  }
   check(perr.length === 0, `transform phone: no page errors${perr.length ? `: ${perr.join('; ')}` : ''}`);
   await phone.close();
+  // leave the fake as the other suites expect it
+  fake.state.program = 'Camera 1';
+  fake.plugins['w9-transforms'].resetScene('Camera 1');
+  fake.plugins['w9-transforms'].resetScene('Camera 2');
 }

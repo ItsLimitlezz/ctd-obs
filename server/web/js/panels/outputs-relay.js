@@ -87,3 +87,21 @@ export function mountOutputsToRelay(ctx) {
   obs.on('ctd:OutputStateChanged', (d) => d.canvas === 'vertical' && loadVertical());
   return { el };
 }
+
+// Its own nav panel in Relay Pro Max (config.json supervised): hidden everywhere else (panel.when). Where only the
+// plugin says managed (no config.json), the CTD Relay drawer shows the same card instead.
+export const panel = {
+  id: 'outputs-relay',
+  title: 'Outputs to Relay',
+  shortTitle: 'Outputs',
+  icon: 'signal',
+  area: 'nav',
+  order: 65,
+  when: (store) => !!store.get('supervised'),
+  mount(el, ctx) {
+    const { el: card } = mountOutputsToRelay(ctx);
+    // the drawer already says "Outputs to Relay": the card's own heading only labels it for assistive tech here
+    card.querySelector('.section-title').classList.add('sr-only');
+    el.append(ctx.ui.h('div', { class: 'stack ctd-panel', id: 'outputs-relay' }, card));
+  },
+};
