@@ -10,6 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { connect as netConnect } from 'node:net';
+import { request as httpRequest } from 'node:http';
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -221,6 +226,81 @@ async function fakeTests(browser) {
   server.close();
 }
 
+// Relay Pro Max: the page under /obs/ through a stand-in for Relay Pro's proxy, which signs every request (and the
+// WebSocket upgrade) with the identity header; CTD OBS Web's server (server/web-server) checks it and answers
+// obs-websocket's challenge itself, so there is no sign-in screen
+async function supervisedTests(browser) {
+  const { createWebServer } = await import('../../web-server/server.mjs');
+  const { signIdentity } = await import('../../web-server/identity.mjs');
+  const fake = createFakeObs({ password: 'test-pass' });
+  const obsHttp = createServer();
+  obsHttp.on('upgrade', (req, socket, head) => fake.handleUpgrade(req, socket, head));
+  await new Promise((ok) => obsHttp.listen(0, '127.0.0.1', ok));
+  const dir = mkdtempSync(join(tmpdir(), 'ctd-obs-web-e2e-'));
+  const secret = randomBytes(32);
+  writeFileSync(join(dir, 'id.key'), secret.toString('hex'), { mode: 0o600 });
+  writeFileSync(join(dir, 'ws.pw'), 'test-pass', { mode: 0o600 });
+  const web = createWebServer({
+    env: {
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obsHttp.address().port),
+      CTD_OBS_WS_PASSWORD_FILE: join(dir, 'ws.pw'), CTD_OBS_IDENTITY_FILE: join(dir, 'id.key'),
+    },
+    log: () => {},
+  });
+  const webAddr = await web.listen(0, '127.0.0.1');
+  let signedRequests = 0;
+  const header = (req) => {
+    signedRequests++;
+    return signIdentity(secret, { method: req.method, path: req.url, role: 'operator', owner: false, name: 'producer' });
+  };
+  const proxy = createServer((req, res) => {
+    const headers = { ...req.headers, 'x-relaypro-identity': header(req) };
+    const up = httpRequest({ host: '127.0.0.1', port: webAddr.port, path: req.url, method: req.method, headers }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      r.pipe(res);
+    });
+    req.pipe(up);
+  });
+  proxy.on('upgrade', (req, socket, head) => {
+    const up = netConnect(webAddr.port, '127.0.0.1', () => {
+      const lines = [`${req.method} ${req.url} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        if (req.rawHeaders[i].toLowerCase() !== 'x-relaypro-identity') lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+      }
+      lines.push(`x-relaypro-identity: ${header(req)}`);
+      up.write(`${lines.join('\r\n')}\r\n\r\n`);
+      up.write(head);
+      up.pipe(socket);
+      socket.pipe(up);
+    });
+    up.on('error', () => socket.destroy());
+  });
+  await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${proxy.address().port}`;
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${base}/obs`);
+  check(page.url().endsWith('/obs/'), 'supervised: /obs goes to /obs/');
+  check(await until(() => page.isVisible('#app'), 8000), 'supervised: in without a sign-in screen');
+  check(await page.isHidden('#signin'), 'supervised: no password asked');
+  check(await page.isHidden('#signout-btn'), 'supervised: no sign-out (Relay Pro signs people out)');
+  check(await until(async () => (await page.$$('#scenes li')).length === 3), 'supervised: scenes through /obs/ws');
+  await page.click('#scenes li[data-scene="Camera 2"]');
+  check(await until(() => fake.state.program === 'Camera 2'), 'supervised: switching scenes works');
+  check(signedRequests > 3, `supervised: every request signed (${signedRequests})`);
+  // straight to CTD OBS Web, without Relay Pro: refused
+  const direct = await fetch(`http://127.0.0.1:${webAddr.port}/obs/`);
+  check(direct.status === 401, 'supervised: refused without Relay Pro\'s header');
+  check(errors.length === 0, `supervised: no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
+  await page.close();
+  await web.close();
+  proxy.close();
+  fake.close();
+  obsHttp.close();
+}
+
 // against a running CTD OBS Server: drive the page, check what OBS did through obs-websocket itself
 async function realTests(browser) {
   const wsUrl = realUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws';
@@ -297,7 +377,10 @@ function connectObs(url, password) {
 const browser = await chromium.launch();
 try {
   if (realUrl) await realTests(browser);
-  else await fakeTests(browser);
+  else {
+    await fakeTests(browser);
+    await supervisedTests(browser);
+  }
 } catch (err) {
   failures++;
   console.log(`FAIL ${err.stack || err}`);

@@ -43,6 +43,7 @@ async function attempt(fn, what) {
 }
 
 const state = {
+  supervised: false, // Relay Pro Max: Relay Pro signs people in, and the server answers obs-websocket's challenge
   ws: null,
   studio: false,
   program: '',
@@ -60,19 +61,29 @@ const state = {
 async function signIn(password) {
   $('signin-error').textContent = '';
   $('signin-btn').disabled = true;
-  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new ObsWs(`${scheme}//${location.host}/ws`);
+  // ws next to the page: /ws, or /obs/ws under Relay Pro
+  const wsUrl = new URL('ws', location.href);
+  wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  wsUrl.search = '';
+  wsUrl.hash = '';
+  const ws = new ObsWs(wsUrl.href);
   try {
     await ws.connect(password);
   } catch (err) {
     $('signin-btn').disabled = false;
-    $('signin-error').textContent = err.message;
     sessionStorage.removeItem(PASSWORD_KEY);
-    $('signin').hidden = false;
     $('app').hidden = true;
+    if (state.supervised) {
+      // nothing to type here: Relay Pro signs people in; try again shortly
+      toast(`CTD OBS isn't answering yet (${err.message}): trying again…`, true);
+      setTimeout(() => signIn(''), 3000);
+      return;
+    }
+    $('signin-error').textContent = err.message;
+    $('signin').hidden = false;
     return;
   }
-  sessionStorage.setItem(PASSWORD_KEY, password);
+  if (!state.supervised) sessionStorage.setItem(PASSWORD_KEY, password);
   $('signin-btn').disabled = false;
   state.ws = ws;
   $('signin').hidden = true;
@@ -81,7 +92,7 @@ async function signIn(password) {
   ws.on('ConnectionClosed', () => {
     stopTimers();
     toast('Connection to CTD OBS lost: reconnecting…', true);
-    setTimeout(() => signIn(sessionStorage.getItem(PASSWORD_KEY) || ''), 2000);
+    setTimeout(() => signIn(state.supervised ? '' : sessionStorage.getItem(PASSWORD_KEY) || ''), 2000);
   });
   wireEvents(ws);
   await loadAll();
@@ -743,5 +754,21 @@ $('transition-duration').addEventListener('change', (e) =>
     'Duration'));
 document.addEventListener('visibilitychange', () => !document.hidden && refreshPictures());
 
-const saved = sessionStorage.getItem(PASSWORD_KEY);
-if (saved !== null) signIn(saved);
+// config.json (from CTD OBS Web's server under Relay Pro): supervised means no sign-in here
+async function start() {
+  try {
+    const r = await fetch('config.json', { cache: 'no-store' });
+    if (r.ok) state.supervised = !!(await r.json()).supervised;
+  } catch {
+    // the standalone server (Caddy) has no config.json: sign in with the password
+  }
+  if (state.supervised) {
+    $('signin').hidden = true;
+    $('signout-btn').hidden = true;
+    signIn('');
+    return;
+  }
+  const saved = sessionStorage.getItem(PASSWORD_KEY);
+  if (saved !== null) signIn(saved);
+}
+start();
