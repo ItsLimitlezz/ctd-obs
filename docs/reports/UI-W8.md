@@ -1,9 +1,58 @@
 # UI-W8 report: CTD OBS Web and Relay Pro Max screens (UX and brand)
 
-Lane W8 (UX and brand quality), 2026-12-16. For the CTO, Lucia (merges ctd-obs) and Lester (merges relay-pro `max`).
+Lane W8 (UX and brand quality), 2026-12-16. Final at 08:45 UTC. For the CTO, Lucia (merges ctd-obs) and Lester (merges relay-pro `max`).
 
 Juan's bar: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of obs too.
-Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (merged, #64).
+Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (#64).
+
+## Verdict for Juan: ready to show
+
+**CTD OBS Web is ready for Juan.** Every lane is merged into `ctd/f7-web` (6400034).
+
+**Gallery:** `report/ui-gallery-2026-12-16`, `docs/reports/gallery/index.md`. It has 41 screens (69 images) at desktop 1440×900 and phone 390×844, plus 10 images of the Relay Pro Max cards.
+
+| Juan's ask | Verdict | Evidence |
+|---|---|---|
+| **Clean, makes sense, easy to use** | **Yes** | OBS's layout and words: monitors on top; Scenes · Sources · Audio Mixer · Scene Transitions · Controls docks; CTD panels in a rail. Phone: one column, bottom tab bar, no sideways scroll. axe (WCAG 2.2 AA): 0 serious or critical on every panel and dialog at both sizes. |
+| **Live-safe** | **Yes** | Going live confirms with the service name only. Stopping takes a hold or typed STOP. The stream key is masked. Settings, profiles and collections are locked while live. "Edit live" guards the program picture. A lost connection pauses controls and shows "LIVE ?". |
+| **On brand** | **Yes** | Night Stage ground and grid, the CTD wordmark, Chakra Petch display type, the stripe once. **Magenta = on air**, red = REC/danger, green = Preview/OK, cyan = focus/selection. Primary buttons on the OBS gradient pass AA (≥ 4.96:1). Destructive buttons are outlines. |
+| **All of OBS** | **Nearly** | Every dock, Settings page, Filters, Properties, Transform (on the preview and in the dialog), groups, Studio Mode, Stats, Logs, Outputs, Profiles and Collections, and the right-click menus are in. A few items wait on the CTD OBS plugin or are follow-ups (below). The UI shows each missing item disabled, with the reason. |
+
+### Still behind the plugin (CTD OBS #75 merged; the web side turns on when plugin #81/#82 ship, macOS queued)
+
+- Scene reorder by drag and menu (needs the `SetSceneIndex` hook)
+- Scene Transitions: add, remove, rename
+- Scene Collections: rename, remove
+- Reset outputs
+
+### Not started or follow-ups (none of these block showing Juan)
+
+- **Remux recordings** and the **auto-config bandwidth test**: not started.
+- **Audio (W3 follow-up):** lock volume, Hide all / Unhide all, a dB/% switch in Advanced Audio, 24px checkboxes.
+- **Rail tidy (W0/W3):** the "Advanced Audio Properties" rail item has a missing icon and a three-line label. It also duplicates the mixer's button; drop one.
+- **Relay Pro Max #6** (Lester): when the profile name is unknown, two sentences lose their object ("sends ’s landscape…"). Should-fix.
+- **W8 tooling:** `npm run ux` (axe + screenshots) exists but isn't a CI step yet.
+
+### What W8 did
+
+- Wrote the checklist (#64) and the axe/screenshot audit (#65).
+- Reviewed every lane PR, about 35 reviews in total, each with its own test run, axe at every screenshot, and phone and desktop captures.
+- Reviewed relay-pro #6, #7, #9 and #10.
+- Pushed five gallery rounds.
+- Settled on one token set (W0's `tokens.css`, with Relay's names as aliases). Brand calls were confirmed by Lucia.
+- Found and got fixed:
+  - live shown in red instead of magenta, and PROGRAM magenta while off air;
+  - phone overflow while live;
+  - text contrast failures on gradients and dim labels;
+  - nested-interactive rows and broken listbox ARIA;
+  - a duplicate transform editor (W1 versus W9);
+  - duplicate Stream/Record/Studio Mode controls;
+  - test-fake conflicts between lanes (W3 overriding `SetInputName`);
+  - flaky axe checks that audited mid-animation.
+
+---
+
+## History (timestamped updates, newest first)
 
 ## Update, 08:00 UTC
 
