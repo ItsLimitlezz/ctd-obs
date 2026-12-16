@@ -72,3 +72,13 @@
 ## Open
 - **Moving the shared modules into lane folders:** W8 suggested moving `ui/preview-editor.js`, `ui/scene-transforms.js`, `ui/geometry.js` and `css/transform.css` under `lanes/`. That should wait until W1's #74 has merged, because its Sources menu imports them by their current paths.
 - **Groups:** sources inside groups aren't hit-tested on the preview yet. The editor ignores a selection whose scene is a group.
+
+## Groups merged: PR #85 (06:56 UTC)
+- **Selecting:** like OBS, a click on a group selects the group. Double-click goes in and selects the source under the pointer. While inside, a click selects a sibling; Escape or a click outside steps out.
+- **From the Sources list:** a source inside a group picked there (W1's `sceneName` = the group) shows on the preview with its handles.
+- **Editing:** move, scale, crop, nudge and pinch work in the group's space. Set calls name the group as the scene, and the group is read back afterwards.
+- **Tests and review:** 14 new checks, `run.mjs` 356 passed / 0 failed, CI green, W8 OK.
+
+## Next (waiting on W1 #74)
+- **Lane folders:** move `ui/preview-editor.js`, `ui/scene-transforms.js`, `ui/geometry.js` and `css/transform.css` into lane folders, updating W1's import paths in the same PR.
+- **W8's touch ask, folded into that PR (Lucia):** a visible way out of a group for touch users, a 44 px "↑ group" breadcrumb button in the status line, plus an "Esc leaves the group" hint.
