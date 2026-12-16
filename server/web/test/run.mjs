@@ -211,7 +211,7 @@ async function fakeTests(browser) {
   await page.focus('#mixer .strip[data-input="Mic"] .mx-fader');
   await page.keyboard.press('End');
   await page.keyboard.press('PageDown');
-  check(await until(() => fake.state.inputs[0].volumeDb === -5), 'the fader sets the volume (full coverage: suites/w3-audio.mjs, audio.mjs)');
+  check(await until(() => fake.state.inputs[0].volumeDb === -5), 'the fader sets the volume (full coverage: suites/w3-audio.mjs)');
 
   // CTD Relay pairing (a drawer from the rail)
   await openNav(page, 'relay');
