@@ -44,15 +44,20 @@ The page detects the plugin with `GetKinds` and never probes a request that chan
 
 `fake-obs.mjs` answers them as documented; turn them off with `state.w4vendor = false`.
 
-## Gaps still open for W5 (obs-websocket and the plugin can't do these yet)
+## Update (06:10)
+
+- Built on the merged shell (#71, #76): stream keys use `ui.secretInput`, and dialogs use the shell's modals. Closing the Settings drawer with unapplied changes asks first.
+- Named streaming services are picked by name, from the plugin's Properties schema for `rtmp_common`.
+- Collection rename and remove are gated on `GetCapabilities.hooks`.
+- Tests: 254/254; `ux-audit --strict` shows 0 serious.
+
+## Gaps still open for W5 (W5 is doing these in a follow-up PR) (obs-websocket and the plugin can't do these yet)
 
 | Need | Why | Until then |
 |---|---|---|
 | `GetGlobalConfig` / `SetGlobalConfig` `{items: [{section, name, value?}]}`, allowlisted (BasicWindow/SwapScenesMode, SceneDuplicationMode, EditPropertiesMode) | OBS's global Studio Mode options live in user.ini | rows hidden, with a note |
-| `GetStreamServiceList` (services.json names + servers) | pick Twitch or YouTube by name | use the RTMP address with Custom |
 | Reset outputs after an Output mode change (OBSBasic::ResetOutputs) | switching Simple ↔ Advanced with SetProfileParameter takes effect only when OBS rebuilds its outputs | a note asks the user to restart the server if the encoder settings don't appear |
 | Does `SetPropertiesSettings` on `adv_stream`'s encoder save `streamEncoder.json` / `recordEncoder.json`? | otherwise the change is lost at the next output reset or restart | asked W5 |
-| A signal that the scene collection hooks exist (e.g. in `GetKinds` or a version field) | so Rename and Remove collection can show only where they work | hidden |
 | Custom Output (FFmpeg) recording settings | the `ffmpeg_output` schema | a plain note if a profile uses it |
 
 ## Notes for other lanes
