@@ -29,7 +29,30 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true },
       { inputName: 'Lower third', inputKind: 'image_source', audio: false },
     ],
-    transitions: ['Cut', 'Fade'],
+    transitions: [
+      { transitionName: 'Cut', transitionKind: 'cut_transition', transitionFixed: true, transitionConfigurable: false },
+      { transitionName: 'Fade', transitionKind: 'fade_transition', transitionFixed: false, transitionConfigurable: true },
+    ],
+    tbar: 0,
+    replay: false,
+    // set false to play an older server without the CTD vendor requests W7 needs
+    vendorLog: true,
+    vendorTransitions: true,
+    log: [
+      '12:00:01.000: CTD OBS 33.0.1 (linux)',
+      '12:00:01.100: [ctd] relay link: connected to 203.0.113.9:30080',
+      '12:00:02.000: warning: Encoder buffer is filling up',
+      '12:00:03.000: rtmp_custom: connecting to rtmp://live.example.invalid/app/live_123456789_abcdefghijklmnopqrstuvwx',
+      '12:00:04.000: error: Failed to open the capture device',
+      '12:00:05.000: [ctd] pairing token=ZXhhbXBsZXRva2Vu1234567890abcdef ok',
+    ],
+    outputs: [
+      { outputName: 'adv_stream', outputKind: 'rtmp_output', outputWidth: 1920, outputHeight: 1080, outputActive: false },
+      { outputName: 'adv_file_output', outputKind: 'ffmpeg_muxer', outputWidth: 1920, outputHeight: 1080, outputActive: false },
+      { outputName: 'CTD landscape', outputKind: 'ctd_landscape_output', outputWidth: 1920, outputHeight: 1080, outputActive: false },
+      { outputName: 'CTD vertical', outputKind: 'ctd_vertical_output', outputWidth: 1080, outputHeight: 1920, outputActive: false },
+    ],
+    bytes: 0,
     transition: 'Fade',
     duration: 300,
     streaming: false,
@@ -56,6 +79,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     currentPreviewSceneName: st.studio ? st.preview : null,
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
+  const outputActive = (o) => (o.outputName === 'adv_stream' ? st.streaming : o.outputName === 'adv_file_output' ? st.recording : !!o.active);
   const input = (name) => st.inputs.find((i) => i.inputName === name);
 
   const vendor = {
@@ -103,6 +127,35 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       return { ok: true };
     },
     NudgeSyncSource: () => ({ ok: true }),
+    GetCtdCapabilities: () => ({
+      requests: [
+        ...(st.vendorLog ? ['GetCurrentLog'] : []),
+        ...(st.vendorTransitions ? ['CreateTransition', 'RemoveTransition', 'RenameTransition'] : []),
+      ],
+    }),
+    GetCurrentLog: (d) => {
+      if (!st.vendorLog) throw [100, 'No such vendor request'];
+      if (d.sinceOffset !== undefined) {
+        return { lines: st.log.slice(d.sinceOffset), offset: st.log.length };
+      }
+      return { lines: st.log.slice(-(d.tail || 500)), offset: st.log.length };
+    },
+    CreateTransition: (d) => {
+      if (st.transitions.some((t) => t.transitionName === d.transitionName)) return { ok: false, error: 'name taken' };
+      st.transitions.push({ transitionName: d.transitionName, transitionKind: d.transitionKind, transitionFixed: d.transitionKind === 'cut_transition', transitionConfigurable: true });
+      return { ok: true };
+    },
+    RemoveTransition: (d) => {
+      st.transitions = st.transitions.filter((t) => t.transitionName !== d.transitionName);
+      if (st.transition === d.transitionName) st.transition = st.transitions[0].transitionName;
+      return { ok: true };
+    },
+    RenameTransition: (d) => {
+      const t = st.transitions.find((x) => x.transitionName === d.transitionName);
+      t.transitionName = d.newTransitionName;
+      if (st.transition === d.transitionName) st.transition = d.newTransitionName;
+      return { ok: true };
+    },
     GetProgramScenes: () => ({
       scenes: [
         { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [] },
@@ -113,7 +166,28 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
 
   const handlers = {
     GetVersion: () => ({ obsVersion: '33.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1 }),
-    GetStats: () => ({ cpuUsage: 12.5, memoryUsage: 812, activeFps: 30, renderSkippedFrames: 0, outputSkippedFrames: 0 }),
+    GetStats: () => ({
+      cpuUsage: 12.5, memoryUsage: 812, availableDiskSpace: 52000, activeFps: 29.97, averageFrameRenderTime: 2.4,
+      renderSkippedFrames: 3, renderTotalFrames: 1000, outputSkippedFrames: 1, outputTotalFrames: 1000,
+    }),
+    GetOutputList: () => ({ outputs: st.outputs.map((o) => ({ ...o, outputActive: outputActive(o) })) }),
+    GetOutputStatus: (d) => {
+      const o = st.outputs.find((x) => x.outputName === d.outputName);
+      if (!o) throw [600, 'No output'];
+      return { outputActive: outputActive(o), outputReconnecting: false, outputTimecode: '00:00:07.000', outputDuration: 7000, outputCongestion: 0, outputBytes: st.bytes, outputSkippedFrames: 0, outputTotalFrames: 210 };
+    },
+    StartReplayBuffer: () => {
+      st.replay = true;
+      emit('ReplayBufferStateChanged', { outputActive: true });
+    },
+    StopReplayBuffer: () => {
+      st.replay = false;
+      emit('ReplayBufferStateChanged', { outputActive: false });
+    },
+    SaveReplayBuffer: () => {
+      if (!st.replay) throw [501, 'The replay buffer is not active'];
+      emit('ReplayBufferSaved', { savedReplayPath: '/recordings/replay.mkv' });
+    },
     GetStudioModeEnabled: () => ({ studioModeEnabled: st.studio }),
     SetStudioModeEnabled: (d) => {
       st.studio = d.studioModeEnabled;
@@ -132,11 +206,13 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       emit('CurrentPreviewSceneChanged', { sceneName: d.sceneName });
     },
     TriggerStudioModeTransition: () => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
       const old = st.program;
       st.program = st.preview;
       st.preview = old;
       emit('CurrentProgramSceneChanged', { sceneName: st.program });
       emit('CurrentPreviewSceneChanged', { sceneName: st.preview });
+      emit('SceneTransitionEnded', { transitionName: st.transition });
     },
     GetSceneItemList: (d) => ({ sceneItems: st.items[d.sceneName] || [] }),
     SetSceneItemEnabled: (d) => {
@@ -152,20 +228,52 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     },
     GetSceneTransitionList: () => ({
       currentSceneTransitionName: st.transition,
-      transitions: st.transitions.map((transitionName) => ({ transitionName })),
+      transitions: st.transitions.map((t) => ({ ...t })),
     }),
-    GetCurrentSceneTransition: () => ({ transitionName: st.transition, transitionDuration: st.duration }),
+    GetTransitionKindList: () => ({ transitionKinds: ['cut_transition', 'fade_transition', 'swipe_transition', 'slide_transition'] }),
+    GetCurrentSceneTransition: () => {
+      const t = st.transitions.find((x) => x.transitionName === st.transition);
+      return { transitionName: st.transition, transitionKind: t.transitionKind, transitionFixed: t.transitionFixed, transitionDuration: st.duration };
+    },
     SetCurrentSceneTransition: (d) => {
+      if (!st.transitions.some((t) => t.transitionName === d.transitionName)) throw [600, 'No transition'];
       st.transition = d.transitionName;
+      emit('CurrentSceneTransitionChanged', { transitionName: d.transitionName });
     },
     SetCurrentSceneTransitionDuration: (d) => {
       st.duration = d.transitionDuration;
+      emit('CurrentSceneTransitionDurationChanged', { transitionDuration: d.transitionDuration });
     },
+    SetTBarPosition: (d) => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
+      st.tbar = d.position;
+    },
+    ReleaseTBar: () => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
+      if (st.tbar >= 0.98) handlers.TriggerStudioModeTransition();
+      st.tbar = st.tbar >= 0.98 ? 0 : st.tbar;
+    },
+    CreateScene: (d) => {
+      if (st.scenes.includes(d.sceneName)) throw [601, 'A scene with that name already exists'];
+      st.scenes.push(d.sceneName);
+      st.items[d.sceneName] = [];
+      emit('SceneCreated', { sceneName: d.sceneName });
+    },
+    CreateSceneItem: (d) => {
+      const list = st.items[d.sceneName];
+      const sceneItemId = list.length + 1;
+      list.push({ sceneItemId, sourceName: d.sourceName, sceneItemEnabled: d.sceneItemEnabled !== false, sceneItemLocked: false, sceneItemIndex: list.length });
+      return { sceneItemId };
+    },
+    SetSceneItemTransform: () => {},
     GetSourceScreenshot: () => ({ imageData: JPEG }),
-    GetStreamStatus: () => ({
-      outputActive: st.streaming, outputTimecode: '00:00:05.000', outputBytes: 1000, outputSkippedFrames: 0,
-      outputTotalFrames: 150,
-    }),
+    GetStreamStatus: () => {
+      if (st.streaming) st.bytes += 62500; // 500 kb since the last call
+      return {
+        outputActive: st.streaming, outputReconnecting: false, outputTimecode: '00:00:05.000', outputDuration: 5000,
+        outputCongestion: st.congestion || 0, outputBytes: st.bytes, outputSkippedFrames: st.dropped || 0, outputTotalFrames: 150,
+      };
+    },
     StartStream: () => {
       st.streaming = true;
       emit('StreamStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' });
@@ -191,7 +299,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     ResumeRecord: () => {
       st.paused = false;
     },
-    GetReplayBufferStatus: () => ({ outputActive: false }),
+    GetReplayBufferStatus: () => ({ outputActive: st.replay }),
     GetInputList: () => ({ inputs: st.inputs.map(({ inputName, inputKind }) => ({ inputName, inputKind })) }),
     GetInputVolume: (d) => {
       const i = input(d.inputName);
