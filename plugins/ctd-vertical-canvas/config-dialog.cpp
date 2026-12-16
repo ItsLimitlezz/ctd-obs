@@ -481,8 +481,11 @@ OBSBasicSettings::OBSBasicSettings(CanvasDock *canvas_dock, QMainWindow *parent)
 		auto encoder = encoder_string.constData();
 		obs_data_release(stream_encoder_settings);
 		stream_encoder_settings = obs_encoder_defaults(encoder);
-		/* CTD: show the 2 s keyframe default the stream uses when no value is set (a default, so it isn't saved) */
-		obs_data_set_default_int(stream_encoder_settings, "keyint_sec", CTD_DEFAULT_KEYINT_SEC);
+		/* CTD: while an output feeds CTD Relay, show the 2 s keyframe default the stream uses when no value is set (a
+		 * default, so it isn't saved). Otherwise the encoder's own default shows, as the stream uses it. */
+		if (canvasDock->HasCtdRelayOutput(false)) {
+			obs_data_set_default_int(stream_encoder_settings, "keyint_sec", CTD_DEFAULT_KEYINT_SEC);
+		}
 		obs_data_apply(stream_encoder_settings, canvasDock->stream_encoder_settings);
 		if (stream_encoder_properties) {
 			obs_properties_destroy(stream_encoder_properties);
@@ -1322,10 +1325,13 @@ void OBSBasicSettings::SaveSettings()
 		}
 	}
 
-	/* CTD: keep the own encoder's keyframe interval as an explicit value (the field's 2 s default included), never 0
-	 * (auto) while an output feeds CTD Relay, so ticking and unticking "Use main OBS settings" can't lose it */
-	obs_data_set_int(stream_encoder_settings, "keyint_sec",
-			 ctd_stream_keyint_sec(stream_encoder_settings, canvasDock->HasCtdRelayOutput(false)));
+	/* CTD: while an output feeds CTD Relay, keep the own encoder's keyframe interval as an explicit value (the field's
+	 * 2 s default included), never 0 (auto), so ticking and unticking "Use main OBS settings" can't lose it. Without a
+	 * CTD Relay output nothing is forced: the user's own value, or none, is saved as it is. */
+	const int ctd_keyint = ctd_stream_keyint_sec(stream_encoder_settings, canvasDock->HasCtdRelayOutput(false));
+	if (ctd_keyint > 0) {
+		obs_data_set_int(stream_encoder_settings, "keyint_sec", ctd_keyint);
+	}
 
 	auto sa = !streamingUseMain->isChecked();
 	auto se = streamingEncoder->currentData().toString().toUtf8();
