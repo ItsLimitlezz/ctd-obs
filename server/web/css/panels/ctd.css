@@ -19,9 +19,9 @@
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   padding: var(--space-3);
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-2);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
   min-width: 0;
 }
 .ctd-row-main {
@@ -38,11 +38,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
-  color: var(--color-text-dim);
+  color: var(--text-muted);
   font-size: var(--text-sm);
 }
 .ctd-warn-text {
-  color: var(--color-warn);
+  color: var(--warn);
 }
 
 /* nudges: −  +33 ms  + */
@@ -84,9 +84,9 @@
   display: block;
   min-height: var(--control-h);
   padding: var(--space-3);
-  border: 1px dashed var(--color-line-strong);
-  border-radius: var(--radius-2);
-  background: var(--color-surface-2);
+  border: 1px dashed var(--border-control);
+  border-radius: var(--radius);
+  background: var(--bg-elev-2);
   font-weight: var(--weight-medium);
 }
 
@@ -103,7 +103,7 @@
   gap: var(--space-2);
 }
 .ctd-stats dt {
-  color: var(--color-text-dim);
+  color: var(--text-muted);
 }
 .ctd-stats dd {
   margin: 0;

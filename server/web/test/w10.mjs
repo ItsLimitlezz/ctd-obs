@@ -172,11 +172,10 @@ async function contrastFailures(page) {
   });
 }
 
-// Contrast misses in the shared design system (W0's css/components.css + tokens.css), reported to W0 on 2026-12-16:
-// white on the OBS gradient's start (#0b8fb0) is 3.77:1 on every .btn-primary, and .pill-error's text on its soft
-// background is 4.36:1. They are app-wide, so they're fixed there, not overridden here; these checks list them as
-// warnings until then, and any other miss in the CTD panels fails.
-const UPSTREAM = [/^primary btn-label "/, /^pill-text "(No signal|Lost timecode|Stalled|Needs more delay|Problem)"/];
+// A contrast miss in the shared design system (W0's tokens), reported to W0 on 2026-12-16: white on the brand
+// gradient's start (--brand-from #0b8fb0) is 3.77:1 on every .btn-primary. It's app-wide, so it's fixed there, not
+// overridden here; this check lists it as a warning until then, and any other miss in the CTD panels fails.
+const UPSTREAM = [/^primary btn-label "/];
 function contrastCheck(low, what) {
   const upstream = low.filter((l) => UPSTREAM.some((re) => re.test(l)));
   const ours = low.filter((l) => !upstream.includes(l));
@@ -365,7 +364,7 @@ async function supervised(browser) {
   check(await until(async () => /b\/s/.test(await text(page, `${vert} [data-stat="bitrate"]`)), 4000), 'supervised: vertical bitrate');
   check((await text(page, `${vert} [data-stat="dropped"]`)) === '30 (2.0%)', 'supervised: vertical dropped frames');
   check(await page.$eval(`${vert} [data-stat="dropped"]`, (el) => el.classList.contains('ctd-warn-text')), 'supervised: over 1% dropped is flagged');
-  check(vend('GetRelaySendStatus').length === 1, 'supervised: asks the Send status stub once, then reads outputs');
+  check(vend('GetRelaySendStatus').length === 0 && vend('SendStreamToRelay').length === 0, 'supervised: reads output status only (no stub, never re-points the outputs)');
   await page.screenshot({ path: join(testDir, 'out-w10-supervised.png') }).catch(() => {});
   fake.setVerticalStream('stopped');
   check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Off air', 2000), 'supervised: vertical off air');

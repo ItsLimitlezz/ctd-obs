@@ -4,11 +4,10 @@
 // Data:
 //   landscape: the shared store key `stream` {active, reconnecting, kbps, skipped, total} (js/core/obs-state.js)
 //   vertical:  obs-websocket GetOutputStatus {outputName: 'vertical_canvas_stream'}, bitrate between two polls
-//   the plugin's supervised Send status (loopback SRT into the profile's own inputs), coming in ctd-obs-plugin
-//   lucia/supervised-mode, name to be confirmed in its docs/supervised.md: asked once, read-only fallback above.
+// The plugin has no send-status request (ctd-obs-plugin #80, docs/supervised.md): obs-websocket's own output status is
+// the source. SendStreamToRelay (points the outputs at the profile's loopback SRT targets) is Relay Pro's job, not ours.
 
 export const VERTICAL_OUTPUT = 'vertical_canvas_stream'; // Aitum Vertical's stream output in CTD OBS
-export const SEND_STATUS_REQUEST = 'GetRelaySendStatus';
 
 export function kbpsText(kbps) {
   if (!Number.isFinite(kbps) || kbps <= 0) return '0 kb/s';
@@ -45,11 +44,10 @@ export function mountOutputsToRelay(ctx) {
     dropped.classList.toggle('ctd-warn-text', s.total > 0 && s.skipped / s.total > 0.01);
   }
 
-  let usingSend = false;
   let landKbps = null;
   let lastLand = null;
   store.on('stream', (s) => {
-    if (usingSend || !s) return;
+    if (!s) return;
     // obs-state measures kbps between its own polls; the first reading after going live is 0
     landKbps = s.active && lastLand && lastLand.active ? s.kbps : null;
     lastLand = s;
@@ -59,7 +57,6 @@ export function mountOutputsToRelay(ctx) {
   let lastVert = null;
   let vertMissing = false;
   async function loadVertical() {
-    if (usingSend) return;
     try {
       const s = await obs.call('GetOutputStatus', { outputName: VERTICAL_OUTPUT });
       vertMissing = false;
@@ -84,16 +81,6 @@ export function mountOutputsToRelay(ctx) {
       vert.querySelector('.ctd-out-state').replaceChildren(ui.statusPill('idle', has ? t('Off air') : t('No vertical canvas')));
     }
   }
-
-  // the plugin's Send status, once; until it exists, the fallbacks above
-  obs.vendor(SEND_STATUS_REQUEST).then((r) => {
-    if (!r || r.ok === false || !(r.landscape || r.vertical)) return;
-    usingSend = true;
-    const conv = (o) => ({ active: !!o.outputActive, reconnecting: !!o.outputReconnecting, kbps: o.kbps ?? null,
-      skipped: o.outputSkippedFrames || 0, total: o.outputTotalFrames || 0 });
-    if (r.landscape) show(land, conv(r.landscape));
-    if (r.vertical) show(vert, conv(r.vertical));
-  }, () => {});
 
   obs.onConnect(loadVertical);
   obs.every(1000, loadVertical);
