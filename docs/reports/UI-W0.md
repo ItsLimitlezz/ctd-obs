@@ -1,0 +1,38 @@
+# UI-W0 report: CTD OBS Web shell, design system, module split (2026-12-16)
+
+**Status:** PR #71 (`ui/w0-shell` → `ctd/f7-web`) is open and waiting for Lucia's review. Playwright: 114 passed, 0 failed (was 64).
+
+## Delivered
+- `server/web/js/app.js` (a 28 KB monolith) is split into `js/core` (connection, auth, store, obs-state, i18n),
+  `js/ui` (components), `js/shell` and `js/panels/<panel>.js`, with `js/panels/index.js` as the registry
+  (one line per panel). There is no build step.
+- **Behaviour:** unchanged, except that Go live now confirms (Stop streaming and Stop recording already confirmed, and still do).
+  The confirms use our own focus-trapped dialog with Cancel focused.
+- **The CTD Night Stage design system:**
+  - `css/tokens.css`, `base.css` and `components.css`, plus `js/ui/*`;
+  - the full component list from the brief, with status pills shown as colour + icon + word;
+  - the hub's real Night Stage values (void, grid, cyan/ink/magenta stripe) and the OBS gradient.
+- **Brand assets:**
+  - Wordmark copied from CTD-Software-Suite `Logo/White.svg` → `server/web/assets/ctd-wordmark.svg`. Its inline style became fill attributes, for the CSP.
+  - Chakra Petch is bundled (OFL), with a line added to `server/NOTICES.md`.
+- **Shell:**
+  - top bar: connection, CPU/FPS, LIVE/REC pills, Start streaming/recording;
+  - centre: Preview | Transition | Program;
+  - docks: Scenes, Sources, Audio Mixer, Scene Transitions, Controls;
+  - a rail of drawers: Settings, CTD Relay, Feeds, Vertical;
+  - desktop: a resizable dock grid that is remembered; phone: a bottom tab bar;
+  - `?` opens the shortcuts overlay.
+- **Base-path aware:** the supervised test runs under `/obs/` with the real web-server CSP and fails on any CSP violation.
+- `docs/ctd/web-ui.md` covers the design system and how to add a panel.
+
+## For other lanes
+- To add a panel: one file in `js/panels/`, one export line in `js/panels/index.js`, and styles in `css/panels/<id>.css` linked in `index.html`.
+  `area: 'nav'` gives a rail item and a drawer; `area: 'dock'` gives a dock.
+- Use `ctx.obs.onConnect` / `every` / `on`, and the `ctx.store` keys (`program`, `preview`, `studio`, `scenes`, `stream`, `record`, `stats`).
+- PRs written against the old `app.js` / `index.html` (e.g. W2 #69, W10 #68) will conflict. Each needs porting into a
+  panel file; the old IDs are kept, so most test selectors carry over.
+
+## Open, not done
+- Hub tokens: only the icon values exist in the hub. Any Live/Ingest CSS token file wasn't found to align names with.
+- Clicking a scene outside Studio Mode still switches Program, as in OBS. A "lock Program" option is a question for Lucia.
+- Settings shows only the Stream tab (W4 adds Output, Audio, Video and Advanced).
