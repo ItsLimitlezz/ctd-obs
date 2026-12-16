@@ -2,7 +2,7 @@
 
 **Lane:** W2, CTD OBS Web.
 
-**Status:** PR open, in W2's own lane files (W0's #80), up to date with `ctd/f7-web`. CI passes (423/0) and GitHub reports it mergeable. It waits on W8's OK and Lucia's squash merge, which her order puts after W6's #72.
+**Status:** #69 is squash-merged (9b42372, identical to my last commit). Follow-up **#88** (`ui/w2-filters-2`) is open and green: it moves to W6's form only and drops the workarounds.
 
 **PR:** https://github.com/ItsLimitlezz/ctd-obs/pull/69 (`ui/w2-filters` → `ctd/f7-web`)
 
@@ -40,7 +40,16 @@
 - `FILTERS_SLOW=6` (throttled CPU) passes.
 - The first CI run showed a drag flake; it's fixed.
 
-## Since the last update
+## Follow-up #88 (after #69, #72 and #83 merged)
+- Properties come from W6's form only. The stand-in form, its settings plumbing and the form schemas are gone (−448 lines). Defaults is W6's `resetDefaults()`; Copy settles the form and reads the filter back from OBS.
+- The Esc workaround is gone (#83), and errors use `--color-danger`.
+- A paste that skipped some filters is an info toast, not an error.
+- The fake chains with `next` (from #72): `GetKinds` for filters, `GetSourceScreenshot` for audio-only inputs.
+- Waiting on W4 (asked via Lucia):
+  - `w4-settings.mjs` should call `next(d)` for targets it doesn't own (`GetKinds`, `GetPropertiesSchema`, `SetPropertiesSettings`).
+  - Its "axe: profiles in the shell drawer" check is flaky: it races the drawer's fade-in.
+
+## Earlier updates
 - **Lane files only:** moved everything into W2's own files (`js/panels/lanes/w2.js`, `css/lanes/w2.css`, `js/ui/lanes/w2.js`, `test/fake/w2-filters.mjs`, `test/suites/w2-filters.mjs`). My edits to W0's `sources.js` and `scenes.js` are gone; W1 and W3 add `ctx.ui.filterMenuItems` to their menus.
 - **W5's requests:** `GetSourceCaps` and `GetKinds` (filters) now sort the two lists exactly as OBS does, with the kind table as fallback. `GetSourceCaps` and the fallback are tested (the fake has an "older plugin" switch). The filter answer of `GetKinds` is **not** tested yet: a fake `GetKinds` would replace W4's.
 - **W6's form:** used through `ctx.ui.mountFilterProperties`. If `settle()` rejects (OBS refused a value), the filter stays selected.
