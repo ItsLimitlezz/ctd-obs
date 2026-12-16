@@ -339,6 +339,13 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   const dOverflow = await phone.evaluate(() => document.querySelector('.tf-dialog').scrollWidth - document.querySelector('.tf-dialog').clientWidth);
   check(dOverflow <= 0, `transform phone: dialog fits (${dOverflow}px)`);
   await phone.screenshot({ path: join(webRoot, 'test', 'out-transform-dialog-phone.png') }).catch(() => {});
+  const unitLabel = await phone.$eval('.tf-dialog .tf-unit', (e) => {
+    const cs = getComputedStyle(e);
+    const muted = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim();
+    return { color: cs.color, opacity: cs.opacity, muted };
+  });
+  console.log(`     unit label colour on phone: ${unitLabel.color} (opacity ${unitLabel.opacity}; --text-muted ${unitLabel.muted})`);
+  check(unitLabel.opacity === '1' && !/83,\s*99,\s*108/.test(unitLabel.color), 'transform phone: unit labels at full --text-muted, not #53636c');
   // axe (WCAG 2.2 AA) on the open dialog, as W8's audit does
   try {
     const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
