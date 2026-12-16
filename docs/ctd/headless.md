@@ -65,11 +65,23 @@ plugin's vendor requests) over `/ws`.
 - **Stream settings**: the stream service (server, stream key, shown masked) through `Get/SetStreamServiceSettings`.
 - Works on a phone (one column) and a laptop (preview/program on top, docks below).
 
-### Not in v1
+### Full OBS on the page (Juan, 2026-12-16)
 
-Editing sources and filters, adding sources, scene collection/profile management, the full Settings window, audio
-monitoring (a server has no speakers), the browser source, remote access through CTD Relay (Juan, 2026-12-16: the page is served from the
-server's own port, HTTPS when a domain is set).
+Juan, 2026-12-16: *"make sure the UI is clean, makes sense and is easy to use. It must have all the functionality of
+OBS too. Also must be on brand."* That replaces this section's old "not in v1" list. CTD OBS Web has **everything a
+person does in OBS on a server**:
+- adding, editing and arranging scenes, sources (properties, transform, order, groups) and filters;
+- scene collections and profiles;
+- the Settings window (output, video, audio, hotkeys where they mean something on a server, advanced);
+- transitions, Studio Mode, stats, logs and outputs;
+- the advanced audio properties;
+- the browser source.
+
+All of it sits in the CTD Night look, and it stays easy to use on a laptop and a phone. The work is split into lanes
+(hub `team/plans/RELAY-PRO-MAX-UI.md`).
+- **Still left out on purpose:** audio monitoring, since a server has no speakers.
+- **Serving:** the page is served from the server's own port (standalone F7, HTTPS when a domain is set), or under
+  `/obs/` behind Relay Pro's sign-in in Relay Pro Max (supervised mode, `server/web-server`).
 
 ## Rules this keeps
 
