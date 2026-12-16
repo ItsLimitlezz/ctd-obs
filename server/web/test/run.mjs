@@ -199,17 +199,17 @@ async function fakeTests(browser) {
 
   // CTD Relay pairing (a drawer from the rail)
   await openNav(page, 'relay');
-  check(await until(async () => (await page.textContent('#relay-link')) === 'disconnected'), 'CTD Relay: not paired');
+  // (the full CTD Relay, Feeds, Vertical and Outputs to Relay checks are in w10.mjs)
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'disconnected'), 'CTD Relay: not paired');
   await page.click('#relay-pair');
   check(await until(async () => (await page.textContent('#toast')).includes('address first')), 'pairing needs an address first');
   await page.fill('#relay-server', 'relay.example.invalid:30080');
-  await page.click('#relay-save');
-  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'address saved');
   await page.click('#relay-pair');
+  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'Pair saves the address');
   check(await until(async () => (await page.textContent('#relay-code').catch(() => '')) === 'K7Q2-9XMA'), 'pairing code shown');
   check((await page.getAttribute('#relay-approve', 'rel')).includes('noopener'), 'approve link opens safely');
   fake.approvePairing();
-  check(await until(async () => (await page.textContent('#relay-link')) === 'connected', 4000), 'paired once approved');
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'connected', 4000), 'paired once approved');
   check(await until(() => page.isVisible('#relay-profile')), 'profile picker');
   await page.selectOption('#relay-profile', 'p1');
   check(await until(() => fake.state.relay.profileId === 'p1'), 'profile chosen');
@@ -217,9 +217,9 @@ async function fakeTests(browser) {
   // feeds and sync
   await openNav(page, 'feeds');
   check(await page.$('#relay') === null, 'closing a drawer unmounts its panel');
-  check(await until(async () => (await page.$$('#feeds tbody tr')).length === 2), 'feeds listed');
-  check((await page.textContent('#feeds tr[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
-  await page.click('#feeds tr[data-feed="CTD cam B"] button');
+  check(await until(async () => (await page.$$('#feeds li[data-feed]')).length === 2), 'feeds listed');
+  check((await page.textContent('#feeds li[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
+  await page.click('#feeds li[data-feed="CTD cam B"] button');
   check(await until(() => asked('ReconnectFeed').length === 1), 'reconnect a feed');
   const syncBtn = '#sync [data-group="stage"] button:has-text("Sync all")';
   check(await until(async () => (await page.textContent(syncBtn)) === 'Sync all (1)'), 'sync group with a waiting delay');

@@ -1,0 +1,126 @@
+/* CTD panels (lane W10): CTD Relay (+ Outputs to Relay), Feeds and sync, Vertical. Night Stage, tokens only. */
+
+.ctd-panel {
+  min-width: 0;
+}
+
+/* rows of feeds, sync members and outputs */
+.ctd-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ctd-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-2);
+  min-width: 0;
+}
+.ctd-row-main {
+  flex: 1 1 14rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.ctd-name {
+  overflow-wrap: anywhere;
+}
+.ctd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--color-text-dim);
+  font-size: var(--text-sm);
+}
+.ctd-warn-text {
+  color: var(--color-warn);
+}
+
+/* nudges: −  +33 ms  + */
+.ctd-nudge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ctd-nudge .btn {
+  min-width: var(--touch);
+  min-height: var(--touch);
+}
+.ctd-nudge-value {
+  min-width: 6ch;
+  text-align: center;
+}
+
+/* every control in these panels is a full touch target, desktop too (mid-show, on a tablet or a phone) */
+.ctd-panel .btn,
+.ctd-panel .input,
+.ctd-panel .select {
+  min-height: var(--touch);
+}
+
+/* CTD Relay */
+.ctd-step {
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+.ctd-code {
+  font-family: var(--font-display);
+  font-weight: var(--weight-bold);
+}
+.ctd-approve {
+  align-self: flex-start;
+  text-decoration: none;
+}
+.ctd-readonly {
+  display: block;
+  min-height: var(--control-h);
+  padding: var(--space-3);
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-2);
+  background: var(--color-surface-2);
+  font-weight: var(--weight-medium);
+}
+
+/* Outputs to Relay */
+.ctd-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin: 0;
+  flex-basis: 100%;
+}
+.ctd-stats > div {
+  display: flex;
+  gap: var(--space-2);
+}
+.ctd-stats dt {
+  color: var(--color-text-dim);
+}
+.ctd-stats dd {
+  margin: 0;
+}
+
+/* Vertical: picture beside its state on wide drawers, stacked on phones */
+.ctd-vertical {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+.ctd-vertical .monitor-vertical {
+  flex: 0 1 270px;
+  margin: 0;
+}
+.ctd-vertical-side {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
