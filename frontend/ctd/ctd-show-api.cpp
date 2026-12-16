@@ -219,10 +219,12 @@ void procShowApply(void *, calldata_t *cd)
 	 * spec and the obs-websocket vendor use collection / profile. Accept both names so neither caller breaks. */
 	const char *collection = calldata_string(cd, "collection");
 	const char *profile = calldata_string(cd, "profile");
-	if (!collection || !*collection)
+	if (!collection || !*collection) {
 		collection = calldata_string(cd, "collection_path");
-	if (!profile || !*profile)
+	}
+	if (!profile || !*profile) {
 		profile = calldata_string(cd, "profile_path");
+	}
 	const std::string collectionPath = collection ? collection : "";
 	const std::string profilePath = profile ? profile : "";
 
@@ -266,6 +268,45 @@ void procShowRefresh(void *, calldata_t *cd)
 	calldata_set_bool(cd, "success", success);
 	calldata_set_string(cd, "error", error.c_str());
 }
+
+/* ctd_scene_collection_rename / ctd_scene_collection_remove (CTD OBS Web, F7): the plugin's
+ * RenameSceneCollection / DeleteSceneCollection vendor requests call these; OBS's frontend API has no rename or
+ * remove. Any thread; the work runs on the UI thread. */
+void procCollectionRename(void *, calldata_t *cd)
+{
+	const char *name = calldata_string(cd, "name");
+	const char *newName = calldata_string(cd, "new_name");
+	const std::string from = name ? name : "";
+	const std::string to = newName ? newName : "";
+	bool success = false;
+	std::string error;
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		error = ErrStarting;
+	} else {
+		QMetaObject::invokeMethod(
+			main, [&]() { success = main->CtdRenameSceneCollection(from, to, error); }, WaitConnection());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
+void procCollectionRemove(void *, calldata_t *cd)
+{
+	const char *name = calldata_string(cd, "name");
+	const std::string which = name ? name : "";
+	bool success = false;
+	std::string error;
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		error = ErrStarting;
+	} else {
+		QMetaObject::invokeMethod(
+			main, [&]() { success = main->CtdRemoveSceneCollection(which, error); }, WaitConnection());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
 } // namespace
 
 /* ------------------------------------------------------------------------- */
@@ -281,6 +322,12 @@ void OBSBasic::CtdShowRegisterProcs()
 			 "out string error, out bool restart_required)",
 			 procShowApply, nullptr);
 	proc_handler_add(ph, "void ctd_show_refresh(out bool success, out string error)", procShowRefresh, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_scene_collection_rename(in string name, in string new_name, out bool success, "
+			 "out string error)",
+			 procCollectionRename, nullptr);
+	proc_handler_add(ph, "void ctd_scene_collection_remove(in string name, out bool success, out string error)",
+			 procCollectionRemove, nullptr);
 }
 
 void OBSBasic::CtdShowFinishLoading()

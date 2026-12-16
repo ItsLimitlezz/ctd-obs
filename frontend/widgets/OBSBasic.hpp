@@ -1744,6 +1744,9 @@ public:
 			  bool &restartRequired);
 	bool CtdShowRefresh(std::string &error);
 	static bool CtdAnyOutputActive();
+	/* CTD OBS Web (F7): rename / remove a scene collection without dialogs (procs in ctd-show-api.cpp); UI thread */
+	bool CtdRenameSceneCollection(const std::string &name, const std::string &newName, std::string &error);
+	bool CtdRemoveSceneCollection(const std::string &name, std::string &error);
 
 	/* -------------------------------------
 	 * MARK: - CTD menu (frontend/ctd/ctd-menu.cpp)

@@ -1745,3 +1745,109 @@ void OBSBasic::on_actionShowMissingFiles_triggered()
 	obs_enum_all_sources(cb_sources, files);
 	ShowMissingFilesDialog(files);
 }
+
+// MARK: - CTD OBS Web (F7): rename and remove without dialogs
+
+/* The plugin's RenameSceneCollection vendor request (procs ctd_scene_collection_rename in frontend/ctd/ctd-show-api.cpp).
+ * The active collection is renamed the way the menu does it (it is reloaded, so refused while any output is active);
+ * another one is renamed on disk only, which can't touch the show. UI thread. */
+bool OBSBasic::CtdRenameSceneCollection(const std::string &name, const std::string &newName, std::string &error)
+{
+	if (!ctdShowReady) {
+		error = "busy: CTD OBS is still starting";
+		return false;
+	}
+	if (name.empty() || newName.empty()) {
+		error = "name and new name are required";
+		return false;
+	}
+	if (name == newName) {
+		return true;
+	}
+	if (!GetSceneCollectionByName(name)) {
+		error = "no scene collection named " + name;
+		return false;
+	}
+	if (GetSceneCollectionByName(newName)) {
+		error = "a scene collection named " + newName + " already exists";
+		return false;
+	}
+
+	try {
+		if (GetCurrentSceneCollection().getName() == name) {
+			if (CtdAnyOutputActive()) {
+				error = "busy: stop streaming and recording before renaming the scene collection in use";
+				return false;
+			}
+			SetupRenameSceneCollection(newName);
+			return true;
+		}
+
+		const SceneCollection oldCollection = GetSceneCollectionByName(name).value();
+		SceneCollection &newCollection = CreateSceneCollection(newName);
+		try {
+			std::filesystem::copy(oldCollection.getFilePath(), newCollection.getFilePath(),
+					      std::filesystem::copy_options::overwrite_existing);
+		} catch (const std::filesystem::filesystem_error &copyError) {
+			blog(LOG_DEBUG, "%s", copyError.what());
+			collections.erase(newName);
+			error = "could not copy the scene collection's file";
+			return false;
+		}
+		OBSDataAutoRelease data = obs_data_create_from_json_file(newCollection.getFileName().c_str());
+		obs_data_set_string(data, "name", newCollection.getName().c_str());
+		obs_data_save_json_safe(data, newCollection.getFileName().c_str(), "tmp", nullptr);
+
+		collections.erase(name);
+		RemoveSceneCollection(oldCollection);
+		RefreshSceneCollections();
+		OnEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED);
+		blog(LOG_INFO, "[ctd-show] Renamed scene collection '%s' to '%s'", name.c_str(), newName.c_str());
+		return true;
+	} catch (const std::exception &caught) {
+		blog(LOG_ERROR, "%s", caught.what());
+		error = caught.what();
+		return false;
+	}
+}
+
+/* The plugin's DeleteSceneCollection vendor request (ctd_scene_collection_remove). The last collection is never
+ * removed. The active one is removed the way the menu does it (OBS switches to another, so refused while any output
+ * is active); another one is removed on disk only. UI thread. */
+bool OBSBasic::CtdRemoveSceneCollection(const std::string &name, std::string &error)
+{
+	if (!ctdShowReady) {
+		error = "busy: CTD OBS is still starting";
+		return false;
+	}
+	if (!GetSceneCollectionByName(name)) {
+		error = "no scene collection named " + name;
+		return false;
+	}
+	if (collections.size() < 2) {
+		error = "the last scene collection can't be removed";
+		return false;
+	}
+
+	try {
+		if (GetCurrentSceneCollection().getName() == name) {
+			if (CtdAnyOutputActive()) {
+				error = "busy: stop streaming and recording before removing the scene collection in use";
+				return false;
+			}
+			on_actionRemoveSceneCollection_triggered(true);
+			return !GetSceneCollectionByName(name);
+		}
+
+		const SceneCollection collection = GetSceneCollectionByName(name).value();
+		collections.erase(name);
+		RemoveSceneCollection(collection);
+		RefreshSceneCollections();
+		OnEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED);
+		return true;
+	} catch (const std::exception &caught) {
+		blog(LOG_ERROR, "%s", caught.what());
+		error = caught.what();
+		return false;
+	}
+}
