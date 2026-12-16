@@ -49,7 +49,14 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   editBtn.type = 'button';
   editBtn.className = 'btn btn-secondary pe-edit';
   editBtn.textContent = T('Edit transform…');
-  toolbar.append(status, snapBox.label, liveBox.label, editBtn);
+  // shown for as long as edits go straight to air, whatever is selected (W8: the confirm can't be the only cue)
+  const liveChip = ctx.ui && typeof ctx.ui.statusPill === 'function'
+    ? ctx.ui.statusPill('live', T('Editing Program (live)'))
+    : Object.assign(document.createElement('span'), { textContent: T('Editing Program (live)') });
+  liveChip.classList.add('pe-live-chip');
+  liveChip.setAttribute('role', 'status');
+  liveChip.hidden = true;
+  toolbar.append(liveChip, status, snapBox.label, liveBox.label, editBtn);
   (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
   function labelled(text, cls) {
     // W0's switch where there is one (44 px target); a plain checkbox otherwise
@@ -302,6 +309,9 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     const isLive = live.isLive(st.scene);
     const canEdit = editable();
     overlay.classList.toggle('pe-off', !canEdit);
+    const editingLive = isLive && st.editLive;
+    liveChip.hidden = !editingLive;
+    overlay.classList.toggle('pe-editing-live', editingLive);
     liveBox.label.hidden = !isLive;
     liveBox.input.checked = st.editLive;
     liveBox.label.classList.toggle('pe-live-on', st.editLive);

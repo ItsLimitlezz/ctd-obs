@@ -72,9 +72,17 @@ dialog.tf-dialog .tf-body { padding: 0 var(--space-4); }
 .pe-toolbar label:not(.toggle) input[type=checkbox] { width: var(--touch); height: var(--touch); accent-color: var(--accent); }
 .pe-toolbar .btn { min-height: var(--touch); }
 .pe-toolbar :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pe-live-on { color: var(--danger); font-weight: 700; }
+.pe-live-on { color: var(--on-air); font-weight: 700; }
 
 /* W0's monitors size the screen from the monitor's height (container query): leave room for the toolbar */
 .monitor:has(> .pe-toolbar) > .screen {
   width: min(100%, calc((100cqh - 32px - var(--touch) - var(--space-2)) * 16 / 9));
 }
+
+/* editing what's on air: a chip and an on-air frame for as long as it lasts */
+.pe-live-chip[hidden] { display: none; }
+span.pe-live-chip:not(.pill) {
+  display: inline-flex; align-items: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius);
+  background: var(--on-air); color: var(--accent-fg); font-weight: 700;
+}
+.pe-overlay.pe-editing-live { box-shadow: inset 0 0 0 3px var(--on-air); }

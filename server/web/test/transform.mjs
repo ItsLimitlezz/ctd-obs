@@ -124,13 +124,20 @@ export async function transformTests(browser, { base, fake, check, until, sleep,
   page.once('dialog', (d) => d.accept());
   await page.click('.pe-live input');
   check(await until(async () => (await attr('data-editable')) === 'true'), 'editor: "Edit live" after confirming');
+  check(await until(() => page.isVisible('.pe-live-chip')), 'editor: "Editing Program (live)" chip while editing live');
+  check(await page.$eval('.pe-overlay', (e) => e.classList.contains('pe-editing-live')), 'editor: on-air frame while editing live');
+  await page.click('.pe-overlay', { position: { x: 200 / k, y: 850 / k } });
+  check(await page.isVisible('.pe-live-chip') && (await attr('data-selected')) === '2', 'editor: the chip stays with a source selected');
+  await page.screenshot({ path: join(webRoot, 'test', 'out-transform-live.png') }).catch(() => {});
   await page.uncheck('.pe-live input');
+  check(await until(() => page.isHidden('.pe-live-chip')), 'editor: chip gone once "Edit live" is off');
 
   // off Program: editable
   fake.state.program = 'Camera 2';
   fake.emit('CurrentProgramSceneChanged', { sceneName: 'Camera 2' });
   check(await until(async () => (await attr('data-editable')) === 'true'), 'editor: editable once the scene leaves Program');
   check(await page.isHidden('.pe-live'), 'editor: no "Edit live" off Program');
+  check(await page.isHidden('.pe-live-chip'), 'editor: no live chip off Program');
 
   // hit testing
   await page.click('.pe-overlay', { position: { x: 1000 / k, y: 300 / k } });
