@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
 import { settingsTests } from './settings.mjs';
+import { transformTests, TEST_PAGES } from './transform.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,6 +61,7 @@ const TYPES = {
 function serve(fake) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    if (TEST_PAGES[path]) return res.writeHead(200, { 'content-type': 'text/html' }).end(TEST_PAGES[path]);
     const file = join(webRoot, path === '/' ? 'index.html' : path);
     if (!file.startsWith(webRoot) || file.includes(`${join(webRoot, 'test')}`)) {
       res.writeHead(404).end();
@@ -299,6 +301,9 @@ async function fakeTests(browser) {
   await shot.close();
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
+
+  // lane W9: transforms and the preview editor
+  await transformTests(browser, { base, fake, check, until, sleep, webRoot });
   fake.close();
   server.close();
 }

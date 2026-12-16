@@ -13,3 +13,4 @@ export { panel as collections } from './collections.js';
 export { panel as relay } from './relay.js';
 export { panel as feeds } from './feeds.js';
 export { panel as vertical } from './vertical.js';
+export { panel as transform } from './transform.js';

@@ -1,3 +1,7 @@
+import { editMonitors } from '../ui/preview-editor.js';
+
+let monitors = null;
+
 // Program / Preview monitors (the centre of the shell). Studio Mode: Preview | Transition | Program;
 // otherwise a single Program. Pictures are GetSourceScreenshot JPEGs, refreshed ~3 times a second.
 
@@ -6,7 +10,8 @@ export const panel = {
   title: 'Program',
   icon: 'program',
   area: 'center',
-  mount(el, { obs, store, ui, t }) {
+  mount(el, ctx) {
+    const { obs, store, ui, t } = ctx;
     const { h } = ui;
     const previewName = h('span', { id: 'preview-name', class: 'monitor-scene' });
     const programName = h('span', { id: 'program-name', class: 'monitor-scene' });
@@ -59,5 +64,12 @@ export const panel = {
       if (store.get('studio') && v) screenshot(previewImg, { sourceName: v, imageWidth: 640 });
     };
     obs.every(300, refresh);
+    // lane W9: the red box on the picture of the scene being edited (Preview in Studio Mode, else Program, read-only
+    // unless "Edit live")
+    monitors = editMonitors(ctx, wrap);
+  },
+  unmount() {
+    monitors?.destroy();
+    monitors = null;
   },
 };
