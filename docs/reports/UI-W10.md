@@ -31,7 +31,14 @@ Lane W10 (Mid dev, Lucia's team). Status: **first PR open and green**: ItsLimitl
 - **Outputs to Relay:** the plugin's Send status is stubbed as `GetRelaySendStatus`, asked once, with a fallback to obs-websocket's outputs.
 - **W7:** no platform or stream-key settings to hide in supervised mode. Its `_w7.js` `fmt.kbps` (PR #66) uses the same bitrate formula as mine; I'll switch to it once #66 merges.
 
+## Port onto W0's shell (#71)
+- #68 is now stacked on `ui/w0-shell` (base `ui/w0-shell`; it moves to `ctd/f7-web` when #71 merges). It replaces W0's moved-over `relay.js`, `feeds.js` and `vertical.js` with the W10 versions, built from `ctx.ui` and `ctx.obs` with every string through `t()` and tokens only. The old IDs are kept.
+- Outputs to Relay is now a card inside the CTD Relay drawer in managed mode. The shell has no conditional panels, and a separate nav entry outside Relay Pro Max would be a dead control.
+- The vertical's Encoder settings button only appears once `ui.openProperties` exists (W6).
+- Tests: `w10.mjs` 91/91 in the real shell (desktop and phone), `run.mjs` 114/114.
+- Contrast findings sent to W0: `.btn-primary` white on #0b8fb0 is 3.77:1, `.pill-error` is 4.36:1. `w10.mjs` warns on exactly these until W0 fixes them; any other miss fails.
+
 ## Open points
-1. **W0:** register the 4 panels in `js/panels/index.js`, remove the old relay/feeds/sync/vertical code from `app.js` and `index.html`, put `supervised` in the store, and confirm the `--ctd-*` tokens and the `ctx.ui` API. #68 merges after W0's shell, rebased on it.
-2. **W6:** the properties form needs to accept `{kind: 'output', outputName: 'vertical_canvas_stream'}`.
-3. **Plugin:** the real name and shape of the supervised Send status request (`docs/supervised.md` on lucia/supervised-mode).
+1. **W0:** the two token contrast fixes above. Lucia merges #71, then #68.
+2. **W6:** `ui.openProperties({kind: 'output', outputName: 'vertical_canvas_stream'})`.
+3. **Plugin:** the real name and shape of the supervised Send status request (`docs/supervised.md`); `GetRelaySendStatus` is a stub until then.
