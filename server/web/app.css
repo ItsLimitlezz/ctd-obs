@@ -112,6 +112,8 @@ th { color: var(--dim); font-weight: 400; }
 .state-LIVE, .state-locked { color: var(--ok); }
 .state-STALLED, .state-RECONNECTING, .state-adjusting, .state-measuring { color: var(--warn); }
 .state-NO\ SIGNAL, .state-freewheel, .state-at-max { color: var(--live); }
+.foot { padding: 8px 16px 24px; font-size: 11px; }
+.foot a { color: var(--cyan); }
 .toast {
   position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; max-width: calc(100% - 32px); z-index: 3;
