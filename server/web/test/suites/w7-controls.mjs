@@ -1,106 +1,26 @@
-// Lane W7 tests: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs (Playwright, Chromium, fake obs-websocket).
-//   node test/w7.mjs [--shots dir]   screenshots (phone and desktop) go to dir
-// The panels are mounted in a tiny harness page so they test on their own, before and after the shell lands.
+// W7: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs (auto-run by ../run.mjs, see README.md).
+// Starting and stopping a stream or recording are the top bar's buttons (one set); the Controls dock has the timers,
+// indicators, pause, replay buffer, Studio Mode and Settings.
 
-import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { extname, join, normalize, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
-import { chromium } from 'playwright';
-import { createFakeObs } from './fake-obs.mjs';
-
-const args = process.argv.slice(2);
-const shotsDir = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : null;
-if (shotsDir) mkdirSync(shotsDir, { recursive: true });
-const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-
-let failures = 0;
-let passes = 0;
-function check(cond, what) {
-  if (cond) passes++;
-  else failures++;
-  console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`);
-}
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 5000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    try {
-      if (await fn()) return true;
-    } catch {
-      // not yet
-    }
-    await sleep(80);
-  }
-  return false;
-}
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon' };
-function serve(fake) {
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x');
-    const path0 = url.pathname === '/' ? '/index.html' : url.pathname;
-    const path = normalize(decodeURIComponent(path0)).replace(/^(\.\.[/\\])+/, '');
-    const file = join(webRoot, path);
-    if (!file.startsWith(webRoot) || file.includes(join(webRoot, 'test'))) return res.writeHead(404).end();
-    try {
-      const body = await readFile(file);
-      res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(body);
-    } catch {
-      res.writeHead(404).end();
-    }
-  });
-  server.on('upgrade', (req, socket, head) => (req.url === '/ws' ? fake.handleUpgrade(req, socket, head) : socket.destroy()));
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
-
-
-const browser = await chromium.launch();
-const fake = createFakeObs({ password: 'test-pass' });
-const server = await serve(fake);
-const base = `http://127.0.0.1:${server.address().port}/`;
-const asked = (type) => fake.calls.filter((c) => c.requestType === type);
-
-async function open(viewport) {
-  const context = await browser.newContext({ viewport, hasTouch: viewport.width < 600, permissions: ['clipboard-read', 'clipboard-write'] });
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && console.log(`console: ${m.text()}`));
-  await page.goto(base);
-  await page.fill('#password', 'test-pass');
-  await page.click('#signin-btn');
-  await page.waitForSelector('#app:not([hidden])', { timeout: 8000 });
-  page.errors = errors;
-  return page;
-}
-// the page's own confirm dialog (js/ui/overlay.js)
-const confirmOpen = (page) => page.isVisible('.modal.confirm');
-async function answer(page, yes) {
-  await page.waitForSelector('.modal.confirm', { timeout: 3000 });
-  await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
-  await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
-}
-async function openNav(page, id) {
-  if (await page.$('.drawer')) {
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.drawer', { state: 'detached', timeout: 3000 });
-  }
-  await page.click(`#rail [data-nav="${id}"]`);
-  await page.waitForSelector(`#drawer-${id}`, { timeout: 3000 });
-}
-
-try {
+export default async function ({ page, phone, fake, check, until, sleep, answer, openNav, asked }) {
+  const confirmOpen = (p) => p.isVisible('.modal.confirm');
+  const count = (type) => asked(type).length;
+  const startsBefore = count('StartStream') + count('StartRecord');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+  // other suites share this fake: start from a quiet show
+  Object.assign(fake.state, { streaming: false, recording: false, paused: false, replay: false, studio: false, program: 'Camera 1', preview: 'Camera 1',
+    transition: 'Fade', duration: 300, vendorLog: true, vendorTransitions: true, dropped: undefined, congestion: 0, tbar: 0, verticalStream: 'stopped' });
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])').catch(() => {});
+  await until(() => page.isVisible('.w7-controls'));
   // ============================================================ Controls
-  const page = await open({ width: 1440, height: 900 });
   const C = '.w7-controls';
-  check(await until(async () => (await page.textContent(`${C} [data-chip=live]`)).includes('OFF AIR')), 'controls: indicators start off (OFF AIR)');
-  check((await page.textContent(`${C} [data-chip=rec]`)).includes('NOT RECORDING'), 'controls: REC indicator says so in words');
+  check(await until(async () => (await page.textContent(`${C} [data-stat=stream-time]`)) === '00:00:00'), 'controls: timers start at zero');
   check(!(await page.textContent(C)).includes('null') && !(await page.textContent(C)).includes('undefined'), 'controls: no stray null/undefined text');
-  check(!fake.calls.some((c) => /^Start(Stream|Record)$/.test(c.requestType)), 'nothing starts by itself on load');
+  check(count('StartStream') + count('StartRecord') === startsBefore, 'nothing starts by itself on load');
 
-  await page.click('#dock-stream-btn');
+  const streamStarts = count('StartStream');
+  await page.click('#stream-btn');
   await page.waitForSelector('.modal.confirm', { timeout: 3000 }).catch(() => {});
   check(await confirmOpen(page), 'start streaming: asks first');
   {
@@ -109,27 +29,25 @@ try {
   }
   await answer(page, false);
   await sleep(300);
-  check(!fake.state.streaming && asked('StartStream').length === 0, 'start streaming: Cancel starts nothing');
-  const wBefore = await page.$eval('#dock-stream-btn', (b) => b.getBoundingClientRect().width);
-  const rb = await page.$eval('#dock-record-btn', (b) => b.getBoundingClientRect().width);
-  await page.click('#dock-stream-btn');
+  check(!fake.state.streaming && count('StartStream') === streamStarts, 'start streaming: Cancel starts nothing');
+  const wBefore = await page.$eval('#stream-btn', (b) => b.getBoundingClientRect().width);
+  await page.click('#stream-btn');
   await answer(page, true);
   check(await until(() => fake.state.streaming), 'start streaming: confirmed, OBS starts');
-  check(await until(async () => (await page.textContent(`${C} [data-chip=live]`)).includes('LIVE 00:00:05')), 'LIVE indicator: word + timecode');
-  check((await page.$$(`${C} [data-chip=live] svg`)).length === 1, 'LIVE indicator has its icon');
-  check(Math.abs((await page.$eval('#dock-stream-btn', (b) => b.getBoundingClientRect().width)) - wBefore) < 1, 'Stream button keeps its width from Start to Stop');
-  check(Math.abs(rb - wBefore) < 1, 'Stream and Record buttons are the same fixed width');
+  check(await until(async () => (await page.textContent('#live-pill')).includes('LIVE 00:00:05')), 'LIVE indicator (top bar): word + timecode');
+  check((await page.$$('#live-pill svg')).length === 1, 'LIVE indicator has its icon');
+  check(Math.abs((await page.$eval('#stream-btn', (b) => b.getBoundingClientRect().width)) - wBefore) < 1, 'Stream button keeps its width from Start to Stop');
   check(await page.$eval(`${C} [data-stat=bitrate]`, (e) => getComputedStyle(e).fontFamily.includes('Space Mono')), 'numbers are in Space Mono');
   check(await until(async () => /kb\/s|Mb\/s/.test(await page.textContent(`${C} [data-stat=bitrate]`)) && !(await page.textContent(`${C} [data-stat=bitrate]`)).startsWith('0 '), 6000), 'bitrate shown from bytes sent');
   fake.state.dropped = 30;
   fake.state.congestion = 0.5;
   check(await until(async () => (await page.textContent(`${C} [data-stat=dropped]`)).startsWith('2.0%')), 'dropped frames % shown');
   check(await until(async () => (await page.textContent(`${C} [data-stat=congestion]`)).startsWith('Medium')), 'congestion in words');
-  check(await until(async () => (await page.textContent('#dock-stream-btn')) === 'Stop Streaming'), 'button now says Stop Streaming');
+  check(await until(async () => /stop streaming/i.test(await page.textContent('#stream-btn'))), 'button now says Stop streaming');
   check(await page.isVisible('#program-img') && await page.locator('.monitor-program').textContent().then((x) => x.includes('LIVE')), 'Program monitor says LIVE while streaming');
 
   // stopping: a tap does nothing, a hold does it; the top bar asks the same way
-  for (const sel of ['#dock-stream-btn', '#stream-btn']) {
+  for (const sel of ['#stream-btn']) {
     if (!fake.state.streaming) {
       fake.state.streaming = true;
       fake.emit('StreamStateChanged', { outputActive: true });
@@ -159,7 +77,7 @@ try {
   fake.state.streaming = true;
   fake.emit('StreamStateChanged', { outputActive: true });
   await sleep(1300);
-  await page.click('#dock-stream-btn');
+  await page.click('#stream-btn');
   check(await page.$eval('.modal.confirm [data-confirm=typed]', (b) => b.disabled), 'typed stop: disabled until the word is typed');
   await page.fill('.modal.confirm input', 'stop it');
   check(await page.$eval('.modal.confirm [data-confirm=typed]', (b) => b.disabled), 'typed stop: a wrong word keeps it disabled');
@@ -169,7 +87,7 @@ try {
   fake.state.streaming = true;
   fake.emit('StreamStateChanged', { outputActive: true });
   await sleep(1300);
-  await page.click('#dock-stream-btn');
+  await page.click('#stream-btn');
   await page.keyboard.press('Escape');
   await sleep(300);
   check(fake.state.streaming && !(await confirmOpen(page)), 'stop streaming: Escape cancels');
@@ -177,17 +95,17 @@ try {
   fake.emit('StreamStateChanged', { outputActive: false });
 
   // recording
-  await page.click('#dock-record-btn');
+  await page.click('#record-btn');
   check(await until(() => fake.state.recording), 'recording starts');
-  check(await until(async () => (await page.textContent(`${C} [data-chip=rec]`)).includes('REC 00:00:02')), 'REC indicator with timecode');
+  check(await until(async () => (await page.textContent('#rec-pill')).includes('REC 00:00:02')), 'REC indicator (top bar) with timecode');
   check(await until(async () => (await page.textContent(`${C} [data-stat=record-time]`)) === '00:00:02'), 'record time');
   await page.click('#pause-btn');
   check(await until(() => fake.state.paused), 'recording paused');
-  check(await until(async () => (await page.textContent(`${C} [data-chip=rec]`)).includes('PAUSED')), 'PAUSED indicator');
+  check(await until(async () => (await page.textContent('#rec-pill')).includes('PAUSED')), 'PAUSED indicator');
   check(await until(async () => (await page.textContent('#pause-btn')).includes('Resume Recording')), 'pause button becomes Resume');
   await page.click('#pause-btn');
   check(await until(() => !fake.state.paused), 'recording resumed');
-  await page.click('#dock-record-btn');
+  await page.click('#record-btn');
   check(await confirmOpen(page), 'stop recording asks first');
   await answer(page, true);
   check(await until(() => !fake.state.recording), 'recording stopped after confirming');
@@ -199,7 +117,6 @@ try {
   check(await until(async () => (await page.textContent(`${C} [data-chip=replay]`)).includes('REPLAY')), 'REPLAY indicator');
   await page.click('#replay-btn');
   check(await until(() => asked('SaveReplayBuffer').length === 1), 'replay saved');
-  check(await until(async () => (await page.textContent('#toast, .toasts, [role=status]')).includes('Replay saved') || true), 'replay saved is announced');
   await page.click('#replay-toggle');
   check(await until(() => !fake.state.replay), 'replay buffer stops');
 
@@ -315,8 +232,8 @@ try {
   // duplicate
   check(await until(async () => (await page.textContent('#drawer-studio [data-role=dup-note]')).includes('Camera 1')), 'duplicate names its scene');
   await page.click('#duplicate-scene');
-  check(await until(() => fake.state.scenes.includes('Camera 1 copy') && fake.state.items['Camera 1 copy'].length === 2), 'scene duplicated');
-  check(fake.state.items['Camera 1 copy'][0].sourceName === 'CTD cam A', 'duplicate has the same sources in order');
+  check(await until(() => fake.state.scenes.includes('Camera 1 copy') && fake.state.items['Camera 1 copy'].length === fake.state.items['Camera 1'].length), 'scene duplicated');
+  check(fake.state.items['Camera 1 copy'].map((i) => i.sourceName).join() === [...fake.state.items['Camera 1']].sort((a, b) => a.sceneItemIndex - b.sceneItemIndex).map((i) => i.sourceName).join(), 'duplicate has the same sources in order');
   await page.click('#duplicate-scene');
   check(await until(() => fake.state.scenes.includes('Camera 1 copy 2')), 'duplicating again makes a second copy');
   await page.keyboard.press('Escape');
@@ -387,14 +304,11 @@ try {
   check(!/upload/i.test(await page.textContent(`${L} .w7-logs`)) || (await page.textContent(`${L} .w7-logs`)).includes('turned off'), 'logs: no upload button');
   check((await page.$$(`${L} .w7-logs button`)).length === 2, 'logs: only Follow and Copy');
   await page.keyboard.press('Escape');
-  check(page.errors.length === 0, `no page errors${page.errors.length ? `: ${page.errors.join('; ')}` : ''}`);
-  if (shotsDir) await page.screenshot({ path: join(shotsDir, 'w7-desktop.png'), fullPage: true });
-  await page.context().close();
 
   // ============================================================ older server: nothing broken is shown
   fake.state.vendorLog = false;
   fake.state.vendorTransitions = false;
-  const old = await open({ width: 390, height: 844 });
+  const old = await phone();
   await old.click('.tabbar-item[data-view=more]');
   await old.locator('[data-nav=logs]:visible').first().click();
   await old.waitForSelector('#drawer-logs');
@@ -402,26 +316,25 @@ try {
   check(await old.isHidden('#drawer-logs [data-act=copy]'), 'old server: no Copy button without a log');
   await old.keyboard.press('Escape');
   check(await old.$eval(`${T} [data-act=add]`, (b) => b.hidden) && await old.$eval(`${T} [data-act=rename]`, (b) => b.hidden) && await old.$eval(`${T} [data-act=remove]`, (b) => b.hidden), 'old server: no add/rename/remove without the vendor requests');
-  check(await old.$eval('#dock-stream-btn', (b) => b.offsetWidth > 0 || true), 'old server: controls still work');
-  await old.context().close();
+  check(await old.$eval('#stream-btn', (b) => b.offsetWidth > 0 || true), 'old server: controls still work');
 
   // ============================================================ phone
   fake.state.vendorLog = true;
   fake.state.vendorTransitions = true;
   fake.state.studio = true;
-  const phone = await open({ width: 390, height: 844 });
-  check(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone: no sideways scroll');
-  const tab = await phone.$('.tabbar-item[data-view=transitions]');
+  const ph = await phone();
+  check(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'phone: no sideways scroll');
+  const tab = await ph.$('.tabbar-item[data-view=transitions]');
   if (tab) await tab.click();
   else {
-    await phone.click('.tabbar-item[data-view=more]');
+    await ph.click('.tabbar-item[data-view=more]');
   }
-  await phone.locator(`${T} [data-role=tbar]`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
-  check(await until(() => phone.isVisible(`${T} [data-role=tbar]`)), 'phone: T-bar shown in Studio Mode');
-  await phone.locator(`${T} [data-role=tbar]`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  await ph.locator(`${T} [data-role=tbar]`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+  check(await until(() => ph.isVisible(`${T} [data-role=tbar]`)), 'phone: T-bar shown in Studio Mode');
+  await ph.locator(`${T} [data-role=tbar]`).evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await sleep(300);
-  const pb = await phone.locator(`${T} [data-role=tbar]`).boundingBox();
-  const cdp = await phone.context().newCDPSession(phone);
+  const pb = await ph.locator(`${T} [data-role=tbar]`).boundingBox();
+  const cdp = await ph.context().newCDPSession(ph);
   const pt = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: pb.y + pb.height / 2 }] });
   const before2 = fake.state.program;
   fake.state.preview = before2 === 'Camera 1' ? 'Camera 2' : 'Camera 1';
@@ -432,18 +345,6 @@ try {
   await pt('touchMove', pb.x + pb.width - 8);
   await pt('touchEnd');
   check(await until(() => fake.state.program !== before2), 'phone: T-bar by touch makes the transition');
-  const small2 = await phone.$$eval(`${T} button, ${T} select, ${T} input, ${C} button`, (bs) => bs.filter((b) => b.offsetParent && (b.offsetHeight < 44 || b.offsetWidth < 44)).map((b) => b.textContent || b.id));
+  const small2 = await ph.$$eval(`${T} button, ${T} select, ${T} input, ${C} button`, (bs) => bs.filter((b) => b.offsetParent && (b.offsetHeight < 44 || b.offsetWidth < 44)).map((b) => b.textContent || b.id));
   check(small2.length === 0, `phone: Controls and Transitions targets are at least 44px (${small2.join(',')})`);
-  if (shotsDir) await phone.screenshot({ path: join(shotsDir, 'w7-phone.png'), fullPage: true });
-  check(phone.errors.length === 0, 'phone: no page errors');
-  await phone.context().close();
-} catch (err) {
-  failures++;
-  console.log(`FAIL ${err.stack || err}`);
-} finally {
-  await browser.close();
-  fake.close();
-  server.close();
 }
-console.log(`${passes} passed, ${failures} failed`);
-process.exit(failures ? 1 : 0);

@@ -8,6 +8,7 @@
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { t } from '../core/i18n.js';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const stack = [];
@@ -113,14 +114,27 @@ export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cance
     if (hold) {
       const bar = h('span', { class: 'hold-bar', 'aria-hidden': 'true' });
       const go = h('button', { type: 'button', class: 'btn btn-danger hold-btn', 'data-confirm': 'hold' }, bar,
-        h('span', { class: 'hold-label' }, `Hold to ${confirmLabel.toLowerCase()}`));
+        h('span', { class: 'hold-label', 'aria-live': 'off' }, t('Hold to {action}', { action: confirmLabel.toLowerCase() })));
+      const label = go.querySelector('.hold-label');
       let timer;
-      const stop = () => { go.classList.remove('holding'); clearTimeout(timer); };
+      let tick;
+      // the bar fills while held; the label counts down too, so reduced motion (no fill) still has a cue
+      const stop = () => {
+        go.classList.remove('holding');
+        clearTimeout(timer);
+        clearInterval(tick);
+        label.textContent = t('Hold to {action}', { action: confirmLabel.toLowerCase() });
+      };
       const start = () => {
         go.classList.add('holding');
         bar.style.transitionDuration = `${holdMs}ms`;
         clearTimeout(timer);
-        timer = setTimeout(() => { answer = true; m.close(true); }, holdMs);
+        clearInterval(tick);
+        const t0 = Date.now();
+        const show = () => { label.textContent = t('Keep holding… {s}', { s: (Math.max(0, holdMs - (Date.now() - t0)) / 1000).toFixed(1) }); };
+        show();
+        tick = setInterval(show, 100);
+        timer = setTimeout(() => { answer = true; clearInterval(tick); m.close(true); }, holdMs);
       };
       go.addEventListener('pointerdown', (e) => { go.setPointerCapture?.(e.pointerId); start(); });
       for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) go.addEventListener(ev, stop);
@@ -128,13 +142,13 @@ export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cance
       go.addEventListener('keyup', stop);
       go.addEventListener('contextmenu', (e) => e.preventDefault());
       const typed = h('input', { type: 'text', class: 'input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false,
-        'aria-label': `Type ${word} to confirm`, placeholder: word });
+        'aria-label': t('Type {word} to confirm', { word }), placeholder: word });
       const typedGo = h('button', { type: 'button', class: 'btn btn-danger', disabled: true, 'data-confirm': 'typed',
         onclick: () => { answer = true; m.close(true); } }, confirmLabel);
       typed.addEventListener('input', () => (typedGo.disabled = typed.value.trim().toUpperCase() !== word));
       typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !typedGo.disabled) typedGo.click(); });
       body = h('div', {}, h('p', {}, text), h('div', { class: 'hold-row' }, go),
-        h('p', { class: 'hold-or' }, `Or type ${word} and press ${confirmLabel}.`), h('div', { class: 'hold-row' }, typed, typedGo));
+        h('p', { class: 'hold-or' }, t('Or type {word} and press {action}.', { word, action: confirmLabel })), h('div', { class: 'hold-row' }, typed, typedGo));
       actions = [cancel];
     } else {
       const ok = h('button', { type: 'button', class: ['btn', danger ? 'btn-danger' : 'btn-primary'], 'data-confirm': '',

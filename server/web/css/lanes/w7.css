@@ -121,3 +121,19 @@
 .w7-out.is-on[data-act=stream] { border-color: var(--w7-magenta); box-shadow: inset 0 0 0 1px var(--w7-magenta); }
 .w7-out.is-on[data-act=record] { border-color: var(--w7-rec); box-shadow: inset 0 0 0 1px var(--w7-rec); }
 .w7-studio .w7-sub { margin-top: 12px; }
+
+/* Studio Mode: Preview and Program line up at the top even when one has extra controls under it */
+.monitors.studio .monitor { justify-content: flex-start; }
+.monitors.studio .transition-col { align-self: center; }
+
+/* the Controls and Scene Transitions docks are narrow: compact rows, and they scroll from the top */
+.w7-controls .w7-stats { grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+.w7-controls .w7-stat { padding: 4px 8px; }
+.w7-controls .w7-lbl { font-size: 11px; }
+.w7-controls .w7-val { font-size: 14px; }
+.w7-controls .w7-buttons, .w7-transitions .w7-buttons { gap: 6px; margin: 6px 0; }
+.w7-transitions .w7-field { flex-wrap: nowrap; }
+.w7-transitions .w7-field select, .w7-transitions .w7-field input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.w7-transitions .w7-field .w7-lbl { min-width: 64px; }
+/* a dock whose content changes height (LIVE/REC chips) must not scroll itself away from the top */
+.dock-body:has(.w7-controls), .dock-body:has(.w7-transitions) { overflow-anchor: none; }

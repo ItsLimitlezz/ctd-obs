@@ -4,7 +4,7 @@
 import * as ui from '../ui/index.js';
 import { t } from '../core/i18n.js';
 import { timecode, fmtBytes } from '../core/format.js';
-import { toggleStream, toggleRecord } from '../panels/_w7.js';
+import { toggleStream, toggleRecord } from '../core/outputs.js';
 
 const $ = (id) => document.getElementById(id);
 const { h } = ui;

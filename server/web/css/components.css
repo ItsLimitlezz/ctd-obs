@@ -855,3 +855,4 @@ kbd {
 .hold-bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--danger); opacity: .45; transition-property: width; transition-timing-function: linear; transition-duration: 0ms; }
 .hold-btn.holding .hold-bar { width: 100%; }
 .hold-label { position: relative; }
+.hold-btn.holding { outline: 3px solid var(--text); outline-offset: 2px; } /* a cue that isn't motion */

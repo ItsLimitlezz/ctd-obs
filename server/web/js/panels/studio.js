@@ -20,17 +20,14 @@ export const panel = {
       onchange: (on) => saveSetting('swap', on) });
     const dbl = ui.toggle({ id: 'studio-dbl', label: t('Double-click a scene to send it to Program'), checked: savedSetting('dblProgram', true),
       onchange: (on) => saveSetting('dblProgram', on) });
-    const enter = ui.toggle({ id: 'studio-enter', label: t('Studio Mode'), checked: !!store.get('studio'),
-      onchange: (on) => attempt(ctx, () => obs.call('SetStudioModeEnabled', { studioModeEnabled: on }), t('Studio Mode')) });
     const dup = ui.button({ id: 'duplicate-scene', label: t('Duplicate scene'), icon: 'scenes', onclick: () => duplicate() });
     const note = h('p', { class: 'w7-dim', 'data-role': 'dup-note' });
 
-    el.append(h('div', { class: 'w7 w7-studio stack' }, enter,
+    el.append(h('div', { class: 'w7 w7-studio stack' },
       h('p', { class: 'w7-dim' }, t('Studio Mode lets you set up the next scene in Preview before it goes to Program. A click on a scene sends it to Preview.')),
       swap, dbl, h('h3', { class: 'w7-sub' }, t('Scenes')), dup, note));
 
     const render = () => {
-      enter.querySelector('input').checked = !!store.get('studio');
       const from = store.get('studio') ? store.get('preview') || store.get('program') : store.get('program');
       dup.disabled = !from;
       note.textContent = from ? t('Copies "{scene}" with the same sources, positions and order.', { scene: from }) : '';
