@@ -218,3 +218,34 @@ new code.
 
 It writes `out-desktop.png` and `out-phone.png` (gitignored). `node run.mjs --url … --password …` runs against a real
 server. Every panel needs checks there. Tests never stream to a real audience.
+
+## Supervised mode: Relay Pro's header and look
+
+Under Relay Pro Max (`config.json` → `supervised: true`, served at `/obs/`), CTD OBS Web wears Relay Pro's header,
+menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD OBS Web (its own port) is unchanged.
+
+- **Shell:** `js/shell/relay-shell.js` asks `GET /api/pro/shell`, at the origin's root and with Relay's session cookie
+  (CTD OBS Web's server never sees it). The contract is Relay-Pro `docs/relay-pro/STUDIO.md` → "One interface".
+- **Header:** with an answer, the page draws Relay's header: brand, the menu (`obs` marked current), the account menu
+  with Log out, and the live side (profile switcher, live pills, pairing banner) from `GET /api/pro/status`. The live
+  side is polled every `live.everyMs` while the tab is visible. Our own bar stays under it, with Start
+  streaming/recording, stats and connection, and without our wordmark.
+- **Untrusted input:** both answers are treated as untrusted.
+  - A link is used only if its href starts with exactly one `/` and has no backslash or control characters.
+  - Labels are set as text.
+  - A profile colour is used only if it is six hex digits, set through the CSSOM.
+- **Fallback:** if the fetch fails, or the answer is unusable, the page keeps its own header.
+- **Look:** `css/relay-shell.css` applies only under `html.relay-shell`.
+  - It uses Relay's token values: Night by default, Paper under `prefers-color-scheme: light`.
+  - The body font is Relay's Space Mono, from `/fonts/` on the same origin.
+  - Programme semantics are kept: PROGRAM is neutral until on air, on air is magenta, REC is red, Preview is green.
+  - The class goes on `<html>`, not `<body>`, because our token aliases resolve at `:root`.
+- **Log out** follows the shell's `logout`: the CSRF token from `csrf.from`, sent in `csrf.header`, then
+  `POST logout.path`. The page then goes to `logout.next?next=/obs/`.
+- **Licence:** Relay Pro is AGPL-3.0 and CTD OBS is GPL-2.0-or-later, so this is CTD OBS's own implementation of the
+  contract, not a copy of Relay's `pro-shell.js` or its CSS. It uses the same `pro-*` structure and token values.
+- **Tests** (`run.mjs` → `supervisedTests`, against a stand-in for Relay's routes):
+  - the fallback, the header, the current item, hostile hrefs dropped, labels as text;
+  - the live pill and pairing banner;
+  - Log out with CSRF;
+  - Night/Paper, phone width, and no CSP violations.

@@ -126,6 +126,8 @@ async function fakeTests(browser) {
   await signIn(page, 'test-pass');
   check(await until(() => page.isVisible('#app')), 'signed in with the right password');
   check(await until(async () => (await page.$$('#scenes li')).length === 3), 'three scenes listed');
+  check(await page.isHidden('#pro-topbar') && !(await page.evaluate(() => document.documentElement.classList.contains('relay-shell'))),
+    'standalone: our own header, not Relay\'s');
   const order = await page.$$eval('#scenes li .name', (els) => els.map((e) => e.textContent));
   check(order[0].startsWith('Wide') && order[2] === 'Camera 1', `top scene first (${order.join(' | ')})`);
   check(await page.evaluate(() => window.__xss === undefined) && order[0].includes('<img'), 'scene names shown as text');
@@ -539,7 +541,57 @@ async function supervisedTests(browser) {
     signedRequests++;
     return signIdentity(secret, { method: req.method, path: req.url, role: 'operator', owner: false, name: 'producer' });
   };
+  // a stand-in for Relay Pro's own routes at the origin's root: its shell, its status, sign-out
+  const relay = { shell: 'fail', logouts: 0, csrfOk: false };
+  const SHELL = {
+    brand: 'Relay Pro',
+    user: { username: 'producer', role: 'operator' },
+    nav: [
+      { id: 'dashboard', label: 'Dashboard', href: '/' },
+      { id: 'live', label: 'Live', href: '/studio/#/live' },
+      { id: 'obs', label: 'CTD OBS', href: '/obs/' },
+      { id: 'chat', label: 'Chat <img src=x onerror=window.__xss=1>', href: '/chat' },
+      { id: 'evil1', label: 'Evil 1', href: 'javascript:alert(1)' },
+      { id: 'evil2', label: 'Evil 2', href: '//evil.example.invalid/' },
+      { id: 'evil3', label: 'Evil 3', href: '/\\evil.example.invalid/' },
+      { id: 'evil4', label: 'Evil 4', href: 'https://evil.example.invalid/' },
+      { id: 'evil5', label: 'Evil 5', href: '/ok\u0000bad' },
+      { id: 'profile', label: 'Profile', href: '/profile' },
+    ],
+    account: [],
+    logout: { method: 'POST', path: '/api/auth/logout', csrf: { header: 'x-csrf-token', from: '/api/auth/csrf', field: 'csrfToken' }, next: '/login' },
+    studio: { enabled: true },
+    live: { path: '/api/pro/status', everyMs: 2000, profileKey: 'relay.profile', home: '/', profiles: '/profiles', pairings: '/settings/api' },
+    version: { version: '0.2.130', commit: 'abc1234', buildDate: '2026-12-16T00:00:00Z', apiRevision: '1.23' },
+  };
+  const STATUS = {
+    profiles: [
+      { id: 'default', name: 'Main', color: '#39e7ff', status: 'live', startedAt: new Date(Date.now() - 65000).toISOString(), testMode: false },
+      { id: 'p2', name: 'Rehearsal', color: 'red; background:url(x)', status: 'offline' },
+    ],
+    pairings: [{ id: 'pr1', appName: 'CTD Live Mobile', code: 'AB12', expiresAt: new Date(Date.now() + 600000).toISOString() }],
+  };
+  const json = (res, code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+  function relayRoute(req, res) {
+    const path = req.url.split('?')[0];
+    if (path === '/api/pro/shell') {
+      if (relay.shell === 'fail') return res.writeHead(500).end(), true;
+      return json(res, 200, SHELL), true;
+    }
+    if (path === '/api/pro/status') return json(res, 200, STATUS), true;
+    if (path === '/api/auth/csrf') return json(res, 200, { csrfToken: 'tok-1' }), true;
+    if (path === '/api/auth/logout' && req.method === 'POST') {
+      relay.logouts++;
+      relay.csrfOk = req.headers['x-csrf-token'] === 'tok-1';
+      return res.writeHead(204).end(), true;
+    }
+    if (path === '/favicon.svg') return res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#39e7ff"/></svg>'), true;
+    if (path === '/login') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Relay sign-in</title><p id="relay-login">Sign in</p>'), true;
+    if (path.startsWith('/fonts/')) return res.writeHead(404).end(), true;
+    return false;
+  }
   const proxy = createServer((req, res) => {
+    if (relayRoute(req, res)) return;
     const headers = { ...req.headers, 'x-relaypro-identity': header(req) };
     const up = httpRequest({ host: '127.0.0.1', port: webAddr.port, path: req.url, method: req.method, headers }, (r) => {
       res.writeHead(r.statusCode, r.headers);
@@ -583,6 +635,56 @@ async function supervisedTests(browser) {
   check(await page.isVisible('#relay-back') && (await page.$eval('#relay-back', (e) => e.href)) === `${base}/`, 'supervised: "← CTD Relay" goes back to Relay');
   await page.click('#rail [data-nav="relay"]');
   check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
+  check(await page.isHidden('#pro-topbar') && !(await page.evaluate(() => document.documentElement.classList.contains('relay-shell'))),
+    'supervised: Relay\'s shell not answering → our own header stays');
+
+  // Relay answers its shell: the page wears Relay Pro's header and look
+  relay.shell = 'ok';
+  await page.reload();
+  check(await until(() => page.isVisible('#pro-topbar'), 8000), 'Relay shell: Relay Pro\'s header is drawn');
+  check(await page.evaluate(() => document.documentElement.classList.contains('relay-shell')), 'Relay shell: html.relay-shell (Relay\'s look)');
+  check((await page.getAttribute('#pro-topbar [data-pro-item="obs"]', 'aria-current')) === 'page', 'Relay shell: CTD OBS is the current menu item');
+  const hrefs = await page.$$eval('#pro-topbar a[href]', (as) => as.map((a) => a.getAttribute('href')));
+  check(hrefs.every((x) => x.startsWith('/') && !x.startsWith('//') && !x.includes('\\') && !/[\u0000-\u001f]/.test(x)),
+    `Relay shell: only same-origin paths become links (${hrefs.length})`);
+  check((await page.$$('#pro-topbar [data-pro-item^="evil"]')).length === 0, 'Relay shell: hostile hrefs are dropped');
+  check((await page.textContent('#pro-topbar [data-pro-item="chat"]')).includes('<img') && (await page.evaluate(() => window.__xss === undefined)),
+    'Relay shell: labels shown as text');
+  check(await until(async () => (await page.textContent('#pro-topbar [data-pro-status]').catch(() => '')).startsWith('LIVE')),
+    'Relay shell: the live side from /api/pro/status (LIVE)');
+  check(await page.$eval('#pro-topbar [data-pro-status]', (e) => e.classList.contains('is-live')), 'Relay shell: on air is the magenta pill');
+  check(await until(() => page.isVisible('.pro-pairing-banner')) && (await page.getAttribute('.pro-pairing-banner a', 'href')) === '/settings/api?pair=pr1',
+    'Relay shell: the pairing banner');
+  check(await page.isVisible('#stream-btn') && await page.isVisible('#record-btn'), 'Relay shell: our Start streaming and recording stay');
+  check(!(await page.textContent('#pro-topbar')).includes('null'), 'Relay shell: no stray "null" in the header');
+  check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
+  check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
+  check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');
+  await sleep(600);
+  await page.screenshot({ path: join(webRoot, 'test', 'out-relay-desktop.png') }).catch(() => {});
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await sleep(300);
+  check((await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())) === '#04070c',
+    'Relay shell: Night when the system is dark');
+  await page.screenshot({ path: join(webRoot, 'test', 'out-relay-desktop-night.png') }).catch(() => {});
+  await page.emulateMedia({ colorScheme: 'light' });
+  const relayPhone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await relayPhone.goto(`${base}/obs/`);
+  check(await until(() => relayPhone.isVisible('#pro-topbar'), 8000), 'Relay shell: phone header');
+  const relayOverflow = await relayPhone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(relayOverflow <= 0, `Relay shell: phone, no sideways scrolling (${relayOverflow}px)`);
+  await sleep(800);
+  await relayPhone.screenshot({ path: join(webRoot, 'test', 'out-relay-phone.png') }).catch(() => {});
+  await relayPhone.close();
+  await page.click('#pro-topbar .pro-profile-button');
+  check(await until(() => page.isVisible('.pro-profile-menu [data-pro-profile="p2"]')), 'Relay shell: the profile switcher lists profiles');
+  check((await page.$eval('.pro-profile-menu [data-pro-profile="p2"] .pro-profile-dot', (e) => e.getAttribute('style') || '')) === '',
+    'Relay shell: a colour that isn\'t six hex digits is not used');
+  await page.keyboard.press('Escape');
+  await page.click('#pro-topbar .pro-user-button');
+  await page.click('[data-pro-logout]');
+  check(await until(() => page.url().includes('/login?next=')), 'Relay shell: Log out goes to Relay\'s sign-in, back to /obs/ after');
+  check(relay.logouts === 1 && relay.csrfOk, 'Relay shell: Log out uses Relay\'s CSRF token');
   check(csp.length === 0, `supervised: nothing refused by the CSP${csp.length ? `: ${csp[0]}` : ''}`);
   // straight to CTD OBS Web, without Relay Pro: refused
   const direct = await fetch(`http://127.0.0.1:${webAddr.port}/obs/`);
