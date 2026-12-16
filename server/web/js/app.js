@@ -53,7 +53,7 @@ let relayShellAsked = false;
 store.on('supervised', (s) => {
   if (!s || relayShellAsked) return;
   relayShellAsked = true;
-  mountRelayShell({ ui }).then((on) => store.set('relayShell', on));
+  mountRelayShell({ ui, store }).then((on) => store.set('relayShell', on));
 });
 
 shell = mountShell({ panels, obs, store });

@@ -673,8 +673,22 @@ async function supervisedTests(browser) {
   check(await until(async () => (await page.textContent('#stream-btn')) === 'Stop sending'), 'Relay shell: "Stop sending"');
   await page.click('#stream-btn');
   check(await until(async () => (await page.textContent('.modal.confirm').catch(() => '')).includes('Hold to stop sending')), 'Relay shell: "Hold to stop sending"');
+  check((await page.textContent('.modal.confirm')).includes('Main is live. Stopping sending ends the show on every platform after about 15 seconds.'),
+    'Relay shell: while Relay is live, the stop confirm says the show ends everywhere');
   await answer(page, true);
   check(await until(() => !fake.state.streaming), 'Relay shell: sending stops');
+  // Relay not live: today's words
+  STATUS.profiles[0].status = 'offline';
+  check(await until(async () => (await page.textContent('#pro-topbar [data-pro-status]').catch(() => '')).startsWith('Offline'), 6000), 'Relay shell: Relay offline');
+  await page.click('#stream-btn');
+  await answer(page, true);
+  await until(() => fake.state.streaming);
+  await page.click('#stream-btn');
+  check(await until(async () => (await page.textContent('.modal.confirm').catch(() => '')).includes('Relay stops getting Program')) &&
+    !(await page.textContent('.modal.confirm')).includes('every platform'), 'Relay shell: not live, the stop confirm keeps its usual words');
+  await answer(page, true);
+  await until(() => !fake.state.streaming);
+  STATUS.profiles[0].status = 'live';
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
   check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');

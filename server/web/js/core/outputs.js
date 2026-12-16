@@ -11,7 +11,12 @@ export function streamWords(store, t) {
       start: t('Send to Relay'), stop: t('Stop sending'), chip: t('SENDING'),
       startTitle: t('Send to Relay?'), startText: () => t('Send Program to CTD Relay now. Going live on your platforms is set in Relay.'),
       startConfirm: t('Send to Relay'),
-      stopTitle: t('Stop sending to Relay?'), stopText: t('Relay stops getting Program from CTD OBS.'), stopConfirm: t('Stop sending'),
+      stopTitle: t('Stop sending to Relay?'),
+      // Relay's header says the profile is live: stopping ends the show everywhere (Lester, 2026-12-16)
+      stopText: store.get('relayLive')
+        ? t('{profile} is live. Stopping sending ends the show on every platform after about 15 seconds.', { profile: store.get('relayLive').name || t('This profile') })
+        : t('Relay stops getting Program from CTD OBS.'),
+      stopConfirm: t('Stop sending'),
     };
   }
   return {
