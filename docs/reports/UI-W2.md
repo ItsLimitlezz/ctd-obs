@@ -2,7 +2,7 @@
 
 **Lane:** W2, CTD OBS Web.
 
-**Status:** #69 is squash-merged (9b42372, identical to my last commit). Follow-up **#88** (`ui/w2-filters-2`) is open and green: it moves to W6's form only and drops the workarounds.
+**Status:** done for now. #69 (the Filters window) and its follow-up #88 are both merged, and `ctd/f7-web` has since been merged into `ctd/main` (#97). W2's files on `ctd/main` are identical to my last commit. No W2 PR is open.
 
 **PR:** https://github.com/ItsLimitlezz/ctd-obs/pull/69 (`ui/w2-filters` → `ctd/f7-web`)
 
