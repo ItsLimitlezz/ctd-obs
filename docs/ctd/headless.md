@@ -133,6 +133,7 @@ overlay; the vertical canvas at 1080x1920 showing the same video; both recorded 
 <!-- measured:start -->
 | Run | CPUs | Container CPU | Active fps (of 30) | Avg render time | Render skipped (lagged) | Encoder skipped (landscape / vertical) |
 |---|---|---|---|---|---|---|
+| CI runner (GitHub ubuntu-24.04), run 49739543974, 2026-12-16 | 4 (AMD EPYC), 15 GB | 381% avg, 391% peak (of 400%) | 10.3 | 98 ms | 1194 of 1800 (66%) | 0 / 0 |
 | CI runner (GitHub ubuntu-24.04), run 49728046980, 2026-12-16 | 4 (AMD EPYC 9V45), 15 GB | 375% avg, 385% peak (of 400%) | 13.4 | 76 ms | 1032 of 1801 (57%) | 0 / 0 |
 | Dev VM, 2026-12-16 | 4 (Xeon 2.1 GHz) | 319% avg, 349% peak (of 400%) | 7.7 | 134 ms | 1295 of 1780 (73%) | 0 / 0 |
 <!-- measured:end -->
