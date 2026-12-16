@@ -41,6 +41,7 @@ export function syncObsState({ obs, store }) {
       store.set('stream', {
         active: !!stream.outputActive, reconnecting: !!stream.outputReconnecting, timecode: stream.outputTimecode || '',
         kbps, skipped: stream.outputSkippedFrames || 0, total: stream.outputTotalFrames || 0,
+        congestion: stream.outputCongestion || 0,
       });
     }
     if (record) {

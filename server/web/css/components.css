@@ -116,12 +116,13 @@
   color: var(--color-text);
 }
 .btn-danger {
-  --btn-bg: var(--rec);
-  --btn-fg: var(--accent-fg);
-  --btn-border: transparent;
+  /* destructive actions are an outline, not a red fill (W8 checklist): red text and border on the surface */
+  --btn-bg: transparent;
+  --btn-fg: var(--danger);
+  --btn-border: var(--danger);
 }
 .btn-danger:hover {
-  --btn-bg: var(--danger);
+  --btn-bg: var(--danger-soft);
   box-shadow: var(--glow-danger);
 }
 .btn-sm {
@@ -846,3 +847,13 @@ kbd {
     opacity: 0.35;
   }
 }
+
+/* confirm with hold (js/ui/overlay.js): the red button fills while held */
+.hold-row { display: flex; gap: var(--space-2, 8px); margin: var(--space-3, 12px) 0; }
+.hold-row .input { flex: 1; min-width: 0; }
+.hold-or { color: var(--text-muted); margin: 0; }
+.hold-btn { position: relative; overflow: hidden; width: 100%; min-height: var(--touch, 44px); user-select: none; -webkit-user-select: none; touch-action: none; }
+.hold-bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--danger); opacity: .45; transition-property: width; transition-timing-function: linear; transition-duration: 0ms; }
+.hold-btn.holding .hold-bar { width: 100%; }
+.hold-label { position: relative; }
+.hold-btn.holding { outline: 3px solid var(--text); outline-offset: 2px; } /* a cue that isn't motion */

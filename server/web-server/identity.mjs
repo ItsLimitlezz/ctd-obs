@@ -2,15 +2,18 @@
 // (Relay-Pro overlay/src/auth/relay-identity.js and relay/server/src/studio/identity.ts). Same header, same checks:
 //
 //   x-relaypro-identity: v1.<payload>.<mac>
-//   payload: base64url of JSON { v: 1, uid, name, role: 'admin' | 'operator', owner, sid, iat, exp, jti, m, p }
+//   payload: base64url of JSON { v: 1, aud: 'ctd-obs', uid, name, role: 'admin' | 'operator', owner, sid, iat, exp, jti, m, p }
 //   mac:     base64url of HMAC-SHA256(secret, "v1." + payload)
 //
 // The secret is 64 hex characters in the file CTD_OBS_IDENTITY_FILE names (Relay Pro writes it, 0600). A header is
 // taken only when all of these hold, else the request is refused (401):
 // - it came over loopback (Relay Pro's proxy, in the same container), never from the network;
 // - its MAC is right (constant-time compare);
+// - it is for CTD OBS: aud is "ctd-obs" (Relay Pro's /obs/ proxy, R2). A header for Overlay (no aud) or any other
+//   child is refused, so a header can never be replayed on another child even if their secrets were the same;
 // - it is in time: issued no later than now + 5 s, not expired, valid for at most 60 s;
-// - it names this request: its method and its path with the query, as CTD OBS Web got them;
+// - it names this request: its method (GET for a WebSocket upgrade) and its path with the query, as CTD OBS Web got
+//   them (Relay Pro strips /obs before signing when it strips it from the path);
 // - its jti hasn't been seen before (kept until it expires).
 // No header at all is "not signed in" (also 401 in supervised mode). The header itself is never logged.
 
@@ -25,6 +28,7 @@ const UID = /^[A-Za-z0-9_-]{1,128}$/;
 const JTI = /^[A-Za-z0-9_-]{16,64}$/;
 const SID = /^[A-Za-z0-9_-]{16,128}$/;
 const ROLES = new Set(['admin', 'operator']);
+export const AUDIENCE = 'ctd-obs';
 
 export function isLoopback(address) {
   if (!address) return false;
@@ -105,6 +109,7 @@ export function createIdentityChecker({ file, now = Date.now, log = () => {}, re
       typeof c.m !== 'string' || typeof c.p !== 'string'
     )
       return fail('malformed');
+    if (c.aud !== AUDIENCE) return fail('audience');
     const t = now();
     if (c.iat > t + SKEW_MS || c.exp <= c.iat || c.exp - c.iat > MAX_TTL_MS) return fail('bad-time');
     if (c.exp < t) return fail('expired');
@@ -118,9 +123,9 @@ export function createIdentityChecker({ file, now = Date.now, log = () => {}, re
 
 // For tests and for anything standing in for Relay Pro's proxy: the header for one request.
 export function signIdentity(secret, { method, path, uid = 'u1', name = 'test', role = 'admin', owner = true,
-  ttlMs = 30_000, now = Date.now(), jti, sid = 'session-0123456789abcdef' }) {
+  ttlMs = 30_000, now = Date.now(), jti, sid = 'session-0123456789abcdef', aud = AUDIENCE }) {
   const claims = {
-    v: 1, uid, name, role, owner, sid, iat: now, exp: now + ttlMs,
+    v: 1, ...(aud === null ? {} : { aud }), uid, name, role, owner, sid, iat: now, exp: now + ttlMs,
     jti: jti || Buffer.from(Array.from({ length: 16 }, () => Math.floor(Math.random() * 256))).toString('base64url'),
     m: method, p: path,
   };

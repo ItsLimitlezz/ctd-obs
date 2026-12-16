@@ -82,6 +82,11 @@ describe('identity header', () => {
     assert.equal(check(req('v1.junk')).error, 'malformed');
     assert.equal(check(req(signIdentity(secret, { method: 'GET', path: '/obs/', role: 'operator', owner: true }))).error, 'malformed');
   });
+  it('only a header for CTD OBS: aud "ctd-obs" (Relay Pro R2)', () => {
+    assert.equal(check(req(signIdentity(secret, { method: 'GET', path: '/obs/', aud: null }))).error, 'audience');
+    assert.equal(check(req(signIdentity(secret, { method: 'GET', path: '/obs/', aud: 'overlay' }))).error, 'audience');
+    assert.equal(check(req(signIdentity(secret, { method: 'GET', path: '/obs/', aud: 'ctd-obs' }))).identity.uid, 'u1');
+  });
   it('knows loopback', () => {
     for (const a of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1']) assert.ok(isLoopback(a), a);
     for (const a of ['192.0.2.1', '::ffff:198.51.100.2', '', undefined, '10.0.0.1']) assert.ok(!isLoopback(a), a);
@@ -107,7 +112,8 @@ describe('supervised server', () => {
   it('/healthz: the contract shape, from CTD OBS itself', async () => {
     const body = await until(async () => {
       const r = await get(`${w.base}/healthz`);
-      return r.status === 200 ? r.json() : null;
+      const b = r.status === 200 ? await r.json() : null;
+      return b && b.ok ? b : null;
     });
     assert.deepEqual(Object.keys(body).sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']);
     assert.equal(body.ok, true);
@@ -152,6 +158,16 @@ describe('supervised server', () => {
     }
     assert.equal((await fetch(`${w.base}/obs/`, { method: 'POST', headers: signed('POST', '/obs/') })).status, 405);
   });
+  it('the request target is a path, never a URL: //, %2f, %5c, %00 and \\ are refused (400)', async () => {
+    const { request } = await import('node:http');
+    const raw = (path) => new Promise((ok, bad) => {
+      const u = new URL(w.base);
+      const r = request({ host: u.hostname, port: u.port, path, headers: signed('GET', path) }, (res) => { res.resume(); ok(res.statusCode); });
+      r.on('error', bad);
+      r.end();
+    });
+    for (const p of ['//evil.example/obs/', '/obs/%2fetc', '/obs/%5c..', '/obs/%00', '/obs/a\\b']) assert.equal(await raw(p), 400, p);
+  });
   it('obs-websocket through the proxy: the page never sees the password challenge', async () => {
     const { ws, messages } = await wsOpen(`ws://127.0.0.1:${w.port}/obs/ws`, signed('GET', '/obs/ws'));
     const hello = await until(() => messages.find((m) => m.op === 0));
@@ -195,14 +211,16 @@ describe('supervised server with a wrong password file', () => {
 });
 
 describe('health while CTD OBS is down', () => {
-  it('starting during the grace time, then crashed; 503', async () => {
+  it('starting during the grace time, then crashed; still 200 while the page can serve', async () => {
     const env = { CTD_OBS_WS_PORT: '1', CTD_OBS_WS_PASSWORD_FILE: passwordFile };
     let t = 1_000_000;
     const web = createWebServer({ env, log: quiet, obsLink: { startGraceMs: 1000, now: () => t } });
     const addr = await web.listen(0, '127.0.0.1');
     const r1 = await get(`http://127.0.0.1:${addr.port}/healthz`);
-    assert.equal(r1.status, 503);
-    assert.equal((await r1.json()).obs, 'starting');
+    assert.equal(r1.status, 200);
+    const b1 = await r1.json();
+    assert.equal(b1.obs, 'starting');
+    assert.equal(b1.ok, false);
     t += 5000;
     assert.equal((await (await get(`http://127.0.0.1:${addr.port}/healthz`)).json()).obs, 'crashed');
     await web.close();

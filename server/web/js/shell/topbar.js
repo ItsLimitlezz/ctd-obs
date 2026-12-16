@@ -4,6 +4,7 @@
 import * as ui from '../ui/index.js';
 import { t } from '../core/i18n.js';
 import { timecode, fmtBytes } from '../core/format.js';
+import { toggleStream, toggleRecord } from '../core/outputs.js';
 
 const $ = (id) => document.getElementById(id);
 const { h } = ui;
@@ -30,30 +31,9 @@ export function mountTopbar({ obs, store, auth, help }) {
   signout.addEventListener('click', () => auth.signOut());
   store.on('supervised', (s) => (signout.hidden = !!s));
 
-  let busy = false;
-  const guard = (fn) => async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      await fn();
-    } finally {
-      busy = false;
-    }
-  };
-
-  stream.el.addEventListener('click', guard(async () => {
-    const live = (store.get('stream') || {}).active;
-    const ok = live
-      ? await ui.confirm({ title: t('Stop streaming?'), text: t('Viewers lose the stream until you go live again.'), confirmLabel: t('Stop streaming'), danger: true })
-      : await ui.confirm({ title: t('Go live?'), text: t('Start streaming Program to your stream service now.'), confirmLabel: t('Go live') });
-    if (!ok) return;
-    await ui.attempt(() => obs.call(live ? 'StopStream' : 'StartStream'), live ? t('Stop streaming') : t('Start streaming'));
-  }));
-  record.el.addEventListener('click', guard(async () => {
-    const on = (store.get('record') || {}).active;
-    if (on && !(await ui.confirm({ title: t('Stop recording?'), text: t('The recording file is closed.'), confirmLabel: t('Stop recording'), danger: true }))) return;
-    await ui.attempt(() => obs.call(on ? 'StopRecord' : 'StartRecord'), on ? t('Stop recording') : t('Start recording'));
-  }));
+  const ctx = { obs, store, ui, t };
+  stream.el.addEventListener('click', () => toggleStream(ctx));
+  record.el.addEventListener('click', () => toggleRecord(ctx));
 
   const renderOnair = () => {
     const s = store.get('stream') || {};

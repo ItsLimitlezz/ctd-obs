@@ -92,6 +92,8 @@ export async function settingsTests(browser, { check, until, shots }) {
   async function axe(page, what) {
     if (!axeSource) return;
     if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ content: axeSource });
+    // wait for any running animation (a drawer or dialog fading in) to finish first
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'), null, { timeout: 3000 }).catch(() => {});
     const r = await page.evaluate(() => window.axe.run(document, {
       runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
     }));
@@ -275,6 +277,8 @@ export async function settingsTests(browser, { check, until, shots }) {
 
     // ------------------------------------------------------------ in the shell: Settings, Profiles, Collections in nav drawers
     const shell = await newPage({ width: 1440, height: 900 });
+    // no fades: axe must measure colours at full opacity, not while a drawer's scrim is still fading in
+    await shell.emulateMedia({ reducedMotion: 'reduce' });
     const root = base.replace('__w4.html', '');
     await shell.goto(root);
     await shell.fill('#password', 'test-pass');

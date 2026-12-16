@@ -56,7 +56,13 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   liveChip.classList.add('pe-live-chip');
   liveChip.setAttribute('role', 'status');
   liveChip.hidden = true;
-  toolbar.append(liveChip, status, snapBox.label, liveBox.label, editBtn);
+  // inside a group: a visible way back out (touch has no Escape)
+  const outBtn = document.createElement('button');
+  outBtn.type = 'button';
+  outBtn.className = 'btn btn-secondary pe-out';
+  outBtn.setAttribute('aria-keyshortcuts', 'Escape');
+  outBtn.hidden = true;
+  toolbar.append(liveChip, outBtn, status, snapBox.label, liveBox.label, editBtn);
   (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
   function labelled(text, cls) {
     // W0's switch where there is one (44 px target); a plain checkbox otherwise
@@ -384,6 +390,13 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     liveBox.label.classList.toggle('pe-live-on', st.editLive);
     const sel = selectedItems();
     editBtn.disabled = sel.length !== 1 || !canEdit;
+    const grpOpen = openGroup();
+    outBtn.hidden = !grpOpen;
+    if (grpOpen) {
+      outBtn.textContent = `↑ ${grpOpen.sourceName}`;
+      outBtn.title = T('Leave the group (Esc)');
+      outBtn.setAttribute('aria-label', `${T('Leave the group')}: ${grpOpen.sourceName}`);
+    }
     status.classList.toggle('pe-warn', isLive);
     overlay.dataset.editable = String(canEdit);
     overlay.dataset.selected = sel.map((i) => i.sceneItemId).join(',');
@@ -629,8 +642,10 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       return;
     }
     if (e.key === 'Escape' && st.selected.size) {
+      // inside a group, Escape steps out to the group; then it clears the selection
       e.preventDefault();
-      select([]);
+      const grp = openGroup();
+      select(grp ? [grp] : []);
     } else if (e.key === 'Enter') {
       const sel = selectedItems();
       if (sel.length === 1 && editable()) {
@@ -653,6 +668,11 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       st.editLive = true;
     } else st.editLive = false;
     renderUi();
+  });
+  outBtn.addEventListener('click', () => {
+    const grp = openGroup();
+    if (grp) select([grp]);
+    overlay.focus({ preventScroll: true });
   });
   editBtn.addEventListener('click', () => {
     const sel = selectedItems();
