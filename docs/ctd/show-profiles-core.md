@@ -74,7 +74,7 @@ The active scene collection always stays in the list, with its in-memory state, 
 
 ### Testing from outside OBS
 
-When obs-websocket is loaded, the core also registers the obs-websocket vendor **`ctd-obs`** with requests `show_apply` (`{collection, profile}`) and `show_refresh` (`{}`). They answer with the same fields as the procs. `test/show-profiles/core-apply.ps1` uses it.
+When obs-websocket is loaded **and CTD OBS was started with the environment variable `CTD_OBS_TEST_HOOKS=1`**, the core also registers the obs-websocket vendor **`ctd-obs`** with requests `show_apply` (`{collection, profile}`) and `show_refresh` (`{}`). They answer with the same fields as the procs. `test/show-profiles/core-apply.ps1` uses it. Without the variable the vendor isn't registered: `show_apply` loads a collection and profile from any local path, so it isn't offered to every WebSocket client (the procs are unaffected).
 
 ## C2: switching blocked while any output is active
 

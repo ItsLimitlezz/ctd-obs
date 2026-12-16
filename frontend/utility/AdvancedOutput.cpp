@@ -1,5 +1,7 @@
 #include "AdvancedOutput.hpp"
 
+#include <ctd/ctd-relay.hpp>
+
 #include <utility/audio-encoders.hpp>
 #include <utility/StartMultiTrackVideoStreamingGuard.hpp>
 #include <widgets/OBSBasic.hpp>
@@ -45,14 +47,17 @@ static void ApplyEncoderDefaults(OBSData &settings, const obs_encoder_t *encoder
 }
 
 /* CTD OBS: CTD Relay and the platforms it sends to want a keyframe every 2 s.
- * Only fills in a missing value; a keyframe interval the user set (even 0 = auto) is kept.
+ * Only when the stream goes to CTD Relay or CTD OBS is paired with it (CtdStreamFeedsRelay); otherwise nothing changes,
+ * as in OBS Studio. Only fills in a missing value; a keyframe interval the user set (even 0 = auto) is kept.
  * Every encoder OBS ships (x264, NVENC, QSV, AMF, ...) calls the property keyint_sec. */
-static void ApplyCTDKeyframeDefault(OBSData &settings)
+static void ApplyCTDKeyframeDefault(OBSData &settings, obs_service_t *service)
 {
-	if (!settings)
+	if (!settings) {
 		settings = obs_data_create();
-	if (!obs_data_has_user_value(settings, "keyint_sec"))
+	}
+	if (!obs_data_has_user_value(settings, "keyint_sec") && CtdStreamFeedsRelay(service)) {
 		obs_data_set_int(settings, "keyint_sec", 2);
+	}
 }
 
 #define ADV_ARCHIVE_NAME "adv_archive_audio"
@@ -87,7 +92,7 @@ AdvancedOutput::AdvancedOutput(OBSBasic *main_) : BasicOutputHandler(main_)
 	useStreamAudioEncoder = astrcmpi(recAudioEncoder, "none") == 0;
 
 	OBSData streamEncSettings = GetDataFromJsonFile("streamEncoder.json");
-	ApplyCTDKeyframeDefault(streamEncSettings);
+	ApplyCTDKeyframeDefault(streamEncSettings, main->GetService());
 	OBSData recordEncSettings = GetDataFromJsonFile("recordEncoder.json");
 
 	if (ffmpegOutput) {
@@ -218,7 +223,7 @@ void AdvancedOutput::UpdateStreamSettings()
 	const char *streamEncoder = config_get_string(main->Config(), "AdvOut", "Encoder");
 
 	OBSData settings = GetDataFromJsonFile("streamEncoder.json");
-	ApplyCTDKeyframeDefault(settings);
+	ApplyCTDKeyframeDefault(settings, main->GetService());
 	ApplyEncoderDefaults(settings, videoStreaming);
 
 	if (applyServiceSettings) {

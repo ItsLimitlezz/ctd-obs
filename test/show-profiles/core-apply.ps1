@@ -5,8 +5,10 @@
 
 .DESCRIPTION
   Needs CTD OBS from branch ctd/show-profiles-core (or later), running, with obs-websocket ENABLED
-  (Tools > WebSocket Server Settings > Enable WebSocket server). Talks to the "ctd-obs" obs-websocket
-  vendor, which forwards to the global procs ctd_show_apply / ctd_show_refresh.
+  (Tools > WebSocket Server Settings > Enable WebSocket server) and STARTED WITH THE ENVIRONMENT
+  VARIABLE CTD_OBS_TEST_HOOKS=1 (e.g. in PowerShell: $env:CTD_OBS_TEST_HOOKS = "1", then start
+  CTD OBS from that window). Talks to the "ctd-obs" obs-websocket vendor, which forwards to the
+  global procs ctd_show_apply / ctd_show_refresh; without the variable CTD OBS doesn't register it.
 
   Checks:
     A. Re-apply the ACTIVE scene collection from a staged file. A probe scene that only exists in OBS
@@ -132,7 +134,11 @@ function Invoke-Obs([string]$type, $data = @{}, [switch]$AllowFail) {
 $ResourceCreationFailed = 700
 
 function Invoke-Ctd([string]$request, $data = @{}) {
-    $r = Invoke-Obs "CallVendorRequest" @{ vendorName = "ctd-obs"; requestType = $request; requestData = $data }
+    try {
+        $r = Invoke-Obs "CallVendorRequest" @{ vendorName = "ctd-obs"; requestType = $request; requestData = $data }
+    } catch {
+        throw "$($_.Exception.Message) (is CTD OBS running with CTD_OBS_TEST_HOOKS=1? Without it the ctd-obs vendor isn't registered)"
+    }
     $r.responseData
 }
 
