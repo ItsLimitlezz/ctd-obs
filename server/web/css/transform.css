@@ -66,7 +66,7 @@ dialog.tf-dialog .tf-body { padding: 0 var(--space-4); }
 }
 .pe-toolbar .pe-status { flex: 1; min-width: 10em; font-family: var(--font-num); overflow-wrap: anywhere; }
 .pe-toolbar .pe-status.pe-warn { color: var(--text); }
-.pe-toolbar .pe-status.pe-warn::before { content: '● '; color: var(--danger); }
+.pe-toolbar .pe-status.pe-warn::before { content: '● '; color: var(--on-air, var(--danger)); }
 .pe-toolbar label:not(.toggle) { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--touch); cursor: pointer; }
 .pe-toolbar label[hidden] { display: none; }
 .pe-toolbar label:not(.toggle) input[type=checkbox] { width: var(--touch); height: var(--touch); accent-color: var(--accent); }

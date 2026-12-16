@@ -8,7 +8,7 @@
 import * as g from '../ui/geometry.js';
 import {
   getCanvas, getTransform, createSetter, watchLive, LIVE_CONFIRM, copyTransform, pastedTransform, tr, notify,
-  ensureStyles, readSelection, listen, askConfirm,
+  ensureStyles, readSelection, listen, askConfirm, storeOf, SELECTION_KEY,
 } from '../ui/scene-transforms.js';
 
 const ALIGNMENTS = [
@@ -331,27 +331,37 @@ export async function openTransform(ctx, sceneName, sceneItemId) {
   return open;
 }
 
-// a panel too, so the shell can list it: it edits whatever is selected
+// a nav panel too: quick actions on whatever is selected (on the preview or in Sources)
 export const panel = {
   id: 'transform',
   title: 'Transform',
   icon: 'transform',
+  area: 'nav',
+  order: 25,
   mount(elm, ctx) {
     ensureStyles();
     const T = (s) => tr(ctx, s);
     elm.classList.add('tf-panel');
-    elm.replaceChildren(el('p', { class: 'tf-hint' }, T('Select a source on the preview or in Sources, then:')),
-      el('div', { class: 'tf-actions' },
-        el('button', { type: 'button', class: 'btn btn-primary tf-btn tf-primary', 'data-action': 'edit', onclick: () => run('edit') }, T('Edit transform…')),
-        ACTIONS.map((a) => el('button', { type: 'button', class: 'btn btn-secondary tf-btn', 'data-action': a.id, onclick: () => run(a.id) }, T(a.label)))));
+    const which = el('p', { class: 'tf-hint', 'aria-live': 'polite' });
+    const buttons = [
+      el('button', { type: 'button', class: 'btn btn-primary tf-btn', 'data-action': 'edit', onclick: () => run('edit') }, T('Edit transform…')),
+      ...ACTIONS.map((a) => el('button', { type: 'button', class: 'btn btn-secondary tf-btn', 'data-action': a.id, onclick: () => run(a.id) }, T(a.label))),
+    ];
+    elm.replaceChildren(which, el('div', { class: 'tf-actions' }, buttons));
+    const show = () => {
+      const sel = readSelection(ctx);
+      const n = sel.sceneItemIds.length;
+      which.textContent = n ? `${sel.sceneName} · ${n === 1 ? T('1 source selected') : `${n} ${T('sources selected')}`}`
+        : T('Select a source on the preview or in Sources.');
+      for (const b of buttons) b.disabled = !n || (b.dataset.action === 'edit' && n !== 1);
+    };
+    storeOf(ctx).subscribe(SELECTION_KEY, show);
+    show();
     async function run(id) {
       const sel = readSelection(ctx);
       if (!sel.sceneName || !sel.sceneItemIds.length) return notify(ctx, T('Select a source first'));
       if (id === 'edit') openTransform(ctx, sel.sceneName, sel.sceneItemIds[0]);
       else applyTransformAction(ctx, sel.sceneName, sel.sceneItemIds, id);
     }
-  },
-  unmount() {
-    if (open) open.close();
   },
 };

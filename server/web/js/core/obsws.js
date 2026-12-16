@@ -6,7 +6,7 @@ import { sha256Base64 } from './sha256.js';
 
 export const EVENTS_ALL = 0x7ff; // General … Ui
 export const EVENTS_VOLUME_METERS = 1 << 16; // high volume: InputVolumeMeters
-export const EVENTS_SCENE_ITEM_TRANSFORM = 1 << 19; // high volume: SceneItemTransformChanged (the preview editor)
+export const EVENTS_TRANSFORM = 1 << 19; // high volume: SceneItemTransformChanged (the Preview editor, W9)
 export const CTD_VENDOR = 'ctd';
 
 export class RequestError extends Error {
@@ -29,7 +29,7 @@ export class ObsWs extends EventTarget {
   }
 
   // Resolves once identified. Rejects with err.auth = true when the password is refused.
-  connect(password, subscriptions = EVENTS_ALL | EVENTS_VOLUME_METERS | EVENTS_SCENE_ITEM_TRANSFORM) {
+  connect(password, subscriptions = EVENTS_ALL | EVENTS_VOLUME_METERS | EVENTS_TRANSFORM) {
     return new Promise((resolve, reject) => {
       let settled = false;
       const socket = new WebSocket(this.url, 'obswebsocket.json');

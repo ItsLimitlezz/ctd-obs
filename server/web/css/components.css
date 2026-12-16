@@ -94,13 +94,13 @@
   flex: none;
 }
 .btn-primary {
-  --btn-bg: var(--gradient-obs);
+  --btn-bg: var(--brand-gradient-strong);
   --btn-fg: var(--color-text-on-accent);
   --btn-border: transparent;
   background: var(--btn-bg);
 }
 .btn-primary:hover {
-  --btn-bg: var(--gradient-obs);
+  --btn-bg: var(--brand-gradient-strong);
   box-shadow: var(--glow-accent);
 }
 .btn-secondary {
@@ -122,7 +122,7 @@
 }
 .btn-danger:hover {
   --btn-bg: var(--danger);
-  box-shadow: var(--glow-live);
+  box-shadow: var(--glow-danger);
 }
 .btn-sm {
   min-height: var(--control-h-sm);
@@ -459,7 +459,7 @@
   background: none;
 }
 .menu-danger {
-  color: var(--color-live);
+  color: var(--danger);
 }
 .menu-icon {
   display: inline-flex;
@@ -532,7 +532,7 @@
   padding: var(--space-3) var(--space-5) var(--space-5);
 }
 .confirm-danger {
-  border-top: 3px solid var(--color-live);
+  border-top: 3px solid var(--danger);
 }
 .scrim-drawer {
   justify-content: flex-end;
@@ -588,7 +588,7 @@
   border-left-color: var(--color-preview);
 }
 .toast-error {
-  border-left-color: var(--color-live);
+  border-left-color: var(--danger);
 }
 .toast-close {
   display: inline-flex;
@@ -643,15 +643,15 @@
 }
 .pill-live {
   --pill-fg: var(--accent-fg);
-  --pill-bg: var(--rec);
-  border-color: var(--rec);
+  --pill-bg: var(--on-air);
+  border-color: var(--on-air);
   box-shadow: var(--glow-live);
 }
 .pill-live .icon {
   animation: pulse 1.6s ease-in-out infinite;
 }
 .pill-program {
-  --pill-fg: var(--danger);
+  --pill-fg: var(--on-air);
   --pill-bg: var(--bg); /* solid void, so it stays >= 4.5:1 on tinted rows */
 }
 .pill-rec {
@@ -669,8 +669,8 @@
   --pill-bg: var(--color-preview-soft);
 }
 .pill-error {
-  --pill-fg: var(--color-live);
-  --pill-bg: var(--color-live-soft);
+  --pill-fg: var(--danger);
+  --pill-bg: var(--bg); /* solid void keeps the red text >= 4.5:1 */
 }
 .pill-info {
   --pill-fg: var(--color-info);
