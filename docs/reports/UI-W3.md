@@ -1,17 +1,19 @@
 # UI W3: Audio Mixer and Advanced Audio Properties (2026-12-16)
 
-PR: https://github.com/ItsLimitlezz/ctd-obs/pull/67 (`ui/w3-audio` into `ctd/f7-web`). Status: first PR open, tests green (`node test/audio.mjs`).
+PR: https://github.com/ItsLimitlezz/ctd-obs/pull/67 (`ui/w3-audio` into `ctd/f7-web`). Status: W8 OK, mergeable and clean, waiting on green CI and Lucia's merge.
 
 ## Done
-- `js/panels/mixer.js`: mixer panel, meters with peak hold and CLIP, dB faders, mute, gear menu, layout toggle, hide / show all.
-- `js/panels/advanced-audio.js`: Advanced Audio Properties panel and dialog; `mountAudioSettings` / `audioSettings` for W4.
-- `css/audio.css`, `fake-obs.mjs` audio requests and events, `test/audio.mjs`.
+- `js/panels/mixer.js`: the Audio Mixer dock (replaces W0's basic one, same `#mixer .strip[data-input]` hooks). Per input: two-channel canvas meter (peak hold, latched CLIP button), a native `input[type=range]` fader on OBS's taper from -inf to +26 dB (arrows step in dB, Home/End, double-click or Enter to type a value), mute with icon + label + colour, a gear menu (Properties from W6, Filters/Copy/Paste Filters from W2, Rename, Hide, Advanced Audio Properties), a horizontal/vertical layout toggle, and Hidden (n) / Show all. One requestAnimationFrame loop for all meters; it stops when they are silent.
+- `js/panels/advanced-audio.js`: Advanced Audio Properties as a nav panel (volume dB and %, mono, balance, sync offset, tracks 1-6, monitoring read-only with "No speakers on a server: monitoring is off."), and `mountAudioSettings` (sample rate, channels, meter decay; global audio devices as "Not on a server") which W4's Settings > Audio embeds.
+- `css/panels/audio.css` (tokens only), `css/lanes/w3.css`, `js/panels/lanes/w3.js`, `test/fake/w3-audio.mjs`, `test/suites/w3-audio.mjs`. One edit to a shared file: the core mixer checks in `test/run.mjs` (accepted by W0).
 
-## Open items and assumptions
-1. Mono is not an obs-websocket 5 request. The UI calls CTD vendor `GetInputMono` / `SetInputMono` and listens for `ctd:InputMonoChanged`. The plugin side needs building (CTO to assign); until then the column hides itself.
-2. Properties / Filters menu items need `ctx.ui.openPanel(id, { inputName })` from W0's shell (ids `properties`, `filters`). They are left out when it is missing.
-3. Hidden inputs, layout and meter decay are stored per browser (localStorage), as obs-websocket has no "hidden in mixer" flag.
-4. Sample rate and channels are written to the profile with `SetProfileParameter`; OBS applies them on next start, and the UI says so.
-5. Styles use private `--mx-*` properties with Night Stage fallbacks. W0's tokens were not in `ctd/f7-web` yet; remap when it lands. `ctx.t` is used through a guarded wrapper (English text is the key).
-6. `app.js`'s old mixer is untouched; W0 replaces it.
-7. `run.mjs` has one failure on the base too: `ws` is not installed for `server/web-server` in this sandbox.
+## Checks
+`node test/run.mjs`: 1061 passed here; the one failure is the `ws` package missing for `server/web-server` in the sandbox. `ux-audit --strict`: 0 serious or critical. `w10.mjs` 93/0, `settings.mjs` 133/0. 16 inputs at 50 Hz: no layout reads, no long frames.
+
+## Follow-up PR (agreed with W8)
+1. Lock volume per input. 2. Hide all / unhide all. 3. dB / % switch. 4. 24 px checkboxes for Mono and the tracks in Advanced Audio.
+
+## Notes
+- Mono is not in obs-websocket 5. The UI uses the CTD plugin's `GetInputMono` / `SetInputMono` and `InputMonoChanged` (W5, ctd-obs-plugin PR #82) and hides the column if the request is missing.
+- Hidden inputs, layout and meter decay are stored per browser (localStorage).
+- Sample rate and channels are written with `SetProfileParameter` and apply on the next CTD OBS start.
