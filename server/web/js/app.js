@@ -12,7 +12,7 @@ import { syncObsState } from './core/obs-state.js';
 import { t } from './core/i18n.js';
 import * as ui from './ui/index.js';
 import { installTooltips } from './ui/tooltip.js';
-import * as registry from './panels/index.js';
+import { panels } from './panels/index.js';
 import { mountShell } from './shell/shell.js';
 import { mountTopbar } from './shell/topbar.js';
 
@@ -48,6 +48,6 @@ store.on('signedIn', syncBanner);
 // supervised (inside Relay Pro Max): a way back to CTD Relay, which serves this page under /obs/
 store.on('supervised', (s) => (document.getElementById('relay-back').hidden = !s));
 
-shell = mountShell({ panels: Object.values(registry), obs, store });
+shell = mountShell({ panels, obs, store });
 mountTopbar({ obs, store, auth, help: () => shell.showHelp() });
 auth.start();
