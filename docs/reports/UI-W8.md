@@ -201,7 +201,7 @@ Method for every review: check out the branch, run its own Playwright tests agai
 code). Also checked: horizontal scroll, targets under 24px, and the fonts actually rendered. Relay was run locally with
 throwaway data and a mocked `/api/obs/server`. Nothing was streamed anywhere.
 
-## Review results (ctd-obs, base `ctd/f7-web`)
+## Review results (ctd-obs, base `ctd/f7-web`, merged into `ctd/main` on 2026-12-16; new UI PRs target `ctd/main`)
 
 | PR | Lane | Tests | axe serious/critical | Blocking from W8 | Main should-fix |
 |---|---|---|---|---|---|
