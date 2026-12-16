@@ -32,6 +32,7 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   const names = (section) => page.$$eval(`${win} [data-section="${section}"] .flt-row`, (els) => els.map((e) => e.dataset.filter));
   const camA = () => fake.state.filters['CTD cam A'].map((f) => f.filterName);
   const toastHas = (p, text) => until(async () => (await p.textContent('#toast')).includes(text));
+  const field = (name) => `${win} #flt-p-${name}, ${win} .pf-row[data-prop="${name}"] [data-role="value"]`;
   const menuItem = (p, name) => p.getByRole('menuitem', { name, exact: true });
   const confirmYes = async (p, yes = true) => {
     await p.waitForSelector('.modal.confirm', { timeout: 3000 });
@@ -71,17 +72,26 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   const off = await page.$eval(`${item('Crop')} .flt-toggle`, (e) => ({ word: e.textContent, icon: !!e.querySelector('svg'), cls: e.className, pressed: e.getAttribute('aria-pressed') }));
   check(off.word === 'Off' && off.icon && off.cls.includes('off') && off.pressed === 'false', 'filters: an off filter says Off (colour, icon, word)');
 
-  // properties (the plain form until W6's lands), defaults filling the gaps
+  // properties: W6's form (js/ui/properties-dialog.js, rows .pf-row[data-prop]) once it's on the page, else the
+  // plain form (#flt-p-<name>), with defaults filling the gaps
   await page.click(`${item('Color Correction')} .flt-name`);
-  check(await until(() => page.isVisible(`${win} #flt-p-saturation`)), 'filters: properties of the chosen filter');
+  check(await until(() => page.isVisible(field('saturation'))), 'filters: properties of the chosen filter');
   check(await page.$eval(`${item('Color Correction')}`, (e) => e.classList.contains('selected') && e.getAttribute('aria-current') === 'true'),
     'filters: the chosen row is marked (cyan bar, aria-current)');
-  check(asked('GetSourceFilterDefaultSettings').some((c) => c.requestData.filterKind === 'color_filter_v2'), 'filters: defaults asked for');
-  check((await page.inputValue(`${win} #flt-p-saturation`)) === '0.2', 'filters: the filter\'s own value');
-  check((await page.inputValue(`${win} #flt-p-opacity`)) === '1', 'filters: a default fills an unset value');
-  await page.fill(`${win} #flt-p-gamma`, '0.5');
-  check(await until(() => fake.state.filters['CTD cam A'][0].filterSettings.gamma === 0.5), 'filters: a property reaches OBS');
-  check(fake.state.filters['CTD cam A'][0].filterSettings.saturation === 0.2, 'filters: sent as an overlay (the rest kept)');
+  const sharedForm = !!(await page.$(`${win} .pf-row`));
+  if (sharedForm) {
+    await page.fill(field('gamma'), '0.5');
+    await page.press(field('gamma'), 'Tab');
+    check(await until(() => asked('CallVendorRequest').some((c) => c.requestData.requestType === 'SetPropertiesSettings'
+      && c.requestData.requestData.filterName === 'Color Correction')), 'filters: W6\'s form saves the filter\'s properties');
+  } else {
+    check(asked('GetSourceFilterDefaultSettings').some((c) => c.requestData.filterKind === 'color_filter_v2'), 'filters: defaults asked for');
+    check((await page.inputValue(field('saturation'))) === '0.2', 'filters: the filter\'s own value');
+    check((await page.inputValue(field('opacity'))) === '1', 'filters: a default fills an unset value');
+    await page.fill(field('gamma'), '0.5');
+    check(await until(() => fake.state.filters['CTD cam A'][0].filterSettings.gamma === 0.5), 'filters: a property reaches OBS');
+    check(fake.state.filters['CTD cam A'][0].filterSettings.saturation === 0.2, 'filters: sent as an overlay (the rest kept)');
+  }
 
   // on / off
   await page.click(`${item('Crop')} .flt-toggle`);
@@ -126,7 +136,7 @@ export async function filtersTests(browser, { createFakeObs, serve, signIn, chec
   await page.keyboard.press('Enter');
   check(await until(() => camA().includes('Chroma Key')), 'filters: filter created in OBS');
   check(await until(() => page.$eval(item('Chroma Key'), (e) => e.classList.contains('selected'))), 'filters: the new filter is chosen');
-  check(await until(() => page.isVisible(`${win} #flt-p-key_color`)), 'filters: its properties (with a colour picker)');
+  check(await until(() => page.isVisible(field('similarity'))), 'filters: its properties');
   await page.click(`${win} [data-section="fx"] .flt-add`);
   await page.click('.menu.flt-kind-menu [data-kind="chroma_key_filter_v2"]');
   await until(() => page.isVisible('.modal.flt-name-dialog'));
