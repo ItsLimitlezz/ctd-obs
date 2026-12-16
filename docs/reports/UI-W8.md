@@ -1,0 +1,134 @@
+# UI-W8 report: CTD OBS Web and Relay Pro Max screens (UX and brand)
+
+Lane W8 (UX and brand quality), 2026-12-16. For the CTO, Lucia (merges ctd-obs) and Lester (merges relay-pro `max`).
+
+Juan's bar: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of obs too.
+Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (merged, #64).
+
+## Ready for Juan?
+
+**Not yet. It's close on clean and easy, and one round of CSS away from on brand. Full OBS parity is not there yet.**
+
+- **Clean / makes sense / easy:** **yes, per panel.** Every lane PR reads like OBS, uses OBS words, works on a phone
+  without sideways scroll (except the W0 top bar while live), and does the live-safety basics right: confirm before
+  going live, hold to stop, stream key hidden, settings locked while live.
+- **On brand:** **partly.** W0's shell puts the real wordmark, Chakra Petch, the void grid and the stripe on the page.
+  Two things are still wrong:
+  - On air is shown in **red, not magenta**, in W0 and W7, and in green in W10.
+  - Each panel lane still uses its own colour variables instead of W0's tokens.
+
+  Both are CSS-only fixes, listed below.
+- **All of OBS:** **no, about 60% of the parity rows are covered by open PRs.** Not yet:
+  - **W1** (scenes and sources editing, transforms on the preview, the whole Sources context menu) has no PR yet.
+  - **The W5 vendor requests** are missing, so these rows can't be done: groups, scene reorder, transitions
+    add/remove, colour tags, deinterlace/scale filtering, profile/collection rename/duplicate/import/export, named
+    stream services, and the recordings list/remux.
+
+Once W1 lands, the W5 requests land, and the blocking items below are fixed, I'd put it in front of Juan.
+
+## What W8 delivered
+
+| Item | Where | State |
+|---|---|---|
+| Parity + UX/brand acceptance checklist | `docs/ctd/web-ui-review.md` (#64) | merged; sent to W0–W7 and Lucia |
+| axe-core + screenshot audit (390×844, 1440×900; `npm run ux`, `--strict`) | `server/web/test/ux-audit.mjs` (#65) | merged |
+| Reviews with screenshots + axe on every lane PR | ctd-obs #66 #67 #68 #69 #70 #71 #72 | posted |
+| Relay Pro Max reviews | relay-pro #6 #7 #9 #10 | posted |
+| Shared-token proposal (CTD OBS Web ↔ Relay) | checklist Part 3, plus W0 review item 8 | proposed |
+
+Method for every review: check out the branch, run its own Playwright tests against `fake-obs.mjs`, and run axe-core
+(WCAG 2.2 A/AA) at every screenshot the lane's test takes (injected with a preload, so nothing was added to the lane's
+code). Also checked: horizontal scroll, targets under 24px, and the fonts actually rendered. Relay was run locally with
+throwaway data and a mocked `/api/obs/server`. Nothing was streamed anywhere.
+
+## Review results (ctd-obs, base `ctd/f7-web`)
+
+| PR | Lane | Tests | axe serious/critical | Blocking from W8 | Main should-fix |
+|---|---|---|---|---|---|
+| #71 | W0 shell + design system | 102 ok | 1 critical (splitters missing `aria-valuenow`), 1 serious (PROGRAM pill 3.8:1) | live = red not magenta; phone top bar scrolls sideways while live; the two axe items | name the service in "Go live?"; white text on the OBS gradient; align token values with Relay |
+| #66 | W7 controls/transitions/stats/logs | 129 ok | 0 | none | program/preview red/green all the time (magenta = on air only); own token names |
+| #67 | W3 audio | 119 ok | 0 | none | `#0b8fb0` used as the interactive accent; native checkbox/range render light |
+| #68 | W10 CTD panels | 77 ok | 0 | none | "On air" in green; white text on gradient; stripe on every card; toast overlap on phone |
+| #69 | W2 filters | 130 ok | 2 serious (`nested-interactive` on filter rows; Remove 4.3:1) | the two axe items | duplicate Remove affordance; no preview on phone |
+| #70 | W4 settings/profiles/collections | 110 ok | 0 | none | move `--w4-*` onto W0 tokens; 22px checkboxes |
+| #72 | W6 properties form | 262 ok | 1 serious (dim labels 2.76:1) | the contrast item | white text on gradient OK button; 20px checkboxes |
+
+**Cross-cutting (sent to W0 and all lanes):**
+
+1. **One meaning per colour:**
+   - magenta = on air (LIVE, the program frame while streaming);
+   - `--color-rec` = REC;
+   - a separate danger red for destructive actions;
+   - cyan = focus, selection and primary.
+
+   Today red means live, program and danger at once.
+2. **Text on the OBS gradient fails AA** at the cyan end (3.6:1). Several primaries use it (W0 "Go live", W10 "Pair",
+   W6 OK). axe can't see gradient contrast, so this needs eyes. Use the gradient as a border or underline, or put void
+   text on cyan.
+3. **Tokens:** use W0's `css/tokens.css` names and no raw hex or `font-family` in panel CSS. I corrected my own earlier
+   advice to match: W0's `--color-*` names win for CTD OBS Web.
+4. Checkboxes at 20–22px across W3, W4, W6, W7 (WCAG 2.5.8 wants 24).
+
+## Relay Pro Max (relay-pro, base `max`)
+
+| PR | What | W8 result |
+|---|---|---|
+| #6 R6 dashboard + settings card | On-brand (Night tokens, Chakra Petch, status shown three ways), 0 new axe violations | should-fix: confirm before switching CTD OBS **off** or **restarting** while it's sending; phone card header crowded; nav label "OBS" → "CTD OBS" |
+| #10 R2 /obs/ proxy | The error pages ("CTD OBS is turned off" …) are unbranded system-ui pages | should-fix: inline Night CSS given in the review (contrast checked) |
+| #7 R1, #9 R3 | No screens; the user-facing strings are clear | ✓ |
+
+**One product:** Relay's `styles.css` and W0's `tokens.css` use the same Night palette under different names, and a
+few values differ (surface `#08111a` vs `#0a1018`, ink `#f2fbff` vs `#e9f2fa`). Proposal:
+- align W0's values to Relay's/the hub's;
+- add an alias block so shared CSS works in both;
+- use the same header pattern: wordmark left, status chips, then actions, plus a "← CTD Relay" link in CTD OBS Web
+  when it runs under `/obs/`.
+
+One open decision for Lester: Relay's body font is Space Mono, while this brief says mono for numbers only. CTD OBS Web
+uses system sans, mono for numbers only.
+
+## Parity checklist status (Part 1 of the review doc)
+
+☑ done in an open PR · ◐ partial · ☐ not started · — not on a server (explained in the UI)
+
+| Area | ☑ | ◐ | ☐ | — | Notes |
+|---|---|---|---|---|---|
+| Docks (D-1..D-12) | D-5, D-7, D-8, D-11 | D-6, D-12, D-1/D-3 (W0 read-only lists) | D-2, D-4, D-9 | D-10 | Scenes/Sources editing waits on W1; media controls (D-9) not seen yet |
+| Preview/program (P-1..P-7) | P-1, P-2, P-3 | — | P-4, P-5, P-6, P-7 | — | on-preview transform editing (P-4) is W1, the biggest gap |
+| File / Edit / View menus | M-E3, M-E8, M-F6, M-V5 | M-V2 | M-E1, M-E2, M-E4..E7, M-F1, M-F2, M-V1, M-V4 | M-F4, M-F5 | Undo/redo, copy/paste sources: W1 |
+| Profile / Scene Collection | M-P1, M-P2, M-C1, M-C2 | — | M-P3, M-P4, M-C3, M-C4, M-C5 | — | the ☐ rows need W5 vendor requests |
+| Tools / Help | M-H2 | M-T6, M-H5 | M-T1, M-T2, M-H1 | M-T3, M-T4, M-T5, M-H3, M-H4 | |
+| Windows (W-1..W-21) | W-3, W-5, W-9, W-10, W-12, W-21 | W-1, W-2, W-6, W-8 | W-4, W-7, W-11, W-15..W-20 | W-13, W-14 | W-2 custom server only (no named services yet) |
+| Context menus | C-S2, C-S15, C-A1, C-A3..A5 | C-SC3, C-A2 | C-SC1/2/5..8, C-S1, C-S3..S11, C-S13, C-S16..S19, C-T1, C-T2 | C-SC4, C-S12, C-S14, C-A6 | almost all Scenes/Sources menu rows are W1 |
+
+## Remaining gaps (in priority order)
+
+1. **W1 has no PR yet**: scenes/sources editing, transforms on the preview, Edit Transform, the Sources and Scenes
+   context menus, copy/paste, groups, multi-select. This is the largest block of "all of OBS".
+2. **W5 vendor requests** needed for the ☐ rows above (list in the review doc and in my message to W5).
+3. **Brand fixes before Juan sees it:** magenta for on air (W0, W7, W10); all panels on W0 tokens; no white text on
+   the gradient.
+4. **Blocking a11y:** W0's splitter ARIA and PROGRAM pill contrast; W2's nested-interactive filter rows and Remove
+   contrast; W6's dim label contrast.
+5. **Phone while live:** the W0 top bar overflows (555px at 390).
+6. Not seen yet: media controls (D-9), multiview (P-7), output timer (M-T2), the recordings list (M-F1).
+7. Relay #6: confirmations before CTD OBS off/restart while sending. Relay #10: branded error pages.
+
+## Before / after
+
+| | Before (`ctd/f7-web` at the start of the day) | After (W0 #71 + lane PRs) |
+|---|---|---|
+| Brand | Space Mono everywhere, `#0b0d12`/`#22d3ee`/`#e879f9`, typed "CTD OBS Web" | the real CTD wordmark, Chakra Petch display, Night void + 64px grid, the stripe once, OBS gradient on the primary action |
+| Layout | one long column of cards; docks in no OBS order | OBS layout: monitors on top, Scenes · Sources · Audio Mixer · Scene Transitions · Controls docks; a rail for CTD panels; phone tab bar |
+| Phone | page 408px wide at 390 (Feeds table) | no sideways scroll except the live top bar (555px, flagged) |
+| axe | Stop streaming 3.8:1, Stop recording 2.8:1, no h1 | lanes at 0 serious except the listed items |
+| Live safety | Start had no confirmation; Stop used a native `confirm()` | "Go live?" dialog; hold-to-stop (W7); settings and profile switching locked while live (W4) |
+| Status | colour only (red/orange buttons, green "LIVE" text) | dot/diamond/triangle + words + colour on every chip (W7, W10, Relay) |
+
+Screenshots (fake data only, deviceScaleFactor 1):
+- before: [desktop live](ui-w8/before-desktop-live.png), [phone](ui-w8/before-phone-main.png)
+- after W0: [desktop live](ui-w8/after-w0-desktop-live.png), [phone live](ui-w8/after-w0-phone-live.png) (shows the
+  red LIVE and the overflow still to fix), [phone "Go live?"](ui-w8/after-w0-phone-confirm.png)
+
+No addresses, keys, tokens, pairing codes or emails appear in this report or its screenshots (the fake uses
+`example.invalid` names; the stream key is masked; W10 masks the pairing code).
