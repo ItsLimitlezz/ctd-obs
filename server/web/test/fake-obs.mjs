@@ -11,8 +11,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // A plugin's default export is a function (api) → { state?, requests?, vendor?, helpers? }, or that object itself.
 //   api = { state, emit(eventType, data), vendorEvent(eventType, data), calls }
 //   state:    defaults merged into the shared state (keys already there are kept)
-//   requests: { RequestType: (requestData, api) => responseData }   (throw [code, comment] to fail)
-//   vendor:   { CtdVendorRequest: (requestData, api) => responseData }
+//   requests: { RequestType: (requestData, api, next) => responseData }   (throw [code, comment] to fail)
+//   vendor:   { CtdVendorRequest: (requestData, api, next) => responseData }
+//   next(requestData) is the handler this one replaced: call it for objects the plugin doesn't own.
 //   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
 const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
 const plugins = [];
@@ -263,9 +264,14 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
     for (const [type, fn] of Object.entries(p.requests || {})) {
       if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
-      handlers[type] = (d) => fn(d, api);
+      // next: the handler this one replaces (a plugin can answer for its own objects only), or OBS's own refusal
+      const next = handlers[type] || (() => { throw [204, 'Unknown request type']; });
+      handlers[type] = (d) => fn(d, api, next);
     }
-    for (const [type, fn] of Object.entries(p.vendor || {})) vendor[type] = (d) => fn(d, api);
+    for (const [type, fn] of Object.entries(p.vendor || {})) {
+      const next = vendor[type] || (() => { throw [100, 'No such vendor request']; });
+      vendor[type] = (d) => fn(d, api, next);
+    }
     loaded[name] = p.helpers || {};
   }
 
