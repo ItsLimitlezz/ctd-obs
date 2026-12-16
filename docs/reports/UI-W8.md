@@ -5,6 +5,39 @@ Lane W8 (UX and brand quality), 2026-12-16. For the CTO, Lucia (merges ctd-obs) 
 Juan's bar: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of obs too.
 Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (merged, #64).
 
+## Update, 08:00 UTC
+
+**Merged since 07:10:**
+- W1 Scenes/Sources (#74) and its follow-up (#89)
+- W7 Controls/Transitions/Stats/Logs (#66)
+- W9 group editing and lane move (#85, #91)
+- W0 capabilities (#86), outline danger button (#87) and fake README (#90)
+- W2 follow-up (#88)
+- W4 test fix (#92)
+- Lucia's proxy as-built (#93)
+
+**Every lane PR is merged except W3 Audio (#67).** It still has a red test (`audio: section loads`, a clash over who owns Settings › Audio with W4), it edits shared files, and it hasn't been pushed since 06:38.
+
+**Gallery round 4** is on `report/ui-gallery-2026-12-16`: 39 screens and 66 images of CTD OBS Web, plus 10 images of the Relay Pro Max R6 cards. New since round 3:
+- Stats, Logs, Outputs and Studio settings
+- the aligned Studio Mode and the compact Controls dock
+- the full source and scene right-click menus
+- Properties and Filters opened from those menus
+- Relay's "CTD OBS on this server" cards, including the turn-off confirmation
+
+**Relay Pro Max:**
+- #6 and #10 have W8 OK. Both are Lester's to merge.
+- One new copy bug on #6: when the profile name is unknown, two sentences lose their object ("sends ’s landscape…", "the landscape output feeding and…"). It's posted on the PR as a should-fix.
+
+**Verdict: ready for Juan's first look, with three caveats stated up front.**
+1. **Audio Mixer details** (W3) aren't in yet. The base mixer dock works.
+2. **Parity gaps that need CTD OBS frontend hooks:** scene reorder by drag, transitions add/remove/rename, and scene collection rename/remove. The UI shows these disabled, with the reason.
+3. **Not started:** remux and the auto-config bandwidth test.
+
+Clean and easy to use: **yes**. Every panel follows OBS's layout and wording, works on a phone, passes axe with 0 serious findings, and has the live-safety confirmations.
+
+On brand: **yes**. The page uses the Night Stage ground, wordmark, Chakra Petch, magenta for on air, red for REC, green for Preview, and primary buttons that pass AA.
+
 ## Update, 07:10 UTC
 
 **Merged since 06:35:** W2 Filters (#69), W6 Properties (#72), W9 live chip (#81) and groups (#85), W10 Outputs to Relay (#84), W4 lane move (#82), W0 Esc/danger alias (#83). All of them had W8 OK.
