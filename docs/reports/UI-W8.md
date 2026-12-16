@@ -5,7 +5,49 @@ Lane W8 (UX and brand quality), 2026-12-16. For the CTO, Lucia (merges ctd-obs) 
 Juan's bar: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of obs too.
 Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (merged, #64).
 
-## Ready for Juan?
+## Update, 06:35 UTC (supersedes the 05:50 status below where they differ)
+
+**Verdict: still "not yet", but much closer.** On brand is now **yes** for everything merged:
+- on air is magenta, REC is red, PROGRAM is neutral off air;
+- Night tokens, the wordmark, Chakra Petch, the grid and the stripe;
+- primaries pass AA on the darker gradient.
+
+The remaining gaps are the open panels (W1, W3, W7) and the parity rows that need CTD OBS frontend hooks.
+
+**Gallery for Juan:** branch `report/ui-gallery-2026-12-16`, `docs/reports/gallery/index.md`. Round 2 has 30 screens (51 images) after W0, W4, W9 and W10. Round 3 follows the remaining merges.
+
+| PR | Lane | State | W8 |
+|---|---|---|---|
+| #71 #76 #79 #80 #83 | W0 shell, follow-ups, lane split, Esc fix | merged | OK |
+| #70 #82 | W4 Settings, Profiles, Collections | merged | OK |
+| #73 | W9 transforms | merged | OK |
+| #68 #77 | W10 CTD panels | merged | OK |
+| #72 | W6 Properties | open | **OK** (0 serious; picker ARIA fixed) |
+| #69 | W2 Filters | open | **OK** (0 serious; ~16 lines in shared files: merge order with #80/#74) |
+| #81 | W9 live chip + dialog axe | open | **OK** |
+| #74 | W1 Scenes/Sources | open | axe clean; **blocking: shared files after #80**; source names truncate; PROGRAM pill wraps |
+| #66 | W7 Controls/Transitions/Stats/Logs | open | axe clean; **blocking: shared files**; Preview/Program misaligned, docks clipped at the top, duplicate Stream/Record/Studio Mode controls |
+| #67 | W3 Audio | open | axe clean; **blocking: red test `audio: section loads`** (Settings › Audio ownership with W4); shared files |
+| relay-pro #6 | R6 cards | open | **OK**: confirms before turning off/restarting while sending; nav "CTD OBS"; auto go-live off by default |
+| relay-pro #10 | R2 /obs/ proxy | open | **OK**: branded answer pages |
+| relay-pro #7 #8 | R1, R5 | merged | n/a (no UI) |
+
+**Parity changes since 05:50:**
+- Now ☑ through W4 and W5:
+  - Settings: all 7 pages, with named services.
+  - Profile: duplicate, rename, import and export.
+  - Scene Collection: duplicate, import and export.
+  - Groups: CreateGroup and Ungroup.
+  - Source options: item show/hide transitions, scale filter, blending method, colour tags, deinterlace.
+  - Missing files, the redacted current log, and the recordings list.
+- Still ☐, needing CTD OBS frontend hooks: scene reorder, transitions add/remove/rename, scene collection rename/remove. The plugin requests exist but answer an error until the hooks land.
+- Not started: remux, the auto-config bandwidth test.
+
+**Open brand question (W0):** `--color-preview` is green. I've proposed cyan, so the set reads cyan = next, magenta = on air, red = recording.
+
+**Audit hardening:** my axe preload now waits for animations to settle. Several earlier contrast hits (about 1:1 modal titles) were modals caught mid-fade, not real defects.
+
+## Ready for Juan? (05:50)
 
 **Not yet. It's close on clean and easy, and one round of CSS away from on brand. Full OBS parity is not there yet.**
 
