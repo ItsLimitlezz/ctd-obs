@@ -1024,3 +1024,66 @@ void OBSBasic::on_actionSceneFilters_triggered()
 		OpenFilters(sceneSource);
 	}
 }
+
+// MARK: - CTD OBS Web (F7): move a scene without the dock
+
+/* The plugin's SetSceneIndex vendor request (proc ctd_scene_set_index in frontend/ctd/ctd-show-api.cpp). Moves the
+ * scene in the Scenes dock's list (0 = top) the way the dock's Order actions do (ChangeSceneIndex); the selected
+ * scene, program and preview don't change. An index past the end means the bottom. The collection is saved and
+ * SCENE_LIST_CHANGED is sent (obs-websocket's SceneListChanged). UI thread. */
+bool OBSBasic::CtdSetSceneIndex(const std::string &name, long long index, std::string &error)
+{
+	if (!ctdShowReady) {
+		error = "busy: CTD OBS is still starting";
+		return false;
+	}
+	if (disableSaving) {
+		error = "busy: a scene collection is loading";
+		return false;
+	}
+	if (name.empty()) {
+		error = "name is required";
+		return false;
+	}
+	if (index < 0) {
+		error = "index must be 0 or more";
+		return false;
+	}
+
+	const QString wanted = QT_UTF8(name.c_str());
+	const int count = ui->scenes->count();
+	int from = -1;
+	for (int i = 0; i < count; i++) {
+		if (ui->scenes->item(i)->text() == wanted) {
+			from = i;
+			break;
+		}
+	}
+	if (from == -1) {
+		error = "no scene named " + name;
+		return false;
+	}
+
+	const int to = index >= count ? count - 1 : static_cast<int>(index);
+	if (to == from) {
+		return true;
+	}
+
+	QListWidgetItem *current = ui->scenes->currentItem();
+	if (ui->scenes->item(from) == current) {
+		ChangeSceneIndex(false, to, -1);
+	} else {
+		ui->scenes->blockSignals(true);
+		QListWidgetItem *item = ui->scenes->takeItem(from);
+		ui->scenes->insertItem(to, item);
+		ui->scenes->setCurrentItem(current);
+		ui->scenes->blockSignals(false);
+
+		OBSProjector::UpdateMultiviewProjectors();
+	}
+
+	SaveProject();
+	OnEvent(OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED);
+	blog(LOG_INFO, "[ctd-show] Moved scene '%s' to position %d", name.c_str(), to);
+	return true;
+}
