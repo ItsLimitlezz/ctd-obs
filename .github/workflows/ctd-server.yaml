@@ -4,12 +4,29 @@ run-name: ${{ github.ref_name }} server
 # through the web server's /ws (sign-in, wrong password, the CTD plugin's vendor, scenes, screenshot, recording, log),
 # a clean stop and restart, and CTD OBS Web's Playwright test against it when server/web/test/ exists.
 # The image is never pushed anywhere: publishing it is a public release, Juan's decision.
+# Runs on pull requests and on pushes to ctd/** branches that touch the server, headless mode or this workflow
+# (workflow_dispatch only works once this file is on the default branch).
 on:
   pull_request:
     paths:
       - 'server/**'
       - 'frontend/ctd/**'
       - 'frontend/widgets/OBSBasic*'
+      - 'frontend/obs-main.cpp'
+      - 'frontend/OBSApp.cpp'
+      - 'plugins/CMakeLists.txt'
+      - 'docs/ctd/headless.md'
+      - '.github/workflows/ctd-server.yaml'
+  push:
+    branches:
+      - 'ctd/**'
+    paths:
+      - 'server/**'
+      - 'frontend/ctd/**'
+      - 'frontend/widgets/OBSBasic*'
+      - 'frontend/obs-main.cpp'
+      - 'frontend/OBSApp.cpp'
+      - 'plugins/CMakeLists.txt'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   workflow_dispatch:
