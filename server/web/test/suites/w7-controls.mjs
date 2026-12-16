@@ -146,16 +146,16 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   await page.fill(`${T} form input[name=name]`, 'Swipe 1');
   await page.selectOption(`${T} form select[name=kind]`, 'swipe_transition');
   await page.click(`${T} form button[type=submit]`);
-  check(await until(() => fake.state.transitions.some((t) => t.transitionName === 'Swipe 1' && t.transitionKind === 'swipe_transition')), 'transition added');
+  check(await until(() => fake.state.transitions.includes('Swipe 1') && fake.state.transitionInfo['Swipe 1'].kind === 'swipe_transition'), 'transition added');
   await page.selectOption('#transition-select', 'Swipe 1');
   await page.click(`${T} [data-act=rename]`);
   await page.fill(`${T} form input[name=name]`, 'Swipe left');
   await page.click(`${T} form button[type=submit]`);
-  check(await until(() => fake.state.transitions.some((t) => t.transitionName === 'Swipe left')), 'transition renamed');
+  check(await until(() => fake.state.transitions.includes('Swipe left')), 'transition renamed');
   await page.click(`${T} [data-act=remove]`);
   check((await page.textContent('.modal.confirm .modal-title')).includes('Swipe left'), 'remove asks first');
   await answer(page, true);
-  check(await until(() => !fake.state.transitions.some((t) => t.transitionName === 'Swipe left')), 'transition removed');
+  check(await until(() => !fake.state.transitions.includes('Swipe left')), 'transition removed');
   check(await page.isHidden(`${T} [data-role=tbar]`) && await page.isHidden(`${T} [data-quick=Cut]`), 'no T-bar or quick transitions outside Studio Mode');
 
   // ============================================================ Studio Mode

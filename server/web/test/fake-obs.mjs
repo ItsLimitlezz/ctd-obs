@@ -52,10 +52,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true },
       { inputName: 'Lower third', inputKind: 'image_source', audio: false },
     ],
-    transitions: [
-      { transitionName: 'Cut', transitionKind: 'cut_transition', transitionFixed: true, transitionConfigurable: false },
-      { transitionName: 'Fade', transitionKind: 'fade_transition', transitionFixed: false, transitionConfigurable: true },
-    ],
+    transitions: ['Cut', 'Fade'],
     transition: 'Fade',
     duration: 300,
     streaming: false,
@@ -190,14 +187,11 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     },
     GetSceneTransitionList: () => ({
       currentSceneTransitionName: st.transition,
-      transitions: st.transitions.map((t) => ({ ...t })),
+      transitions: st.transitions.map((transitionName) => ({ transitionName })),
     }),
-    GetCurrentSceneTransition: () => {
-      const t = st.transitions.find((x) => x.transitionName === st.transition);
-      return { transitionName: st.transition, transitionKind: t.transitionKind, transitionFixed: t.transitionFixed, transitionDuration: st.duration };
-    },
+    GetCurrentSceneTransition: () => ({ transitionName: st.transition, transitionDuration: st.duration }),
     SetCurrentSceneTransition: (d) => {
-      if (!st.transitions.some((t) => t.transitionName === d.transitionName)) throw [600, 'No transition'];
+      if (!st.transitions.includes(d.transitionName)) throw [600, 'No transition'];
       st.transition = d.transitionName;
       emit('CurrentSceneTransitionChanged', { transitionName: d.transitionName });
     },

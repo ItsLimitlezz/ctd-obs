@@ -4,10 +4,20 @@
 
 const MINE = ['GetCurrentLog', 'CreateTransition', 'RemoveTransition', 'RenameTransition'];
 
-export default ({ state, emit }) => ({
+export default ({ state, emit }) => {
+  const info = (name) => {
+    const i = state.transitionInfo[name] || { kind: 'unknown_transition', fixed: false, configurable: false };
+    return { transitionKind: i.kind, transitionFixed: i.fixed, transitionConfigurable: i.configurable };
+  };
+  return {
   // announced in the plugin's GetCapabilities; helpers.older(true) takes them away again (an older plugin)
   capabilities: { requests: MINE },
   state: {
+    // what OBS says about each transition beyond its name (W7's panel shows Cut without a duration, Properties for Fade)
+    transitionInfo: {
+      Cut: { kind: 'cut_transition', fixed: true, configurable: false },
+      Fade: { kind: 'fade_transition', fixed: false, configurable: true },
+    },
     tbar: 0,
     replay: false,
     lag: false, // helpers.lag(true): GetStats reports render and encode lag (core reports none)
@@ -23,6 +33,14 @@ export default ({ state, emit }) => ({
     ],
   },
   requests: {
+    GetSceneTransitionList: (d, api, next) => {
+      const r = next(d);
+      return { ...r, transitions: r.transitions.map((t) => ({ ...t, ...info(t.transitionName) })) };
+    },
+    GetCurrentSceneTransition: (d, api, next) => {
+      const r = next(d);
+      return { ...r, ...info(r.transitionName) };
+    },
     // OBS's Stats window numbers; lag only when a test asks for it (helpers.lag)
     GetStats: (d, api, next) => ({
       ...next(d), availableDiskSpace: 52000, averageFrameRenderTime: 2.4, renderTotalFrames: 1000, outputTotalFrames: 1000,
@@ -90,21 +108,21 @@ export default ({ state, emit }) => ({
       return { lines: state.log.slice(-(d.tail || 500)), offset: state.log.length };
     },
     CreateTransition: (d) => {
-      if (state.transitions.some((t) => t.transitionName === d.transitionName)) return { ok: false, error: 'name taken' };
-      state.transitions.push({
-        transitionName: d.transitionName, transitionKind: d.transitionKind,
-        transitionFixed: d.transitionKind === 'cut_transition', transitionConfigurable: true,
-      });
+      if (state.transitions.includes(d.transitionName)) return { ok: false, error: 'name taken' };
+      state.transitions.push(d.transitionName);
+      state.transitionInfo[d.transitionName] = { kind: d.transitionKind, fixed: d.transitionKind === 'cut_transition', configurable: true };
       return { ok: true };
     },
     RemoveTransition: (d) => {
-      state.transitions = state.transitions.filter((t) => t.transitionName !== d.transitionName);
-      if (state.transition === d.transitionName) state.transition = state.transitions[0].transitionName;
+      state.transitions = state.transitions.filter((n) => n !== d.transitionName);
+      delete state.transitionInfo[d.transitionName];
+      if (state.transition === d.transitionName) state.transition = state.transitions[0];
       return { ok: true };
     },
     RenameTransition: (d) => {
-      const t = state.transitions.find((x) => x.transitionName === d.transitionName);
-      t.transitionName = d.newTransitionName;
+      state.transitions = state.transitions.map((n) => (n === d.transitionName ? d.newTransitionName : n));
+      state.transitionInfo[d.newTransitionName] = state.transitionInfo[d.transitionName];
+      delete state.transitionInfo[d.transitionName];
       if (state.transition === d.transitionName) state.transition = d.newTransitionName;
       return { ok: true };
     },
@@ -122,4 +140,5 @@ export default ({ state, emit }) => ({
       }
     },
   },
-});
+  };
+};
