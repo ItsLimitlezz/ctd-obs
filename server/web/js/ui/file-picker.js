@@ -1,8 +1,10 @@
 // CTD OBS Web: a file and folder picker for path properties, over the CTD plugin's sandboxed ListDirectory request.
-// The server decides which folders can be seen (its roots); the page only shows what it is given.
-//   ListDirectory { path, mode: 'file'|'directory'|'file_save', patterns? }
-//     → { ok, path, parent, roots: [{ name, path }], entries: [{ name, path, dir, size? }] }
+// The server decides which folders can be seen (its roots); the page only shows what it is given. Lane W5's contract:
+//   ListDirectory { path?, filter?, dirsOnly? } → { ok, path, parent|null, roots: [{ name, path }],
+//                                                   entries: [{ name, path, dir, size, mtime }] }
+// It's a modal on the shell's overlay stack, so it sits above the Properties dialog and Escape closes only it.
 
+import { modal } from './overlay.js';
 import { h, ensureStyles, parseFilter, matchesPatterns } from './properties-form.js';
 
 const joinPath = (dir, name) => (dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`);
@@ -19,8 +21,8 @@ function formatSize(n) {
 
 /**
  * Opens the picker. Resolves with the chosen path (or paths, with multiple), or null when cancelled.
- *   opts: { mode: 'file'|'directory'|'file_save', filter (OBS filter string), path (the current value), dir (a folder
- *           to start in instead), title, multiple, t }
+ *   opts: { mode: 'file'|'directory'|'save', filter (OBS filter string), path (the current value), dir (a folder
+ *           to start in instead), roots (from the schema), title, multiple, t }
  */
 export function pickPath(api, opts = {}) {
   ensureStyles();
@@ -32,52 +34,56 @@ export function pickPath(api, opts = {}) {
   const filters = parseFilter(opts.filter);
   let patterns = filters.length ? filters[0].patterns : [];
   const selected = new Set();
-  let current = { path: '', entries: [], roots: [], parent: null };
+  let current = { path: '', entries: [], roots: opts.roots || [], parent: null };
 
   return new Promise((resolve) => {
-    const titleId = `fp-title-${Date.now()}`;
     const status = h('p', { class: 'pf-fp-status', role: 'status' });
     const crumbs = h('nav', { class: 'pf-fp-crumbs', 'aria-label': tr('Folder') });
     const list = h('ul', { class: 'pf-fp-list', role: 'listbox', 'aria-label': tr('Files'), 'aria-multiselectable': opts.multiple ? 'true' : undefined });
     const roots = h('div', { class: 'pf-fp-roots' });
-    const nameInput = mode === 'file_save'
-      ? h('input', { type: 'text', class: 'pf-text', value: baseOf(opts.path), 'aria-label': tr('File name'), autocomplete: 'off', spellcheck: 'false' })
+    const nameInput = mode === 'save'
+      ? h('input', { type: 'text', class: 'input', value: baseOf(opts.path), 'aria-label': tr('File name'), autocomplete: 'off', spellcheck: 'false' })
       : null;
     const filterSelect = filters.length > 1
       ? h('select', {
-        class: 'pf-select', 'aria-label': tr('File types'),
+        class: 'select', 'aria-label': tr('File types'),
         onchange: (e) => {
           patterns = filters[Number(e.target.value)].patterns;
           draw();
         },
       }, filters.map((f, i) => h('option', { value: String(i), text: f.label })))
       : null;
+    let chosen = false;
     const choose = h('button', {
-      type: 'button', class: 'pf-button pf-primary',
-      text: mode === 'directory' ? tr('Use this folder') : mode === 'file_save' ? tr('Save here') : tr('Select'),
+      type: 'button', class: 'btn btn-primary', dataset: { action: 'choose' },
+      text: mode === 'directory' ? tr('Use this folder') : mode === 'save' ? tr('Save here') : tr('Select'),
       onclick: () => finish(),
     });
-    const dlg = h('dialog', { class: 'pf-dialog pf-fp', 'aria-labelledby': titleId },
-      h('div', { class: 'pf-stripe', 'aria-hidden': 'true' }),
-      h('header', { class: 'pf-head' },
-        h('h2', { id: titleId, class: 'pf-title', text: opts.title ? `${tr('Choose')}: ${opts.title}` : tr('Choose a file') }),
-        h('button', { type: 'button', class: 'pf-icon pf-close', 'aria-label': tr('Close'), text: '✕', onclick: () => close(null) })),
-      h('div', { class: 'pf-body pf-fp-body' }, roots, crumbs, list, status),
-      h('footer', { class: 'pf-foot' },
-        nameInput ? h('label', { class: 'pf-fp-name' }, h('span', { text: tr('File name') }), nameInput) : null,
-        filterSelect,
-        h('span', { class: 'pf-spacer' }),
-        h('button', { type: 'button', class: 'pf-button', text: tr('Cancel'), onclick: () => close(null) }),
-        choose));
+    const cancel = h('button', { type: 'button', class: 'btn btn-secondary', text: tr('Cancel'), onclick: () => m.close(false) });
+    const body = h('div', { class: 'pf-fp-body' },
+      roots, crumbs, list, status,
+      nameInput ? h('label', { class: 'field pf-fp-name' }, h('span', { class: 'field-label', text: tr('File name') }), nameInput) : null,
+      filterSelect ? h('label', { class: 'field' }, h('span', { class: 'field-label', text: tr('File types') }), filterSelect) : null);
+    const m = modal({
+      title: opts.title ? `${tr('Choose')}: ${opts.title}` : tr('Choose a file'),
+      body,
+      size: 'md',
+      actions: [cancel, choose],
+      onclose: () => {
+        if (!chosen) resolve(null);
+      },
+    });
+    m.el.classList.add('pf-fp');
+    m.el.prepend(h('div', { class: 'pf-stripe', 'aria-hidden': 'true' }));
 
     function close(value) {
-      dlg.close();
-      dlg.remove();
+      chosen = true;
+      m.close(true);
       resolve(value);
     }
     function finish() {
-      if (mode === 'directory') return close(current.path || null);
-      if (mode === 'file_save') {
+      if (mode === 'directory') return current.path ? close(current.path) : undefined;
+      if (mode === 'save') {
         const name = nameInput.value.trim();
         if (!name || name.includes('/')) {
           status.textContent = tr('Type a file name');
@@ -92,37 +98,38 @@ export function pickPath(api, opts = {}) {
       }
       return close(opts.multiple ? [...selected] : [...selected][0]);
     }
-    dlg.addEventListener('cancel', (e) => {
-      e.preventDefault();
-      close(null);
-    });
 
     async function go(path) {
       status.textContent = tr('Loading…');
       try {
-        const r = await api.list({ path, mode, patterns });
-        current = { path: r.path || path, entries: r.entries || [], roots: r.roots || [], parent: r.parent ?? null };
+        const req = {};
+        if (path) req.path = path;
+        if (mode === 'directory') req.dirsOnly = true;
+        else if (patterns.length && !patterns.includes('*.*')) req.filter = patterns.join(' ');
+        const r = await api.list(req);
+        current = { path: r.path || path, entries: r.entries || [], roots: r.roots || current.roots, parent: r.parent ?? null };
         selected.clear();
         draw();
         status.textContent = '';
         const first = list.querySelector('button');
         if (first) first.focus();
       } catch (err) {
-        status.textContent = `${tr("Can't open this folder")}: ${err.message}`;
-        if (!current.path && path) await go(''); // fall back to the server's first root
+        const msg = `${tr("Can't open this folder")}: ${err.message}`;
+        if (!current.path && path) await go(''); // fall back to the server's folders
+        status.textContent = msg;
       }
     }
 
     function draw() {
       roots.replaceChildren(...current.roots.map((r) => h('button', {
-        type: 'button', class: `pf-chip${current.path.startsWith(r.path) ? ' pf-on' : ''}`, text: r.name || r.path,
+        type: 'button', class: `btn btn-secondary pf-chip${current.path === r.path || current.path.startsWith(`${r.path}/`) ? ' pf-on' : ''}`, 'aria-pressed': String(current.path === r.path || current.path.startsWith(`${r.path}/`)), text: r.name || r.path,
         onclick: () => go(r.path),
       })));
       const parts = [];
       if (current.parent !== null && current.parent !== undefined) {
-        parts.push(h('button', { type: 'button', class: 'pf-icon', 'aria-label': tr('Up one folder'), text: '↑', onclick: () => go(current.parent) }));
+        parts.push(h('button', { type: 'button', class: 'btn btn-secondary btn-icon', 'aria-label': tr('Up one folder'), text: '↑', onclick: () => go(current.parent) }));
       }
-      parts.push(h('span', { class: 'pf-mono pf-fp-path', text: current.path }));
+      parts.push(h('span', { class: 'pf-fp-path', text: current.path }));
       crumbs.replaceChildren(...parts);
 
       const dirs = current.entries.filter((e) => e.dir);
@@ -135,7 +142,7 @@ export function pickPath(api, opts = {}) {
           'aria-selected': String(selected.has(path)),
           onclick: () => {
             if (e.dir) return go(path);
-            if (mode === 'file_save') {
+            if (mode === 'save') {
               nameInput.value = e.name;
               return undefined;
             }
@@ -162,9 +169,8 @@ export function pickPath(api, opts = {}) {
       if (!items.length) list.append(h('li', { class: 'pf-elist-empty', text: tr('Nothing here') }));
     }
 
-    document.body.append(dlg);
-    dlg.showModal();
-    const start = opts.dir || (opts.path ? (mode === 'directory' ? opts.path : dirOf(opts.path)) : '');
+    const start = opts.dir || (opts.path ? (mode === 'directory' ? opts.path : dirOf(opts.path)) : '')
+      || (current.roots[0] && current.roots[0].path) || '';
     go(start);
   });
 }

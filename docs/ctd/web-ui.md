@@ -1,0 +1,182 @@
+# CTD OBS Web: UI architecture and design system
+
+How the CTD OBS Web page (`server/web/`) is built, and how to add a panel. Every UI lane reads this first.
+The page is plain HTML, CSS and ES modules, with **no build step**. It speaks obs-websocket 5 over `ws`, which sits
+next to the page (`/ws`, or `/obs/ws` in supervised mode), plus the CTD plugin's vendor requests (`vendorName: "ctd"`).
+
+## Files
+
+```
+server/web/
+  index.html            the shell's static frame (top bar, sign-in, #app, #toast, #layers)
+  assets/               ctd-wordmark.svg (from the hub's Logo/White.svg), fonts/ (Chakra Petch, OFL)
+  css/tokens.css        design tokens: the only place for raw colours, sizes and durations
+  css/base.css          reset, the Night Stage ground (void, grid, stripe), type, focus
+  css/components.css    styles for js/ui/*
+  css/shell.css         top bar, rail, dock grid, phone tab bar
+  css/panels/<x>.css    panel styles (tokens only); link new files in index.html
+  js/app.js             wiring only
+  js/core/              obsws.js (protocol), connection.js (ctx.obs), auth.js (sign-in), store.js,
+                        obs-state.js (shared OBS state), i18n.js (t), format.js
+  js/ui/                the component library (ctx.ui), exported from js/ui/index.js
+  js/shell/             shell.js (places panels), topbar.js, layout.js (splitters), context.js (ctx)
+  js/panels/<x>.js      one file per panel
+  js/panels/index.js    the registry: one line per panel
+  test/run.mjs          Playwright end to end against test/fake-obs.mjs (and a real server with --url)
+```
+
+**URLs are always relative** (`css/…`, `assets/…`, `config.json`, `new URL('ws', location.href)`), so the page works at
+`/` and under `/obs/` (supervised mode). Never write a leading `/`.
+
+**The CSP is strict** (`default-src 'self'`, `style-src 'self'`): there are no inline `<style>` or `style="…"`
+attributes, and no external fonts or CDNs. Setting `el.style.x = …` from JS is fine. The supervised test fails on any
+CSP violation.
+
+## Adding a panel
+
+1. Create `js/panels/<id>.js`:
+
+   ```js
+   export const panel = {
+     id: 'filters',          // unique; also its export name in index.js
+     title: 'Filters',       // OBS vocabulary
+     shortTitle: 'Filters',  // optional: phone tab label
+     icon: 'filters',        // a name from js/ui/icons.js (add one there if needed)
+     area: 'nav',            // 'center' | 'dock' | 'nav' (see below)
+     order: 20,              // position in its area
+     grow: 1,                // dock only: its starting share of the dock row
+     mount(el, { obs, store, ui, t, open }) { /* build into el */ },
+     unmount() {},           // optional; ctx subscriptions are cleaned up for you
+   };
+   ```
+
+2. Add one line to `js/panels/index.js`: `export { panel as filters } from './filters.js';`
+3. Put its styles in `css/panels/<id>.css`, using tokens only, and link that file in `index.html`.
+4. Add tests to `test/run.mjs` against `test/fake-obs.mjs` (extend the fake with the requests you use), covering both
+   desktop (1440×900) and phone (390×844).
+
+### Areas
+
+| area | desktop | phone | lifetime |
+|---|---|---|---|
+| `center` | the monitor area (Program/Preview) | top of the column, always visible | always mounted |
+| `dock` | the bottom dock row, resizable, with the layout remembered | Scenes, Sources, Mixer and Controls are tabs; any other dock goes under **More** | always mounted |
+| `nav` | an item in the side rail that opens a **drawer** | listed under **More**; the drawer is full screen | mounted on open, unmounted on close |
+
+Advanced settings belong in `nav` drawers. What a broadcaster needs at a glance mid-show (Program/Preview, Scenes,
+Sources, Mixer, Go Live/Record) stays on the main screen.
+
+### ctx
+
+- **`ctx.obs`** survives reconnects:
+  - `call(type, data)` sends a request and resolves with `responseData`.
+  - `vendor(type, data)` sends a CTD plugin request.
+  - `batch([{ requestType, requestData }], { haltOnFailure })` sends one RequestBatch and resolves with `[{ requestType, ok, data, error }]`.
+  - `on(event, fn)` subscribes to an obs-websocket event or to `'ctd:<Event>'`, plus `'@connected'` / `'@disconnected'`.
+  - `onConnect(fn)` runs fn now if connected, and again after every reconnect. Load your data here.
+  - `every(ms, fn)` polls, but only while connected and while the tab is visible.
+  - `connected` is a boolean.
+- **`ctx.store`**: `get(key)`, `set(key, v)`, `patch(key, partial)`, `on(key, fn)` (fn runs now and on every change).
+  `js/core/obs-state.js` keeps these shared keys current, so read them instead of asking OBS again:
+  - `studio`, `program`, `preview`, `scenes` (top scene first);
+  - `stream` `{active, reconnecting, timecode, kbps, skipped, total}`, `record` `{active, paused, timecode, bytes}`, `replay` `{active}`;
+  - `stats` (GetStats), `connection` (`connecting|connected|reconnecting|offline`), `supervised`.
+- **`ctx.ui`** is the component library (below).
+- **`ctx.t(text, vars)`**: every visible string goes through it. The key is the English text, and `{name}` placeholders are filled from `vars`.
+- **`ctx.open(panelId)`** opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
+
+Everything subscribed through ctx is undone when the panel unmounts, so a panel normally needs no `unmount`.
+
+### Properties forms
+
+Source, filter and transition property forms all render from one shared `js/ui/properties-form.js` (lane W6), driven
+by the plugin vendor request `GetPropertiesSchema` (lane W5). Don't hand-build property forms in a panel.
+
+### Settings tabs
+
+`js/panels/settings.js` holds a `ui.tabs` with **Stream** today. Output, Audio, Video and Advanced are added there as
+tabs. A tab appears only once it fully works: never show a broken control.
+
+## Components (`ctx.ui`)
+
+| function | what it is |
+|---|---|
+| `h(tag, attrs, ...children)` | builds DOM; text always goes in as text, never as HTML. `on<event>` attrs become listeners |
+| `icon(name, { size, label })` | inline SVG icon (`iconNames()` lists them) |
+| `button({ label, variant, size, icon, onclick, id, tip })` | variant: `primary` (OBS gradient), `secondary`, `ghost`, `danger` |
+| `iconButton({ icon, label, onclick, pressed })` | icon only; `label` becomes the aria-label and the tooltip |
+| `toggle({ id, label, checked, onchange })` | a switch backed by a real checkbox (`role=switch`) |
+| `slider({ label, min, max, step, value, oninput })` | `<input type=range>` |
+| `select({ id, label, options, value, onchange })`, `setOptions(el, options, value)` | native select |
+| `textInput({...})`, `numberInput({ ..., unit })` | inputs (numbers use the mono face) |
+| `secretInput({ id, label, value })` → `{ el, input }` | masked, with Show/Hide. For stream keys and passwords |
+| `field({ label, hint, control })` | label + control + hint, wired for assistive tech |
+| `tabs({ tabs: [{ id, label, render(el) }] })` → `{ el, show }` | ARIA tabs, arrow keys; a tab renders when first shown |
+| `list({ id, key, render, rowAttrs, onActivate, onReorder, menu, empty })` → `{ el, update(items) }` | dock list: drag handle (mouse/pen/touch) and Alt+↑/↓ reorder, context menu, arrow-key focus |
+| `contextMenu(el, () => items)`, `openMenu(items, {x,y})` | right-click, long press (500 ms), ContextMenu key or Shift+F10. Items: `{ label, icon, onselect, danger, disabled, checked }` or `'-'` |
+| `modal({ title, body, actions, size })` | focus-trapped; Escape closes it |
+| `confirm({ title, text, confirmLabel, danger })` → `Promise<boolean>` | **Cancel has the focus**, so Enter can't confirm by accident |
+| `drawer({ title, mount })` | side sheet (the shell uses it for nav panels) |
+| `toast(text, 'info'\|'ok'\|'error')`, `attempt(fn, what)` | `attempt` turns a failed request into an error toast |
+| `statusPill(kind, text)` | **colour + icon + word**: `live`, `rec`, `paused`, `preview`, `program`, `ok`, `warn`, `error`, `idle`, `info` |
+| `badge(text, tone)` | counts and tags |
+| `meter({ label })` → `{ el, set(inputLevelsMul) }` | -60…0 dB with OBS's zones |
+| `empty({ icon, title, text, action })`, `skeleton({ lines })` | empty states and loading |
+| tooltips | any `data-tip="…"` attribute (hover and keyboard focus) |
+| `shortcuts.add({ key, label, run, when, group, display })` | listed in the `?` overlay |
+
+## Design system: CTD Night Stage
+
+All of it is in `css/tokens.css`. The values come from the hub's Night Stage icon masters
+(`CTD-Software-Suite/Icons/OBS/OBS Dark Background.svg`) and `CONVENTIONS.md → Branding & icons`.
+
+- **Ground:**
+  - void `--ctd-void #04070c`;
+  - a faint grid `--ctd-grid #0b1821` every 64 px;
+  - a skewed **cyan / ink / magenta** stripe (`#39e7ff` / `#f2fbff` / `#ff00b8`) at the top right.
+- **Product gradient:** `--gradient-obs` (#0B8FB0 → #C2008C). It is used for the primary action (Start streaming, Transition, Sign in) and for the "OBS" in the wordmark.
+- **Surfaces:** `--color-surface-1…4`, lines `--color-line(-strong)`. **Text:** `--color-text` and `-dim` are AA on every surface. `-faint` is for hints only.
+- **Status** is always shown three ways (colour, icon and word), never by colour alone:
+  - LIVE: solid red, with a pulsing icon.
+  - PROGRAM: red outline.
+  - REC: red.
+  - PREVIEW: green.
+  - Warnings: amber.
+- **Type:**
+  - display: **Chakra Petch Bold** (bundled, OFL; headings, pills, output buttons, tabs);
+  - body: the system sans;
+  - **mono only for numbers, timecode and stats** (`.num`, `code`).
+- **Space:** a 4 px scale (`--space-1…8`). **Radius** stays small (`--radius-1…3`), to suit the angular CTD mark.
+- **Elevation:** `--shadow-1…3`, plus `--glow-accent` and `--glow-live`. **Motion:** `--dur-fast/med/slow` and `--ease`. All of it drops to 0 under `prefers-reduced-motion`.
+- **Touch targets:** `--touch: 44px`. Compact `btn-sm` / list icon buttons grow to 44 px on coarse pointers, and the phone test checks every visible control.
+- **Focus:** a visible ring `--focus-ring` (cyan) on `:focus-visible`.
+
+## UX rules
+
+- Use OBS vocabulary (Scenes, Sources, Audio Mixer, Scene Transitions, Controls, Studio Mode, Start streaming…).
+- **Nothing can cut the show by accident:**
+  - Start streaming and Stop streaming always confirm, as does Stop recording.
+  - Destructive actions use `confirm({ danger: true })`.
+  - Single-key shortcuts never change Program or stop an output. The 1–9 keys put a scene on **Preview**, and only in Studio Mode.
+- Context menus mirror OBS's, and lists reorder by drag and drop.
+- Never show a broken control: hide a feature that is missing (no plugin, an unsupported request) and say why in an `empty` state.
+- Secrets: stream keys are always masked (`secretInput`). Never put keys, passwords, pairing codes, server addresses or emails in logs, toasts, URLs, screenshots or tests that stream to a real audience.
+
+## Layout
+
+- **Desktop:** top bar, side rail (nav panels), the centre (Program, or Preview | Transition | Program in Studio Mode) and the dock row. The dock row's height and each dock's width are draggable. Splitters are keyboard accessible, double-click resets them, and the layout is saved in `localStorage` (`ctd-obs-web.layout`).
+- **Phone (≤ 720 px):**
+  - one column: top bar, Program, then the active dock;
+  - a bottom tab bar: Scenes · Sources · Mixer · Controls · More;
+  - drawers open full screen.
+- **`?`** opens the keyboard shortcuts overlay, which also carries the GPL notice and source link.
+
+## Testing
+
+`cd server/web/test && npm ci && node run.mjs` runs:
+
+- the page against the fake obs-websocket at 1440×900 and 390×844;
+- supervised mode under `/obs/` behind a signing proxy, with the real `server/web-server` and its CSP.
+
+It writes `out-desktop.png` and `out-phone.png` (gitignored). `node run.mjs --url … --password …` runs against a real
+server. Every panel needs checks there. Tests never stream to a real audience.

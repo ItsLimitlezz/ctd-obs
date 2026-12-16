@@ -12,10 +12,10 @@ const P = {
   int: (name, description, min, max, step = 1, more = {}) => ({ name, type: 'int', description, min, max, step, numberType: 'scroller', ...more }),
   float: (name, description, min, max, step = 0.01, more = {}) => ({ name, type: 'float', description, min, max, step, numberType: 'slider', ...more }),
   text: (name, description, more = {}) => ({ name, type: 'text', description, textType: 'default', ...more }),
-  info: (name, description, infoType, text) => ({ name, type: 'text', textType: 'info', infoType, description, longDescription: text }),
+  info: (name, infoType, text) => ({ name, type: 'text', textType: 'info', infoType, description: text, longDescription: '' }),
   path: (name, description, pathType, filter, more = {}) => ({ name, type: 'path', description, pathType, filter, defaultPath: '/media', ...more }),
   list: (name, description, format, items, more = {}) => ({
-    name, type: 'list', description, listType: 'list', format, items: items.map(([value, n]) => ({ value, name: n })), ...more,
+    name, type: 'list', description, listType: 'combo', format, items: items.map(([value, n]) => ({ value, name: n, enabled: true })), ...more,
   }),
   color: (name, description, alpha = false) => ({ name, type: alpha ? 'color_alpha' : 'color', description }),
   button: (name, description, more = {}) => ({ name, type: 'button', description, buttonType: 'default', ...more }),
@@ -32,7 +32,7 @@ const KINDS = {
     build: (s) => [
       P.bool('is_local_file', 'Local File'),
       P.path('local_file', 'Local File', 'file', MEDIA_FILTER, { visible: s.is_local_file }),
-      ...(s.is_local_file && !s.local_file ? [P.info('no_file', '', 'warning', 'Choose a file to play.')] : []),
+      ...(s.is_local_file && !s.local_file ? [P.info('no_file', 'warning', 'Choose a file to play.')] : []),
       P.bool('looping', 'Loop', { visible: s.is_local_file }),
       P.bool('restart_on_activate', 'Restart playback when source becomes active', { visible: s.is_local_file }),
       P.text('input', 'Input', { visible: !s.is_local_file, longDescription: 'A URL such as rtmp://, srt:// or https://' }),
@@ -51,6 +51,7 @@ const KINDS = {
     ],
   },
   browser_source: {
+    deferUpdate: true,
     defaults: {
       is_local_file: false, local_file: '', url: 'https://obsproject.com/browser-source', width: 800, height: 600,
       fps_custom: false, fps: 30, reroute_audio: false,
@@ -60,7 +61,7 @@ const KINDS = {
     build: (s) => [
       P.bool('is_local_file', 'Local file'),
       P.path('local_file', 'Local file', 'file', 'HTML Files (*.html *.htm);;All Files (*.*)', { visible: s.is_local_file }),
-      ...(s.is_local_file && !s.local_file ? [P.info('no_file', 'No file chosen', 'warning', 'Choose an HTML file, or turn off "Local file" to use a URL.')] : []),
+      ...(s.is_local_file && !s.local_file ? [P.info('no_file', 'warning', 'No file chosen: choose an HTML file, or turn off "Local file" to use a URL.')] : []),
       P.text('url', 'URL', { visible: !s.is_local_file }),
       { ...P.int('width', 'Width', 1, 8192), suffix: ' px' },
       { ...P.int('height', 'Height', 1, 8192), suffix: ' px' },
@@ -129,7 +130,7 @@ const KINDS = {
         ['always_play', 'Always play even when not visible'],
       ]),
       { name: 'playlist', type: 'editable_list', description: 'Playlist', listType: 'files_and_urls', filter: MEDIA_FILTER, defaultPath: '/media' },
-      ...(!(s.playlist || []).length ? [P.info('empty', '', 'info', 'Add files, folders or URLs to the playlist.')] : []),
+      ...(!(s.playlist || []).length ? [P.info('empty', 'normal', 'Add files, folders or URLs to the playlist.')] : []),
       { ...P.int('network_caching', 'Network Caching', 100, 60000, 10), suffix: ' ms' },
       P.int('track', 'Audio Track', 1, 100),
       P.bool('subtitle_enable', 'Subtitles Enable'),
@@ -160,12 +161,12 @@ const KINDS = {
         listType: 'editable',
       },
       { name: 'files', type: 'editable_list', description: 'Image Files', listType: 'files', filter: IMAGE_FILTER, defaultPath: '/media/images' },
-      ...(!(s.files || []).length ? [P.info('no_images', 'No images', 'error', 'Add at least one image for the slideshow to show.')] : []),
+      ...(!(s.files || []).length ? [P.info('no_images', 'error', 'No images: add at least one for the slideshow to show.')] : []),
     ],
   },
   v4l2_input: {
     defaults: {
-      device_id: '/dev/video0', input: 0, resolution: '1920x1080', framerate: 'match', buffering: true,
+      device_id: '/dev/video0', input: 0, resolution: '1920x1080', framerate: { option: 'match' }, buffering: true,
       camera_controls: false, brightness: 0, contrast: 32, white_balance_automatic: true, white_balance: 4600,
     },
     build: (s) => [
@@ -175,7 +176,7 @@ const KINDS = {
       {
         name: 'framerate', type: 'frame_rate', description: 'Frame Rate',
         options: [{ name: 'match', description: 'Match output FPS' }, { name: 'highest', description: 'Highest FPS' }],
-        ranges: [{ min: { numerator: 1, denominator: 1 }, max: { numerator: 60, denominator: 1 } }],
+        ranges: [{ min: { num: 1, den: 1 }, max: { num: 60, den: 1 } }],
       },
       P.bool('buffering', 'Use Buffering', { longDescription: 'Smooths out the picture at the cost of a little latency.' }),
       P.group('camera_controls', 'Camera Controls', 'checkable', [
@@ -273,35 +274,35 @@ const KINDS = {
   },
 };
 
-// which object a request names → [key, kind]
+// which object a request names → kind (W5's selectors: input/filter by source name, the rest by name)
 const OBJECTS = {
-  'source:Lower third': 'image_source',
-  'source:Intro video': 'ffmpeg_source',
-  'source:Overlay': 'browser_source',
-  'source:Background': 'color_source_v3',
-  'source:Title': 'text_ft2_source_v2',
-  'source:Playlist': 'vlc_source',
-  'source:Slides': 'slideshow_v2',
-  'source:Webcam': 'v4l2_input',
-  'source:Mic': 'pulse_input_capture',
-  'source:CTD cam A': null,
+  'input:Lower third': 'image_source',
+  'input:Intro video': 'ffmpeg_source',
+  'input:Overlay': 'browser_source',
+  'input:Background': 'color_source_v3',
+  'input:Title': 'text_ft2_source_v2',
+  'input:Playlist': 'vlc_source',
+  'input:Slides': 'slideshow_v2',
+  'input:Webcam': 'v4l2_input',
+  'input:Mic': 'pulse_input_capture',
+  'input:CTD cam A': null,
   'filter:CTD cam A/Color Correction': 'color_filter_v2',
   'filter:CTD cam A/Chroma Key': 'chroma_key_filter_v2',
   'transition:Fade': 'fade_transition',
   'transition:Cut': 'fade_transition',
   'transition:Slide': 'slide_transition',
   'transition:Stinger': 'obs_stinger_transition',
-  'encoder:obs_x264': 'obs_x264',
-  'service:rtmp_custom': 'rtmp_custom',
+  'encoder:adv_stream/0': 'obs_x264',
+  'service:': 'rtmp_custom',
 };
 
 function keyOf(d) {
-  switch (d.kind) {
-    case 'source': return `source:${d.sourceName}`;
+  switch (d.target) {
+    case 'input': return `input:${d.sourceName}`;
     case 'filter': return `filter:${d.sourceName}/${d.filterName}`;
-    case 'transition': return `transition:${d.transitionName}`;
-    case 'encoder': return `encoder:${d.encoderId}`;
-    case 'service': return `service:${d.serviceType || 'rtmp_custom'}`;
+    case 'transition': return `transition:${d.name}`;
+    case 'encoder': return `encoder:${d.outputName}/${d.audioTrack ?? 0}`;
+    case 'service': return `service:${d.name || ''}`;
     default: return '';
   }
 }
@@ -316,65 +317,109 @@ const FILES = {
   '/recordings': ['test.mkv'],
 };
 const ROOTS = [{ name: 'Media', path: '/media' }, { name: 'Recordings', path: '/recordings' }];
+const MASK = '\u2022'.repeat(8);
+const SECRETS = ['key', 'password'];
+const underRoots = (p) => ROOTS.some((r) => p === r.path || p.startsWith(`${r.path}/`));
 
 export function createPropertiesFake() {
-  const user = {}; // key → the object's user settings
+  const user = {}; // key → the object's user settings (secrets in the clear, as OBS keeps them)
   const pressed = [];
 
   const resolve = (d) => {
     const key = keyOf(d);
     if (!(key in OBJECTS)) return null;
-    return { key, kind: KINDS[OBJECTS[key]] || { defaults: {}, build: () => [] } };
+    return { key, kindName: OBJECTS[key], kind: KINDS[OBJECTS[key]] || { defaults: {}, build: () => [] } };
   };
-  const schema = ({ key, kind }) => {
-    const settings = user[key] || (user[key] = {});
-    const effective = { ...kind.defaults, ...settings };
-    return { ok: true, settings: JSON.parse(JSON.stringify(settings)), defaults: kind.defaults, properties: kind.build(effective) };
+  const pathProps = (props, out = []) => {
+    for (const p of props) {
+      if (p.type === 'path') out.push(p.name);
+      if (p.type === 'group') pathProps(p.properties, out);
+    }
+    return out;
   };
+  // GetPropertiesSchema's answer: settings are defaults merged with user values, with secrets masked
+  const schema = (kind, kindName, effective, extra = {}) => {
+    const settings = JSON.parse(JSON.stringify(effective));
+    const maskedKeys = [];
+    for (const k of SECRETS) {
+      if (k in settings) {
+        maskedKeys.push({ name: k });
+        if (settings[k]) settings[k] = MASK;
+      }
+    }
+    return {
+      ok: true, kind: kindName, deferUpdate: !!kind.deferUpdate, properties: kind.build(effective), settings,
+      defaults: kind.defaults, maskedKeys, roots: ROOTS, ...extra,
+    };
+  };
+  const current = (o) => ({ ...o.kind.defaults, ...(user[o.key] || (user[o.key] = {})) });
 
   const vendor = {
     GetPropertiesSchema: (d) => {
+      if (d.kind && !d.sourceName && !d.name) {
+        // kind mode: a schema for these settings without touching any object
+        const kind = KINDS[d.kind];
+        if (!kind) return { ok: false, error: 'No such kind' };
+        return schema(kind, d.kind, { ...kind.defaults, ...(d.settings || {}) });
+      }
       const o = resolve(d);
       if (!o) return { ok: false, error: 'No such source' };
-      return schema(o);
+      return schema(o.kind, o.kindName, current(o));
     },
     SetPropertiesSettings: (d) => {
       const o = resolve(d);
       if (!o) return { ok: false, error: 'No such source' };
       if (!d.settings || typeof d.settings !== 'object') return { ok: false, error: 'settings is missing' };
-      if (d.replace) user[o.key] = {};
+      const paths = pathProps(o.kind.build(current(o)));
+      for (const [k, v] of Object.entries(d.settings)) {
+        if (paths.includes(k) && typeof v === 'string' && v && !underRoots(v)) {
+          return { ok: false, error: `${k} is outside the server's folders` };
+        }
+      }
       const s = user[o.key] || (user[o.key] = {});
       for (const [k, v] of Object.entries(d.settings)) {
-        if (v === null) delete s[k];
-        else s[k] = v;
+        if (v === MASK) continue; // the mask sent back unchanged is ignored
+        s[k] = v;
       }
-      return schema(o);
+      return schema(o.kind, o.kindName, current(o));
     },
     PressPropertiesButton: (d) => {
       const o = resolve(d);
       if (!o) return { ok: false, error: 'No such source' };
+      const find = (props) => props.flatMap((p) => (p.type === 'group' ? find(p.properties) : [p]));
+      const prop = find(o.kind.build(current(o))).find((p) => p.name === d.property && p.type === 'button');
+      if (!prop) return { ok: false, error: 'No such button' };
       pressed.push({ key: o.key, property: d.property });
-      return { ok: true, ...schema(o) };
+      if (prop.buttonType === 'url') return { ok: true, url: prop.url };
+      return schema(o.kind, o.kindName, current(o), { refresh: true });
     },
     ListDirectory: (d) => {
-      const path = (d.path || ROOTS[0].path).replace(/\/+$/, '') || '/';
-      if (!ROOTS.some((r) => path === r.path || path.startsWith(`${r.path}/`))) {
-        return { ok: false, error: 'That folder is outside the folders CTD OBS can use' };
+      if (!d.path) {
+        return { ok: true, path: '', parent: null, roots: ROOTS, entries: ROOTS.map((r) => ({ name: r.name, path: r.path, dir: true })) };
       }
+      const path = d.path.replace(/\/+$/, '') || '/';
+      if (path.split('/').includes('..') || !underRoots(path)) return { ok: false, error: "That folder is outside the server's folders" };
       const names = FILES[path];
       if (!names) return { ok: false, error: 'No such folder' };
       const root = ROOTS.find((r) => path === r.path || path.startsWith(`${r.path}/`));
+      const patterns = d.filter ? d.filter.split(/\s+/).map((p) => p.toLowerCase().replace('*', '')) : null;
       return {
         ok: true,
         path,
         parent: path === root.path ? null : path.slice(0, path.lastIndexOf('/')),
         roots: ROOTS,
-        entries: names.map((n) => {
-          const dir = n.endsWith('/');
-          const name = dir ? n.slice(0, -1) : n;
-          return { name, path: `${path}/${name}`, dir, ...(dir ? {} : { size: 1024 * (name.length * 37) }) };
-        }),
+        entries: names
+          .map((n) => {
+            const dir = n.endsWith('/');
+            const name = dir ? n.slice(0, -1) : n;
+            return { name, path: `${path}/${name}`, dir, size: dir ? 0 : 1024 * (name.length * 37), mtime: 1765843200 };
+          })
+          .filter((e) => (d.dirsOnly ? e.dir : e.dir || !patterns || patterns.some((p) => e.name.toLowerCase().endsWith(p)))),
       };
+    },
+    RevealStreamKey: (d) => {
+      const s = user[`service:${d.name || ''}`] || {};
+      return { ok: true, key: s.key || '' };
     },
   };
 
