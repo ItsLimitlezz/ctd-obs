@@ -39,7 +39,8 @@ export function pickPath(api, opts = {}) {
   return new Promise((resolve) => {
     const status = h('p', { class: 'pf-fp-status', role: 'status' });
     const crumbs = h('nav', { class: 'pf-fp-crumbs', 'aria-label': tr('Folder') });
-    const list = h('ul', { class: 'pf-fp-list', role: 'listbox', 'aria-label': tr('Files'), 'aria-multiselectable': opts.multiple ? 'true' : undefined });
+    // a plain list of buttons (W8: no listbox around nested buttons); selection is aria-pressed
+    const list = h('ul', { class: 'pf-fp-list', 'aria-label': tr('Files') });
     const roots = h('div', { class: 'pf-fp-roots' });
     const nameInput = mode === 'save'
       ? h('input', { type: 'text', class: 'input', value: baseOf(opts.path), 'aria-label': tr('File name'), autocomplete: 'off', spellcheck: 'false' })
@@ -140,8 +141,9 @@ export function pickPath(api, opts = {}) {
       list.replaceChildren(...items.map((e) => {
         const path = e.path || joinPath(current.path, e.name);
         const btn = h('button', {
-          type: 'button', class: `pf-fp-item${e.dir ? ' pf-dir' : ''}`, role: 'option',
-          'aria-selected': String(selected.has(path)),
+          type: 'button', class: `pf-fp-item${e.dir ? ' pf-dir' : ''}`,
+          'aria-pressed': e.dir ? undefined : String(selected.has(path)),
+          'aria-label': e.dir ? `${tr('Folder')}: ${e.name}` : undefined,
           onclick: () => {
             if (e.dir) return go(path);
             if (mode === 'save') {
@@ -151,7 +153,7 @@ export function pickPath(api, opts = {}) {
             if (!opts.multiple) selected.clear();
             if (selected.has(path)) selected.delete(path);
             else selected.add(path);
-            for (const b of list.querySelectorAll('.pf-fp-item')) b.setAttribute('aria-selected', String(selected.has(b.dataset.path)));
+            for (const b of list.querySelectorAll('.pf-fp-item:not(.pf-dir)')) b.setAttribute('aria-pressed', String(selected.has(b.dataset.path)));
             return undefined;
           },
           ondblclick: () => {

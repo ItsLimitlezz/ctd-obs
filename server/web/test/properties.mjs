@@ -182,7 +182,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(sets().length - n0 <= 3, t(`typing is debounced (${sets().length - n0} requests for 22 keys)`));
   check(sets().length - before <= 9, t(`changes are batched (${sets().length - before} requests)`));
   check(await closeWith('cancel'), t('Cancel closes'));
-  check(await until(() => user('input:Intro video').is_local_file === true && user('input:Intro video').reconnect_delay_sec === 10 && user('input:Intro video').input === ''), t('Cancel puts the opening settings back'));
+  check(await until(() => lastSet().revertEdit && Object.keys(user('input:Intro video')).length === 0), t('Cancel reverts through the edit snapshot (revertEdit)'));
   check((await page.evaluate(() => window.result)) === 'cancel', t('dialog resolves "cancel"'));
 
   // --- Browser Source: defers updates (sent on OK), live visibility by preview, multiline, button, picker ----------
@@ -252,13 +252,13 @@ async function suite(browser, base, fake, label, contextOpts) {
   await page.fill(`${row('width')} input`, '1280');
   check(await until(() => user('input:Background').width === 1280), t('int scroller sends'));
   await page.click(`${D} [data-action="defaults"]`);
-  check(await until(() => user('input:Background').color === 0xffd1d1d1 && user('input:Background').width === 1920), t('Defaults sends the defaults'));
+  check(await until(() => user('input:Background').color === 0xffd1d1d1 && user('input:Background').width === 1920 && lastSet().replace === true), t('Defaults sends the defaults with replace'));
   check(await until(async () => (await page.inputValue(`${row('color')} [data-role="hex"]`)) === '#D1D1D1FF'), t('Defaults re-renders the defaults'));
   await page.fill(`${row('height')} input`, '720');
   await until(() => user('input:Background').height === 720);
   await page.keyboard.press('Escape');
   check(await until(async () => (await page.$(D)) === null), t('Esc closes (as Cancel)'));
-  check(await until(() => user('input:Background').height === 1080), t('Esc reverts'));
+  check(await until(() => user('input:Background').height === undefined && user('input:Background').color === undefined), t('Esc reverts (even past Defaults)'));
 
   // --- Text (FreeType 2): font, multiline, enabled flag, focus kept across a re-render -----------------------------
   await open('openSourceProperties', 'Title');
@@ -301,6 +301,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   await page.fill(`${row('playlist')} [data-role="add-input"]`, 'https://example.invalid/live.m3u8');
   await page.press(`${row('playlist')} [data-role="add-input"]`, 'Enter');
   check(await until(() => (user('input:Playlist').playlist || []).length === 1), t('editable list: add a URL'));
+  check((await page.$$('.pf-fp-list [role]')).length === 0, t('picker list: plain buttons, no listbox roles'));
   await page.click(`${row('playlist')} [data-role="add-files"]`);
   await page.waitForSelector('.pf-fp-item:has-text("videos")');
   await page.click('.pf-fp-item:has-text("videos")');
@@ -332,6 +333,11 @@ async function suite(browser, base, fake, label, contextOpts) {
   await page.click('.pf-fp-item:has-text("slide-1.png")');
   await page.click('.pf-fp [data-action="choose"]');
   check(await until(async () => (await page.$(row('no_images'))) === null), t('error goes once there is an image'));
+  const overflow = await page.evaluate(() => {
+    const b = document.querySelector('.pf-props .modal-body');
+    return b.scrollWidth - b.clientWidth;
+  });
+  check(overflow <= 0, t(`no sideways overflow (${overflow}px)`));
   if (phone) await shot('slideshow');
   await axe('Image Slide Show');
   check(await closeWith('ok'), t('Slides: OK'));
@@ -377,7 +383,7 @@ async function suite(browser, base, fake, label, contextOpts) {
   check(await until(() => page.isVisible(row('key_color'))), t('Chroma Key: key colour shown for custom'));
   if (!phone) await shot('chroma-key');
   check(await closeWith('cancel'), t('Chroma Key: Cancel'));
-  check(await until(() => user('filter:CTD cam A/Chroma Key').key_color_type === 'green'), t('Chroma Key: reverted'));
+  check(await until(() => user('filter:CTD cam A/Chroma Key').key_color_type === undefined), t('Chroma Key: reverted'));
 
   // --- x264 encoder: nested groups, rate control visibility --------------------------------------------------------------
   await open('openEncoderProperties', { outputName: 'adv_stream' });
@@ -415,8 +421,16 @@ async function suite(browser, base, fake, label, contextOpts) {
   if (popup) await popup.waitForLoadState().catch(() => {});
   check(popup && popup.url().startsWith('https://example.invalid/stream-key'), t('URL button opens the link it is given'));
   if (popup) await popup.close();
+  const s0 = sets().length;
+  await page.fill(`${row('key')} input`, 'typed-new-key-456');
+  await sleep(700);
+  check(!sets().slice(s0).some((x) => 'key' in x.settings), t('a typed secret is not sent before OK'));
   check(await closeWith('cancel'), t('service: Cancel'));
   check(fake.props.user['service:'].key === 'live_secret_key_123', t('the key survives a Cancel'));
+  await open('openServiceProperties', {});
+  await page.fill(`${row('key')} input`, 'typed-new-key-456');
+  check(await closeWith('ok'), t('service: OK'));
+  check(fake.props.user['service:'].key === 'typed-new-key-456' && lastSet().endEdit, t('OK sends the typed secret and ends the edit'));
 
   // --- transitions -------------------------------------------------------------------------------------------------------------
   await open('openTransitionProperties', 'Slide');
@@ -495,11 +509,11 @@ const fake = createFakeObs({ password: 'test-pass' });
 const server = await serve(fake);
 const base = `http://127.0.0.1:${server.address().port}/`;
 try {
-  await suite(browser, base, fake, 'desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  await suite(browser, base, fake, 'desktop', { viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1, reducedMotion: 'reduce' });
   // a fresh fake state for the phone run
   for (const k of Object.keys(fake.props.user)) delete fake.props.user[k];
   fake.props.pressed.length = 0;
-  await suite(browser, base, fake, 'phone', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } });
+  await suite(browser, base, fake, 'phone', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 } catch (err) {
   failures++;
   console.log(`FAIL ${err.stack || err}`);

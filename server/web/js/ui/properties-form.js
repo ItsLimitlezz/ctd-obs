@@ -48,7 +48,8 @@ export function propertiesApi(obs) {
   };
   return {
     get: (target) => checked('GetPropertiesSchema', { ...target }),
-    set: (target, settings) => checked('SetPropertiesSettings', { ...target, settings }),
+    // extra: { replace, revertEdit, endEdit } (ctd-obs-plugin #82)
+    set: (target, settings, extra = {}) => checked('SetPropertiesSettings', { ...target, settings, ...extra }),
     press: (target, property) => checked('PressPropertiesButton', { ...target, property }),
     list: (req) => checked('ListDirectory', req),
     revealKey: (name) => checked('RevealStreamKey', name ? { name } : {}),
@@ -192,6 +193,10 @@ export function createPropertiesForm(obs, target, opts = {}) {
   let structureKey = '';
   let shown = {}; // the effective values the controls show right now
   const fieldErrors = new Map(); // property name → message from OBS, shown under that field
+  // Secrets (passwords, stream keys) typed into the form are held here and only sent on OK, so a Cancel never has to
+  // put one back (Lucia, 2026-12-16).
+  let heldSecrets = {};
+  let editId = null; // W5's edit snapshot: Cancel puts the object back exactly as it was, secrets included
 
   const effective = (sc) => ({ ...sc.defaults, ...sc.settings });
   const value = (name) => {
@@ -199,6 +204,14 @@ export function createPropertiesForm(obs, target, opts = {}) {
     if (Object.prototype.hasOwnProperty.call(schema.settings, name)) return schema.settings[name];
     return schema.defaults[name];
   };
+  const secretNames = (props, out = new Set()) => {
+    for (const p of props || []) {
+      if (p.type === 'text' && p.textType === 'password') out.add(p.name);
+      if (p.type === 'group') secretNames(p.properties, out);
+    }
+    return out;
+  };
+  const isSecret = (name) => !!schema && (schema.masked.has(name) || secretNames(schema.properties).has(name));
   const allNames = (props, out = new Set()) => {
     for (const p of props || []) {
       out.add(p.name);
@@ -218,6 +231,10 @@ export function createPropertiesForm(obs, target, opts = {}) {
     if (destroyed || !schema) return;
     schema.settings[name] = v;
     if (!rerender) shown[name] = v;
+    if (isSecret(name)) {
+      heldSecrets[name] = v; // goes out with OK, never live
+      return;
+    }
     pending[name] = v;
     if (fieldErrors.delete(name)) clearFieldError(name);
     clearTimeout(timer);
@@ -966,7 +983,7 @@ export function createPropertiesForm(obs, target, opts = {}) {
       return schema;
     },
     get dirty() {
-      return sent || Object.keys(pending).length > 0;
+      return sent || Object.keys(pending).length > 0 || Object.keys(heldSecrets).length > 0;
     },
     get deferred() {
       return !!(schema && schema.deferUpdate);
@@ -976,7 +993,8 @@ export function createPropertiesForm(obs, target, opts = {}) {
     },
     // Fetches the schema and renders it. Rejects if there's no schema (the error says why).
     async load() {
-      const r = await api.get(target);
+      const r = await api.get({ ...target, beginEdit: true });
+      editId = r.editId || null;
       const s = normalizeSchema(r);
       if (!s) throw new Error('No properties schema');
       original = JSON.parse(JSON.stringify(s.settings));
@@ -990,13 +1008,16 @@ export function createPropertiesForm(obs, target, opts = {}) {
       clearTimeout(timer);
       timer = null;
       await inflight;
-      if (Object.keys(pending).length) {
-        const changes = pending;
-        pending = {};
-        sent = true;
+      const changes = { ...pending, ...heldSecrets };
+      pending = {};
+      heldSecrets = {};
+      if (Object.keys(changes).length || editId) {
+        sent = sent || Object.keys(changes).length > 0;
         seq++;
         try {
-          apply(await api.set(target, changes));
+          const r = await api.set(target, changes, editId ? { endEdit: editId } : {});
+          editId = null;
+          apply(r);
         } catch (err) {
           showError(err);
           throw err;
@@ -1004,7 +1025,8 @@ export function createPropertiesForm(obs, target, opts = {}) {
       }
       if (fieldErrors.size) throw new Error([...fieldErrors.values()][0]);
     },
-    // OBS's Defaults button: every property back to its default.
+    // OBS's Defaults button: every property back to its default. Secrets keep their saved value (sent back masked)
+    // until OK, when their defaults go out with the rest.
     async resetDefaults() {
       clearTimeout(timer);
       timer = null;
@@ -1012,25 +1034,43 @@ export function createPropertiesForm(obs, target, opts = {}) {
       seq++;
       await inflight;
       fieldErrors.clear();
-      const defaults = { ...schema.defaults };
+      const live = {};
+      for (const [k, v] of Object.entries(schema.defaults)) {
+        if (isSecret(k)) {
+          heldSecrets[k] = v;
+          if (schema.masked.has(k)) live[k] = MASK; // with replace, a secret sent back masked is kept
+        } else live[k] = v;
+      }
       if (schema.deferUpdate) {
         // nothing is sent until OK: show the defaults and keep them waiting
-        pending = defaults;
-        schema.settings = { ...schema.settings, ...defaults };
+        pending = live;
+        schema.settings = { ...schema.settings, ...schema.defaults };
         previewDeferred();
         return;
       }
       sent = true;
-      apply(await api.set(target, defaults));
+      apply(await api.set(target, live, { replace: true }));
     },
-    // Cancel: puts back the settings the form opened with. (A saved secret reads as the mask, which the plugin
-    // ignores, so a secret typed over and then cancelled can't be put back from here; see docs/reports/UI-W6.md.)
+    // Cancel: the object goes back to how it was when the form opened. With W5's edit snapshot that's exact (secrets
+    // included); without it, the opening settings are sent back (held secrets were never sent, so nothing to undo).
     async revert() {
       clearTimeout(timer);
       timer = null;
       pending = {};
+      heldSecrets = {};
       seq++;
       await inflight;
+      if (editId) {
+        const id = editId;
+        editId = null;
+        if (!sent) {
+          await api.set(target, {}, { endEdit: id }).catch(() => {});
+          return;
+        }
+        apply(await api.set(target, {}, { revertEdit: id }));
+        sent = false;
+        return;
+      }
       if (!sent || !original) return;
       apply(await api.set(target, original));
       sent = false;

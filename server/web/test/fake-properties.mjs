@@ -324,6 +324,8 @@ const underRoots = (p) => ROOTS.some((r) => p === r.path || p.startsWith(`${r.pa
 export function createPropertiesFake() {
   const user = {}; // key → the object's user settings (secrets in the clear, as OBS keeps them)
   const pressed = [];
+  const edits = new Map(); // editId → { key, snapshot } (ctd-obs-plugin #82)
+  let nextEdit = 1;
 
   const resolve = (d) => {
     const key = keyOf(d);
@@ -364,11 +366,24 @@ export function createPropertiesFake() {
       }
       const o = resolve(d);
       if (!o) return { ok: false, error: 'No such source' };
+      if (d.beginEdit) {
+        const editId = `edit-${nextEdit++}`;
+        edits.set(editId, { key: o.key, snapshot: JSON.parse(JSON.stringify(user[o.key] || {})) });
+        return schema(o.kind, o.kindName, current(o), { editId });
+      }
       return schema(o.kind, o.kindName, current(o));
     },
     SetPropertiesSettings: (d) => {
       const o = resolve(d);
       if (!o) return { ok: false, error: 'No such source' };
+      if (d.revertEdit) {
+        const e = edits.get(d.revertEdit);
+        if (!e || e.key !== o.key) return { ok: false, error: 'That edit has expired' };
+        edits.delete(d.revertEdit);
+        user[o.key] = JSON.parse(JSON.stringify(e.snapshot));
+        return schema(o.kind, o.kindName, current(o), { reverted: true });
+      }
+      if (d.endEdit) edits.delete(d.endEdit);
       if (!d.settings || typeof d.settings !== 'object') return { ok: false, error: 'settings is missing' };
       const paths = pathProps(o.kind.build(current(o)));
       for (const [k, v] of Object.entries(d.settings)) {
@@ -376,11 +391,18 @@ export function createPropertiesFake() {
           return { ok: false, error: `${k} is outside the server's folders` };
         }
       }
+      const prev = user[o.key] || {};
+      if (d.replace) user[o.key] = {};
       const s = user[o.key] || (user[o.key] = {});
       for (const [k, v] of Object.entries(d.settings)) {
-        if (v === MASK) continue; // the mask sent back unchanged is ignored
-        s[k] = v;
+        if (v === MASK) {
+          if (d.replace && k in prev) s[k] = prev[k]; // a secret sent back masked is kept
+          continue; // otherwise the mask is ignored
+        }
+        if (v === null) delete s[k]; // null: back to the default
+        else s[k] = v;
       }
+      for (const r of d.remove || []) delete s[r.name];
       return schema(o.kind, o.kindName, current(o));
     },
     PressPropertiesButton: (d) => {
