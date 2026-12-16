@@ -62,6 +62,17 @@ export function createWebServer(opts = {}) {
   const obsLink = passwordFile ? createObsLink({ url: wsUrl, password: password(), log: logf, ...(opts.obsLink || {}) }) : null;
 
   // "/obs/js/app.js" → "/js/app.js"; also takes paths the proxy already stripped
+  // The request target as a path (never resolved as a URL against a base, Relay Pro's R2 rule): the part before
+  // '?', which must start with one '/' and hold no backslash, NUL or encoded slash. null when it doesn't.
+  const splitTarget = (target) => {
+    if (typeof target !== 'string' || target.length > 2048) return null;
+    const q = target.indexOf('?');
+    const pathname = q < 0 ? target : target.slice(0, q);
+    const search = q < 0 ? '' : target.slice(q);
+    if (!pathname.startsWith('/') || pathname.startsWith('//') || /[\\\0]|%(2f|5c|00)/i.test(pathname)) return null;
+    return { pathname, search };
+  };
+
   const localPath = (pathname) => {
     if (basePath && (pathname === basePath || pathname.startsWith(`${basePath}/`))) return pathname.slice(basePath.length) || '/';
     return pathname;
@@ -84,7 +95,8 @@ export function createWebServer(opts = {}) {
   };
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://local');
+    const url = splitTarget(req.url);
+    if (!url) return send(res, 400, 'Bad request');
     const path = localPath(url.pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD' });
 
@@ -92,7 +104,9 @@ export function createWebServer(opts = {}) {
     if (path === '/healthz') {
       if (!isLoopback(req.socket.remoteAddress)) return send(res, 403, 'Forbidden');
       const body = obsLink ? obsLink.health() : { ok: false, obs: 'starting', outputs: { landscape: 'stopped', vertical: 'stopped' }, fps: 0, cpu: 0, skippedFrames: 0 };
-      return send(res, body.ok ? 200 : 503, JSON.stringify(body), 'application/json');
+      // 200 whenever this page can serve (Relay Pro proxies /obs/ only after that); whether CTD OBS itself is up is
+      // in the body (ok, obs), which Relay Pro's status shows.
+      return send(res, 200, JSON.stringify(body), 'application/json');
     }
 
     const refused = gate(req);
@@ -127,10 +141,12 @@ export function createWebServer(opts = {}) {
   // the page's obs-websocket, proxied to CTD OBS over loopback
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has('obswebsocket.json') ? 'obswebsocket.json' : false) });
   server.on('upgrade', (req, socket, head) => {
-    const path = localPath(new URL(req.url, 'http://local').pathname);
+    const target = splitTarget(req.url);
+    const path = target ? localPath(target.pathname) : null;
     const refuse = (status, text) => {
       socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
+    if (!target) return refuse(400, 'Bad Request');
     if (path !== '/ws') return refuse(404, 'Not Found');
     if (gate(req)) return refuse(401, 'Unauthorized');
     wss.handleUpgrade(req, socket, head, (client) => proxyObs(client));
