@@ -48,6 +48,7 @@ CSP violation.
      mount(el, { obs, store, ui, t, open }) { /* build into el */ },
      unmount() {},           // optional; ctx subscriptions are cleaned up for you
      beforeLeave() {},       // nav only, optional: resolve false to keep the drawer open (unapplied changes)
+     drawerSize: 'wide',     // nav only, optional: a wide drawer (min(1040px, 100vw)), e.g. Settings
      when(store) {},         // nav only, optional: false hides the panel's rail/More entry (re-checked on
                              // supervised/connection changes), e.g. store => store.get('supervised')
    };
@@ -171,7 +172,9 @@ new code.
 - **Text on bright fills** (red, green, cyan) is `--accent-fg` (void). Ink on red is only 3.4:1.
 - **Status** is always shown three ways, as colour + icon + word (`ui.statusPill`):
   - LIVE: solid **magenta** with void text and a pulsing icon. On air is magenta (hub CONVENTIONS: "live scene in magenta"; Lucia, 2026-12-16).
-  - PROGRAM: magenta outline on void.
+  - PROGRAM: neutral (ink on void) while not streaming, magenta while on air (the shell sets `body.on-air`;
+    style on-air variants as `.on-air <selector>`). The Program monitor frame and Program scene row follow it.
+  - Connection lost: LIVE/REC turn into dashed "LIVE ?" / "REC ?" pills (`statusPill('unknown', …)`), never a stale count.
   - REC: red (the OBS mark's record dot).
   - Errors and destructive actions: `--danger` red, never magenta.
   - PREVIEW: green.
