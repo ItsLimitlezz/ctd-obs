@@ -35,144 +35,43 @@ const FILTER_EVENTS = [
   'SourceFilterEnableStateChanged', 'SourceFilterSettingsChanged',
 ];
 const PREVIEW_MS = 1000;
-const SETTINGS_DEBOUNCE_MS = 150;
 const NOT_ON_SERVER = 'Not available on a server: this filter needs a GPU or desktop features this server doesn\'t have.';
 const phone = () => matchMedia('(max-width: 720px)').matches;
 
 // ------------------------------------------------------------------ filter kinds
-// obs-websocket gives kind ids only. Names, which list a kind belongs to, and a settings schema for the common
-// ones (obs-websocket has no property list for filters: the form falls back to the settings' own types).
+// What OBS calls each kind and which list it belongs to, for a plugin that doesn't answer GetKinds for filters
+// (obs-websocket gives kind ids only).
 //   section: 'av' (Audio/Video Filters) or 'fx' (Effect Filters); audio: works on sound; video: needs a picture
-const n = (key, label, min, max, step = 1, unit = '') => ({ key, label, type: 'number', min, max, step, unit });
-const b = (key, label) => ({ key, label, type: 'bool' });
-const c = (key, label) => ({ key, label, type: 'color' });
-const s = (key, label) => ({ key, label, type: 'text' });
-const l = (key, label, items) => ({ key, label, type: 'list', items });
-const KEY_COLOR = l('key_color_type', 'Key Color Type', [['green', 'Green'], ['blue', 'Blue'], ['magenta', 'Magenta'], ['custom', 'Custom']]);
-
 export const FILTER_KINDS = {
-  // Audio/Video Filters
-  gain_filter: { name: 'Gain', section: 'av', audio: true, props: [n('db', 'Gain', -30, 30, 0.1, 'dB')] },
-  compressor_filter: {
-    name: 'Compressor', section: 'av', audio: true, props: [
-      n('ratio', 'Ratio', 1, 32, 0.5, ':1'), n('threshold', 'Threshold', -60, 0, 0.1, 'dB'),
-      n('attack_time', 'Attack', 1, 500, 1, 'ms'), n('release_time', 'Release', 1, 1000, 1, 'ms'),
-      n('output_gain', 'Output Gain', -32, 32, 0.1, 'dB'), s('sidechain_source', 'Sidechain/Ducking Source'),
-    ],
-  },
-  limiter_filter: {
-    name: 'Limiter', section: 'av', audio: true,
-    props: [n('threshold', 'Threshold', -60, 0, 0.1, 'dB'), n('release_time', 'Release', 1, 1000, 1, 'ms')],
-  },
-  expander_filter: {
-    name: 'Expander', section: 'av', audio: true, props: [
-      l('presets', 'Presets', [['expander', 'Expander'], ['gate', 'Gate']]), n('ratio', 'Ratio', 1, 20, 0.1, ':1'),
-      n('threshold', 'Threshold', -60, 0, 0.1, 'dB'), n('attack_time', 'Attack', 1, 100, 1, 'ms'),
-      n('release_time', 'Release', 1, 1000, 1, 'ms'), n('output_gain', 'Output Gain', -32, 32, 0.1, 'dB'),
-      l('detector', 'Detection', [['RMS', 'RMS'], ['peak', 'Peak']]),
-    ],
-  },
-  upward_compressor_filter: {
-    name: 'Upward Compressor', section: 'av', audio: true, props: [
-      n('ratio', 'Ratio', 0, 1, 0.01), n('threshold', 'Threshold', -60, 0, 0.1, 'dB'),
-      n('attack_time', 'Attack', 1, 100, 1, 'ms'), n('release_time', 'Release', 1, 1000, 1, 'ms'),
-      n('output_gain', 'Output Gain', -32, 32, 0.1, 'dB'), n('knee_width', 'Knee', 0, 20, 1, 'dB'),
-    ],
-  },
-  noise_gate_filter: {
-    name: 'Noise Gate', section: 'av', audio: true, props: [
-      n('close_threshold', 'Close Threshold', -96, 0, 0.1, 'dB'), n('open_threshold', 'Open Threshold', -96, 0, 0.1, 'dB'),
-      n('attack_time', 'Attack Time', 0, 10000, 1, 'ms'), n('hold_time', 'Hold Time', 0, 10000, 1, 'ms'),
-      n('release_time', 'Release Time', 0, 10000, 1, 'ms'),
-    ],
-  },
-  noise_suppress_filter_v2: {
-    name: 'Noise Suppression', section: 'av', audio: true, props: [
-      l('method', 'Method', [['speex', 'Speex (low CPU, lower quality)'], ['rnnoise', 'RNNoise (good quality, more CPU)'],
-        ['denoiser', 'NVIDIA Noise Removal']]),
-      n('suppress_level', 'Suppression Level', -60, 0, 1, 'dB'),
-    ],
-  },
+  gain_filter: { name: 'Gain', section: 'av', audio: true },
+  compressor_filter: { name: 'Compressor', section: 'av', audio: true },
+  limiter_filter: { name: 'Limiter', section: 'av', audio: true },
+  expander_filter: { name: 'Expander', section: 'av', audio: true },
+  upward_compressor_filter: { name: 'Upward Compressor', section: 'av', audio: true },
+  noise_gate_filter: { name: 'Noise Gate', section: 'av', audio: true },
+  noise_suppress_filter_v2: { name: 'Noise Suppression', section: 'av', audio: true },
   noise_suppress_filter: { name: 'Noise Suppression', section: 'av', audio: true, obsolete: true },
-  invert_polarity_filter: { name: 'Invert Polarity', section: 'av', audio: true, props: [] },
-  basic_eq_filter: {
-    name: '3-Band Equalizer', section: 'av', audio: true,
-    props: [n('low', 'Low', -20, 20, 0.1, 'dB'), n('mid', 'Mid', -20, 20, 0.1, 'dB'), n('high', 'High', -20, 20, 0.1, 'dB')],
-  },
+  invert_polarity_filter: { name: 'Invert Polarity', section: 'av', audio: true },
+  basic_eq_filter: { name: '3-Band Equalizer', section: 'av', audio: true },
   vst_filter: { name: 'VST 2.x Plug-in', section: 'av', audio: true, desktop: true },
   nvidia_audiofx_filter: { name: 'NVIDIA Audio Effects', section: 'av', audio: true, gpu: true },
-  async_delay_filter: { name: 'Video Delay (Async)', section: 'av', video: true, props: [n('delay_ms', 'Delay', 0, 20000, 1, 'ms')] },
-  // Effect Filters
-  color_filter_v2: {
-    name: 'Color Correction', section: 'fx', video: true, props: [
-      n('gamma', 'Gamma', -3, 3, 0.01), n('contrast', 'Contrast', -4, 4, 0.01), n('brightness', 'Brightness', -1, 1, 0.0001),
-      n('saturation', 'Saturation', -1, 5, 0.01), n('hue_shift', 'Hue Shift', -180, 180, 0.01, '°'),
-      n('opacity', 'Opacity', 0, 1, 0.0001), c('color_multiply', 'Color Multiply'), c('color_add', 'Color Add'),
-    ],
-  },
-  color_grade_filter: {
-    name: 'Apply LUT', section: 'fx', video: true,
-    props: [s('image_path', 'Path (on the server)'), n('clut_amount', 'Amount', 0, 1, 0.0001), b('passthrough_alpha', 'Passthrough Alpha')],
-  },
-  mask_filter_v2: {
-    name: 'Image Mask/Blend', section: 'fx', video: true, props: [
-      l('type', 'Type', [['mask_color_filter.effect', 'Alpha Mask (Color Channel)'], ['mask_alpha_filter.effect', 'Alpha Mask (Alpha Channel)'],
-        ['blend_mul_filter.effect', 'Blend (Multiply)'], ['blend_add_filter.effect', 'Blend (Addition)'], ['blend_sub_filter.effect', 'Blend (Subtraction)']]),
-      s('image_path', 'Path (on the server)'), c('color', 'Color'), n('opacity', 'Opacity', 0, 1, 0.0001), b('stretch', 'Stretch Image'),
-    ],
-  },
-  crop_filter: {
-    name: 'Crop/Pad', section: 'fx', video: true, props: [
-      b('relative', 'Relative'), n('left', 'Left', -8192, 8192, 1, 'px'), n('top', 'Top', -8192, 8192, 1, 'px'),
-      n('right', 'Right', -8192, 8192, 1, 'px'), n('bottom', 'Bottom', -8192, 8192, 1, 'px'),
-      n('cx', 'Width', 0, 16384, 1, 'px'), n('cy', 'Height', 0, 16384, 1, 'px'),
-    ],
-  },
-  gpu_delay: { name: 'Render Delay', section: 'fx', video: true, props: [n('delay_ms', 'Delay', 0, 500, 1, 'ms')] },
-  scale_filter: {
-    name: 'Scaling/Aspect Ratio', section: 'fx', video: true, props: [
-      l('sampling', 'Scale Filtering', [['point', 'Point'], ['bilinear', 'Bilinear'], ['bicubic', 'Bicubic'], ['lanczos', 'Lanczos'], ['area', 'Area']]),
-      s('resolution', 'Resolution (e.g. 1280x720)'), b('undistort', 'Undistort center of image'),
-    ],
-  },
-  scroll_filter: {
-    name: 'Scroll', section: 'fx', video: true, props: [
-      n('speed_x', 'Horizontal Speed', -500, 500, 0.1), n('speed_y', 'Vertical Speed', -500, 500, 0.1),
-      b('limit_cx', 'Limit Width'), n('cx', 'Width', 1, 8192, 1, 'px'), b('limit_cy', 'Limit Height'), n('cy', 'Height', 1, 8192, 1, 'px'),
-      b('loop', 'Loop'),
-    ],
-  },
-  sharpness_filter_v2: { name: 'Sharpen', section: 'fx', video: true, props: [n('sharpness', 'Sharpness', 0, 1, 0.0001)] },
-  chroma_key_filter_v2: {
-    name: 'Chroma Key', section: 'fx', video: true, props: [
-      KEY_COLOR, c('key_color', 'Key Color'), n('similarity', 'Similarity', 1, 1000), n('smoothness', 'Smoothness', 1, 1000),
-      n('spill', 'Key Color Spill Reduction', 1, 1000), n('opacity', 'Opacity', 0, 1, 0.0001), n('contrast', 'Contrast', -4, 4, 0.01),
-      n('brightness', 'Brightness', -1, 1, 0.0001), n('gamma', 'Gamma', -1, 1, 0.01),
-    ],
-  },
-  color_key_filter_v2: {
-    name: 'Color Key', section: 'fx', video: true, props: [
-      l('key_color_type', 'Key Color Type', [['green', 'Green'], ['blue', 'Blue'], ['red', 'Red'], ['magenta', 'Magenta'], ['custom', 'Custom']]),
-      c('key_color', 'Key Color'), n('similarity', 'Similarity', 1, 1000), n('smoothness', 'Smoothness', 1, 1000),
-      n('opacity', 'Opacity', 0, 1, 0.0001), n('contrast', 'Contrast', -4, 4, 0.01), n('brightness', 'Brightness', -1, 1, 0.0001),
-      n('gamma', 'Gamma', -1, 1, 0.01),
-    ],
-  },
-  luma_key_filter_v2: {
-    name: 'Luma Key', section: 'fx', video: true, props: [
-      n('luma_max', 'Luma Max', 0, 1, 0.0001), n('luma_max_smooth', 'Luma Max Smooth', 0, 1, 0.0001),
-      n('luma_min', 'Luma Min', 0, 1, 0.0001), n('luma_min_smooth', 'Luma Min Smooth', 0, 1, 0.0001),
-    ],
-  },
-  hdr_tonemap_filter: {
-    name: 'HDR Tone Mapping (Override)', section: 'fx', video: true,
-    props: [l('transform', 'Mode', [[0, 'SDR to HDR'], [1, 'HDR to SDR (Reinhard)'], [2, 'HDR to SDR (Maxrgb)']])],
-  },
+  async_delay_filter: { name: 'Video Delay (Async)', section: 'av', video: true },
+  color_filter_v2: { name: 'Color Correction', section: 'fx', video: true },
+  color_grade_filter: { name: 'Apply LUT', section: 'fx', video: true },
+  mask_filter_v2: { name: 'Image Mask/Blend', section: 'fx', video: true },
+  crop_filter: { name: 'Crop/Pad', section: 'fx', video: true },
+  gpu_delay: { name: 'Render Delay', section: 'fx', video: true },
+  scale_filter: { name: 'Scaling/Aspect Ratio', section: 'fx', video: true },
+  scroll_filter: { name: 'Scroll', section: 'fx', video: true },
+  sharpness_filter_v2: { name: 'Sharpen', section: 'fx', video: true },
+  chroma_key_filter_v2: { name: 'Chroma Key', section: 'fx', video: true },
+  color_key_filter_v2: { name: 'Color Key', section: 'fx', video: true },
+  luma_key_filter_v2: { name: 'Luma Key', section: 'fx', video: true },
+  hdr_tonemap_filter: { name: 'HDR Tone Mapping (Override)', section: 'fx', video: true },
   nv_greenscreen_filter: { name: 'NVIDIA Background Removal', section: 'fx', video: true, gpu: true },
   nvidia_greenscreen_filter: { name: 'NVIDIA Background Removal', section: 'fx', video: true, gpu: true },
   nv_videofx_filter: { name: 'NVIDIA Video Effects', section: 'fx', video: true, gpu: true },
   shader_filter: { name: 'User-defined Shader', section: 'fx', video: true },
-  // deprecated kinds: still listed when a source has one, never offered
   color_filter: { name: 'Color Correction', section: 'fx', video: true, obsolete: true },
   mask_filter: { name: 'Image Mask/Blend', section: 'fx', video: true, obsolete: true },
   sharpness_filter: { name: 'Sharpen', section: 'fx', video: true, obsolete: true },
@@ -196,131 +95,6 @@ export function uniqueName(base, taken) {
   if (!names.has(base)) return base;
   for (let i = 2; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
 }
-
-// OBS colours are 0xAABBGGRR integers
-export const obsColorToHex = (v) => {
-  const x = Number(v) >>> 0;
-  const hex = (n) => n.toString(16).padStart(2, '0');
-  return `#${hex(x & 0xff)}${hex((x >>> 8) & 0xff)}${hex((x >>> 16) & 0xff)}`;
-};
-export const hexToObsColor = (hex, old = 0xff000000) => {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const bl = parseInt(hex.slice(5, 7), 16);
-  return ((((Number(old) >>> 24) & 0xff) << 24) | (bl << 16) | (g << 8) | r) >>> 0;
-};
-
-
-// ------------------------------------------------------------------ the Properties form
-// W6's shared form (js/ui/properties-dialog.js, driven by the plugin's GetPropertiesSchema) once it's on the page.
-// Until it lands, a plain form from the kind table and GetSourceFilterDefaultSettings (obs-websocket 5 has no
-// property list for filters). Delete the fallback once W6's PR is in.
-let sharedForm; // undefined: not tried; null: not there
-async function loadSharedForm() {
-  if (sharedForm !== undefined) return sharedForm;
-  try {
-    const mod = await import('../ui/properties-dialog.js');
-    sharedForm = typeof mod.mountFilterProperties === 'function' ? mod : null;
-  } catch {
-    sharedForm = null;
-  }
-  return sharedForm;
-}
-
-// the properties to show: the kind's schema, then any other setting the filter has (by its value's type)
-export function formProperties(kind, settings, defaults) {
-  const known = kindInfo(kind).props || [];
-  const props = [...known];
-  const seen = new Set(known.map((p) => p.key));
-  const all = { ...defaults, ...settings };
-  for (const [key, v] of Object.entries(all)) {
-    if (seen.has(key)) continue;
-    const label = key.replace(/_/g, ' ').replace(/^\w/, (m) => m.toUpperCase());
-    if (typeof v === 'boolean') props.push(b(key, label));
-    else if (typeof v === 'number') props.push(/colou?r/i.test(key) && Number.isInteger(v) && v > 0xffffff ? c(key, label) : n(key, label));
-    else if (typeof v === 'string') props.push(s(key, label));
-    // objects and arrays (lists of points, nested data) are left to OBS: they can't be edited safely as text
-  }
-  return props;
-}
-
-
-function fallbackForm(host, { properties, settings, defaults, onChange, onButton, maskedKeys = [], t }) {
-  const value = (p) => (settings[p.key] !== undefined ? settings[p.key] : defaults[p.key]);
-  const help = (p, id) => (p.help ? h('p', { class: 'flt-help', id: `${id}-help` }, t(p.help)) : null);
-  const described = (p, id) => (p.help ? `${id}-help` : null);
-  const field = (p) => {
-    const id = `flt-p-${p.key}`;
-    const v = value(p);
-    const disabled = !!p.disabled;
-    let control;
-    if (p.type === 'group') {
-      return h('fieldset', { class: 'flt-group', disabled },
-        h('legend', {}, t(p.label)), ...p.props.map(field));
-    }
-    if (p.type === 'info') return h('p', { class: 'flt-info' }, t(p.label));
-    if (p.type === 'unsupported') {
-      return h('div', { class: 'flt-field' }, h('span', { class: 'flt-label' }, t(p.label)),
-        h('p', { class: 'flt-help' }, t('This setting is edited in CTD OBS on a desktop. It stays as it is.')));
-    }
-    if (p.type === 'button') {
-      return h('div', { class: 'flt-field' }, h('button', { type: 'button', id, class: 'flt-btn', disabled, 'aria-describedby': described(p, id),
-        onclick: () => onButton && onButton(p.key) }, t(p.label)), help(p, id));
-    }
-    if (p.type === 'bool') {
-      control = h('input', { id, type: 'checkbox', checked: !!v, disabled, 'aria-describedby': described(p, id), onchange: (e) => onChange(p.key, e.target.checked) });
-      return h('div', { class: 'flt-field' }, h('div', { class: 'flt-check' }, control, h('label', { for: id }, t(p.label))), help(p, id));
-    }
-    const label = h('label', { for: id }, t(p.label), p.unit ? h('span', { class: 'flt-unit' }, ` (${p.unit})`) : null);
-    if (p.type === 'number') {
-      const num = h('input', { id, type: 'number', class: 'flt-input num', step: String(p.step ?? 'any'), value: v ?? '', disabled,
-        'aria-describedby': described(p, id),
-        ...(p.min !== undefined ? { min: String(p.min) } : {}), ...(p.max !== undefined ? { max: String(p.max) } : {}) });
-      let range = null;
-      if (p.min !== undefined && p.max !== undefined && p.slider !== false) {
-        range = h('input', { type: 'range', min: String(p.min), max: String(p.max), step: String(p.step ?? 1), value: v ?? p.min, disabled,
-          'aria-label': t(p.label), tabindex: '-1' });
-        range.addEventListener('input', () => {
-          num.value = range.value;
-          onChange(p.key, Number(range.value));
-        });
-      }
-      num.addEventListener('input', () => {
-        if (num.value === '' || Number.isNaN(Number(num.value))) return;
-        if (range) range.value = num.value;
-        onChange(p.key, Number(num.value));
-      });
-      return h('div', { class: 'flt-field' }, label, h('div', { class: 'flt-num' }, range, num), help(p, id));
-    }
-    if (p.type === 'color') {
-      control = h('input', { id, type: 'color', class: 'flt-color', value: obsColorToHex(v ?? 0xffffffff), disabled, 'aria-describedby': described(p, id),
-        oninput: (e) => onChange(p.key, hexToObsColor(e.target.value, value(p) ?? 0xff000000)) });
-      return h('div', { class: 'flt-field' }, label, control, help(p, id));
-    }
-    if (p.type === 'list') {
-      control = h('select', { id, class: 'flt-input', disabled, 'aria-describedby': described(p, id), onchange: (e) => {
-        const item = p.items.find(([val]) => String(val) === e.target.value);
-        onChange(p.key, item ? item[0] : e.target.value);
-      } }, p.items.map(([val, text, off]) => h('option', { value: String(val), selected: String(val) === String(v), disabled: !!off }, t(text))));
-      return h('div', { class: 'flt-field' }, label, control, help(p, id));
-    }
-    // text and paths; a masked key (a secret) is never put in the page: empty, with "set" shown, and sent only if typed
-    const masked = maskedKeys.includes(p.key);
-    if (p.multiline) control = h('textarea', { id, class: 'flt-input', rows: '4', disabled, spellcheck: false, 'aria-describedby': described(p, id) }, v ?? '');
-    else {
-      control = h('input', { id, type: masked || p.password ? 'password' : 'text', class: 'flt-input', disabled, spellcheck: false,
-        autocomplete: 'off', value: masked ? '' : v ?? '', placeholder: masked ? t('Set (hidden)') : '', 'aria-describedby': described(p, id) });
-    }
-    control.addEventListener('change', () => {
-      if (masked && !control.value) return;
-      onChange(p.key, control.value);
-    });
-    return h('div', { class: 'flt-field' }, label, control, help(p, id));
-  };
-  const rows = properties.map(field);
-  host.replaceChildren(...(rows.length ? rows : [h('p', { class: 'flt-dim' }, t('This filter has no settings.'))]));
-}
-
 
 // ------------------------------------------------------------------ the clipboard (filters copied, to paste)
 const CLIP_KEY = 'filters.clipboard';
@@ -513,7 +287,6 @@ class FiltersWindow {
     this.hasVideo = true; // until a screenshot says otherwise
     this.hasAudio = false;
     this.offs = [];
-    this.pending = new Map(); // filterName -> { timer, data } (fallback form only)
     this.t = (text, vars) => tr(ctx, text, vars);
   }
 
@@ -541,14 +314,6 @@ class FiltersWindow {
     this.modal.el.classList.add('flt');
     this.modal.el.dataset.source = this.sourceName;
     this.modal.el.addEventListener('keydown', (e) => this.onKey(e));
-    // Esc in a menu over this window closes the menu, not the window (the shell's Esc handler runs first)
-    this.menuEsc = (e) => {
-      if (e.key !== 'Escape' || !document.activeElement?.closest?.('.menu')) return;
-      e.stopPropagation();
-      e.preventDefault();
-      ui.closeMenu();
-    };
-    window.addEventListener('keydown', this.menuEsc, true);
     this.listen();
     this.updatePasteButton();
     const caps = await sourceCaps(this.obs, this.sourceName, this.sourceType);
@@ -594,11 +359,9 @@ class FiltersWindow {
         if (!mine(d)) return;
         if (type === 'SourceFilterNameChanged' && d.oldFilterName === this.selected) this.selected = d.filterName;
         if (type === 'SourceFilterSettingsChanged') {
-          // the form keeps itself current (W6); the fallback follows unless it's being typed in
-          if (this.pending.has(d.filterName)) return;
+          // W6's form keeps itself current; keep the settings for Copy
           const f = this.filters.find((x) => x.filterName === d.filterName);
           if (f) f.filterSettings = d.filterSettings || f.filterSettings;
-          if (!this.form && d.filterName === this.selected && !this.detail.contains(document.activeElement)) this.renderDetail();
           return;
         }
         clearTimeout(this.reloadTimer);
@@ -631,9 +394,7 @@ class FiltersWindow {
   teardown() {
     this.closed = true;
     this.settleForm();
-    this.flushSettings();
     for (const off of this.offs.splice(0)) off && off();
-    window.removeEventListener('keydown', this.menuEsc, true);
     clearInterval(this.timer);
     clearTimeout(this.reloadTimer);
     if (current === this) current = null;
@@ -844,28 +605,18 @@ class FiltersWindow {
       return;
     }
     host.replaceChildren(ui.skeleton({ lines: 3 }));
-    const mount = typeof this.ctx.ui?.mountFilterProperties === 'function' ? this.ctx.ui.mountFilterProperties
-      : (await loadSharedForm())?.mountFilterProperties;
-    if (this.closed || f.filterName !== this.selected || !host.isConnected) return;
-    if (mount) {
-      try {
-        this.form = await mount(host, this.ctx, this.sourceName, f.filterName);
-        if (this.closed || f.filterName !== this.selected) this.settleForm();
-        return;
-      } catch {
-        this.form = null; // W6's form said why in the pane; fall through to the plain form
-      }
+    // the Properties: W6's form (driven by the plugin's GetPropertiesSchema), saved as you go
+    const mount = this.ctx.ui && this.ctx.ui.mountFilterProperties;
+    if (typeof mount !== 'function') {
+      host.replaceChildren(ui.empty({ icon: 'info', title: t('Properties aren\'t available'), text: t('This page has no Properties form.') }));
+      return;
     }
-    const defaults = await this.defaultsFor(f.filterKind);
-    if (this.closed || f.filterName !== this.selected || !host.isConnected) return;
-    const settings = f.filterSettings || {};
-    fallbackForm(host, {
-      properties: formProperties(f.filterKind, settings, defaults), settings, defaults, t,
-      onChange: (key, value) => {
-        f.filterSettings = { ...f.filterSettings, [key]: value };
-        this.queueSettings(f.filterName, { [key]: value });
-      },
-    });
+    try {
+      this.form = await mount(host, this.ctx, this.sourceName, f.filterName);
+      if (this.closed || f.filterName !== this.selected) this.settleForm();
+    } catch {
+      this.form = null; // the form says why in the pane
+    }
   }
 
   settleForm() {
@@ -873,19 +624,6 @@ class FiltersWindow {
     this.form = null;
     if (!form) return;
     Promise.resolve(form.settle && form.settle()).catch(() => {}).finally(() => form.destroy && form.destroy());
-  }
-
-  async defaultsFor(kind) {
-    this.defaultCache = this.defaultCache || new Map();
-    if (this.defaultCache.has(kind)) return this.defaultCache.get(kind);
-    let d = {};
-    try {
-      d = (await this.obs.call('GetSourceFilterDefaultSettings', { filterKind: kind })).defaultFilterSettings || {};
-    } catch {
-      // an unknown kind: just its own settings
-    }
-    this.defaultCache.set(kind, d);
-    return d;
   }
 
   updatePasteButton() {
@@ -916,7 +654,6 @@ class FiltersWindow {
         return;
       }
     }
-    this.flushSettings();
     this.selected = name;
     this.renderLists();
     this.renderDetail();
@@ -1028,8 +765,7 @@ class FiltersWindow {
       const taken = v !== f.filterName && this.filters.some((x) => x.filterName === v);
       if (commit && v && v !== f.filterName && !taken) {
         stop();
-        this.flushSettings();
-        try {
+            try {
           await this.call('SetSourceFilterName', { sourceName: this.sourceName, filterName: f.filterName, newFilterName: v }, t('Rename'));
           if (this.selected === f.filterName) this.selected = v;
         } catch {
@@ -1069,7 +805,6 @@ class FiltersWindow {
       text: t('Remove “{filter}” from “{source}”? Its settings are lost.', { filter: f.filterName, source: this.sourceName }),
     });
     if (!ok || this.closed) return;
-    this.pending.delete(f.filterName);
     if (this.detailFor === f.filterName) this.settleForm();
     try {
       await this.call('RemoveSourceFilter', { sourceName: this.sourceName, filterName: f.filterName }, t('Remove'));
@@ -1118,60 +853,32 @@ class FiltersWindow {
     this.focusRow(f.filterName);
   }
 
-  queueSettings(filterName, data) {
-    const p = this.pending.get(filterName) || { data: {} };
-    Object.assign(p.data, data);
-    clearTimeout(p.timer);
-    p.timer = setTimeout(() => this.sendSettings(filterName), SETTINGS_DEBOUNCE_MS);
-    this.pending.set(filterName, p);
-  }
-
-  async sendSettings(filterName) {
-    const p = this.pending.get(filterName);
-    if (!p) return;
-    clearTimeout(p.timer);
-    this.pending.delete(filterName);
-    try {
-      await this.obs.call('SetSourceFilterSettings', { sourceName: this.sourceName, filterName, filterSettings: p.data, overlay: true });
-    } catch (err) {
-      ui.toast(`${this.t('Filter properties')}: ${err.message}`, 'error');
-    }
-  }
-
-  flushSettings() {
-    for (const name of [...this.pending.keys()]) this.sendSettings(name);
-  }
-
   async defaults(f) {
     const t = this.t;
     const ok = await ui.confirm({ title: t('Reset to defaults?'), confirmLabel: t('Reset to defaults'),
       text: t('Put every property of “{name}” back to its default.', { name: f.filterName }) });
     if (!ok || this.closed) return;
-    if (this.form && this.detailFor === f.filterName && this.form.resetDefaults) {
-      await ui.attempt(() => this.form.resetDefaults(), t('Defaults'));
-      return;
-    }
-    this.pending.delete(f.filterName);
-    const d = await this.defaultsFor(f.filterKind);
-    try {
-      await this.call('SetSourceFilterSettings', { sourceName: this.sourceName, filterName: f.filterName, filterSettings: d, overlay: false }, t('Defaults'));
-    } catch {
-      return;
-    }
-    f.filterSettings = { ...d };
-    this.renderDetail();
+    if (this.form && this.detailFor === f.filterName && this.form.resetDefaults) await ui.attempt(() => this.form.resetDefaults(), t('Defaults'));
   }
 
-  copy(f) {
-    setClip(this.ctx, [{ filterName: f.filterName, filterKind: f.filterKind, filterEnabled: f.filterEnabled, filterSettings: { ...f.filterSettings } }]);
+  // what OBS has now (the form saves as you go: settle it first)
+  async settled() {
+    if (this.form && this.form.settle) await this.form.settle().catch(() => {});
+  }
+
+  async copy(f) {
+    await this.settled();
+    const now = await this.obs.call('GetSourceFilter', { sourceName: this.sourceName, filterName: f.filterName }).catch(() => f);
+    setClip(this.ctx, [{ filterName: f.filterName, filterKind: f.filterKind, filterEnabled: now.filterEnabled ?? f.filterEnabled,
+      filterSettings: { ...(now.filterSettings || f.filterSettings) } }]);
     this.updatePasteButton();
     ui.toast(this.t('Copied “{name}”', { name: f.filterName }), 'ok');
   }
 
-  copyAll() {
+  async copyAll() {
     if (!this.filters.length) return;
-    setClip(this.ctx, this.filters.map((f) => ({ filterName: f.filterName, filterKind: f.filterKind, filterEnabled: f.filterEnabled,
-      filterSettings: { ...f.filterSettings } })));
+    await this.settled();
+    await copyFilters(this.ctx, { sourceName: this.sourceName });
     this.updatePasteButton();
     ui.toast(this.t('Copied {what} from {name}', { what: plural(this.ctx, this.filters.length), name: this.sourceName }), 'ok');
   }
@@ -1179,7 +886,6 @@ class FiltersWindow {
   // what was copied, onto this source: new names where taken; a kind this source can't have is skipped
   async paste() {
     if (!getClip(this.ctx).length) return { added: 0, skipped: [] };
-    this.flushSettings();
     const r = await pasteCore(this.ctx, {
       sourceName: this.sourceName, sourceType: this.sourceType, hasAudio: this.hasAudio, hasVideo: this.hasVideo || this.sectionsShown().fx, isAsync: this.isAsync,
       taken: this.filters.map((f) => f.filterName), kinds: this.kinds,
