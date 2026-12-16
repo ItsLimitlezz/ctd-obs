@@ -112,10 +112,10 @@ export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cance
   });
 }
 
-export function drawer({ title, mount, side = 'right', onclose, id, beforeClose }) {
+export function drawer({ title, mount, side = 'right', onclose, id, beforeClose, size }) {
   const titleId = `drawer-title-${++n}`;
   const body = h('div', { class: 'drawer-body' });
-  const box = h('aside', { class: ['drawer', `drawer-${side}`], id },
+  const box = h('aside', { class: ['drawer', `drawer-${side}`, size === 'wide' && 'drawer-wide'], id },
     h('div', { class: 'drawer-head' }, h('h2', { id: titleId, class: 'drawer-title' }, title),
       h('button', { type: 'button', class: 'btn btn-icon btn-ghost drawer-close', 'aria-label': 'Close', 'data-tip': 'Close (Esc)',
         onclick: () => layer.request(false) }, icon('close'))),
