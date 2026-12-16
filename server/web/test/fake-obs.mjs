@@ -10,7 +10,24 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
-export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
+// an obs-websocket SceneItemTransform; width/height are the scaled, cropped size, like OBS reports
+const WRITABLE_TRANSFORM = [
+  'positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
+  'boundsWidth', 'boundsHeight', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'cropToBounds',
+];
+export function makeTransform(o = {}) {
+  const t = {
+    positionX: 0, positionY: 0, rotation: 0, scaleX: 1, scaleY: 1, alignment: 5, boundsType: 'OBS_BOUNDS_NONE',
+    boundsAlignment: 0, boundsWidth: 1, boundsHeight: 1, cropLeft: 0, cropTop: 0, cropRight: 0, cropBottom: 0,
+    cropToBounds: false, sourceWidth: 1920, sourceHeight: 1080, ...o,
+  };
+  t.width = (t.sourceWidth - t.cropLeft - t.cropRight) * Math.abs(t.scaleX);
+  t.height = (t.sourceHeight - t.cropTop - t.cropBottom) * Math.abs(t.scaleY);
+  return t;
+}
+
+// auth: false is obs-websocket with authentication off (what the page sees through the supervised-mode server)
+export function createFakeObs({ password = 'test-pass', auth = true, w1 = false } = {}) {
   const st = {
     studio: false,
     program: 'Camera 1',
@@ -19,10 +36,15 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     scenes: ['Camera 1', 'Camera 2', 'Wide <img src=x onerror=window.__xss=1>'],
     items: {
       'Camera 1': [
-        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 },
-        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1 },
+        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
+          sceneItemTransform: makeTransform() },
+        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1,
+          sceneItemTransform: makeTransform({ positionX: 100, positionY: 800, sourceWidth: 800, sourceHeight: 160 }) },
       ],
-      'Camera 2': [{ sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 }],
+      'Camera 2': [
+        { sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
+          sceneItemTransform: makeTransform() },
+      ],
     },
     inputs: [
       { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
@@ -39,15 +61,26 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     relay: {
       link: 'disconnected', message: '', server: '', pairingPending: false, pairingCode: '', approveUrl: '',
       profileId: '', profileLocked: false, eventsLive: false, profiles: [],
+      managed: false, // Relay Pro Max: Relay Pro manages the link; changing requests are refused
     },
-    sync: { pending: true },
+    canvas: { width: 1920, height: 1080 },
+    transformSets: 0,
+    sync: { pending: true, nudgeMs: 0 },
+    // fake values only: no real addresses, codes or tokens
+    feeds: [
+      { sourceName: 'CTD cam A', state: 'LIVE', width: 1920, height: 1080, fps: 29.97, decoder: 'videotoolbox',
+        latencyMs: 120, timecode: '10:00:00:00', timecodeLocked: true },
+      { sourceName: 'CTD cam B', state: 'NO SIGNAL', width: 0, height: 0, fps: 0, decoder: '' },
+    ],
+    vertical: true, // a vertical canvas exists
+    verticalStream: null, // null: never ran since OBS started; else 'live' | 'reconnecting' | 'stopped'
+    verticalBytes: 0,
   };
   // lane W1 (Scenes, Sources, Transform): groups, transforms, filters, overrides
   st.groups = {};
   st.overrides = {};
   st.filters = { 'CTD cam A': [{ filterName: 'Color Correction', filterKind: 'color_filter_v2', filterEnabled: true, filterIndex: 0, filterSettings: { gamma: 0.1 } }] };
   st.settings = { 'Lower third': { file: '/media/lower-third.png' }, 'CTD cam A': { feed: 'cam-a' } };
-  st.video = { baseWidth: 1920, baseHeight: 1080, outputWidth: 1280, outputHeight: 720, fpsNumerator: 30, fpsDenominator: 1 };
   st.caps = { sceneOrder: true, groups: true, scaleFilter: true };
   st.nextItemId = 100;
   if (w1) {
@@ -62,20 +95,11 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
   const kindOf = (name) => (st.inputs.find((i) => i.inputName === name) || {}).inputKind || null;
   const isSceneName = (name) => st.scenes.includes(name);
   const fullItem = (it, index) => {
-    const [w, hgt] = SIZES[it.sourceName] || [1920, 1080];
-    if (!it.t) {
-      it.t = {
-        positionX: it.sourceName === 'Lower third' ? 0 : 0, positionY: it.sourceName === 'Lower third' ? 880 : 0,
-        rotation: 0, scaleX: 1, scaleY: 1, alignment: 5, boundsType: 'OBS_BOUNDS_NONE', boundsAlignment: 0,
-        boundsWidth: 0, boundsHeight: 0, cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, cropToBounds: false,
-      };
-      if (it.sourceName === 'Logo') Object.assign(it.t, { positionX: 1460, positionY: 40 });
+    if (!it.sceneItemTransform) {
+      const [w, hgt] = SIZES[it.sourceName] || [1920, 1080];
+      it.sceneItemTransform = makeTransform({ sourceWidth: w, sourceHeight: hgt, ...(it.sourceName === 'Logo' ? { positionX: 1460, positionY: 40 } : {}) });
     }
-    const t = it.t;
-    const transform = {
-      ...t, sourceWidth: w, sourceHeight: hgt,
-      width: (w - t.cropLeft - t.cropRight) * t.scaleX, height: (hgt - t.cropTop - t.cropBottom) * t.scaleY,
-    };
+    const transform = { ...it.sceneItemTransform };
     return {
       sceneItemId: it.sceneItemId, sceneItemIndex: index, sourceName: it.sourceName, sourceUuid: `src-${it.sourceName}`,
       sourceType: it.isGroup || isSceneName(it.sourceName) ? 'OBS_SOURCE_TYPE_SCENE' : 'OBS_SOURCE_TYPE_INPUT',
@@ -116,6 +140,7 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
   };
 
   const calls = [];
+  const started = Date.now();
   const batches = [];
   const clients = new Set();
   const wss = new WebSocketServer({ noServer: true, handleProtocols: () => 'obswebsocket.json' });
@@ -131,7 +156,14 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
+  const sceneItem = (d) => {
+    const item = findItem(d.sceneName, d.sceneItemId); // scenes and groups (lane W1)
+    fullItem(item, 0);
+    return item;
+  };
 
+  const relayChanged = () => {}; // the plugin sends no relay event: the page polls GetRelayStatus (#76)
+  const MANAGED = { ok: false, error: 'managed by Relay Pro' };
   const vendor = {
     GetWebCapabilities: () => ({ ...st.caps }),
     SetSceneOrder: (d) => {
@@ -176,40 +208,48 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     },
     GetRelayStatus: () => st.relay,
     SetRelayServer: (d) => {
+      if (st.relay.managed) return MANAGED;
       if (!d.server) return { ok: false, error: 'server is missing' };
-      Object.assign(st.relay, { server: d.server, link: 'disconnected', pairingPending: false });
+      Object.assign(st.relay, { server: d.server, link: 'disconnected', pairingPending: false, pairingCode: '', approveUrl: '' });
+      relayChanged();
       return { ok: true };
     },
     StartRelayPairing: () => {
+      if (st.relay.managed) return MANAGED;
       if (!st.relay.server) return { ok: false, error: "set CTD Relay's address first" };
+      // a re-pair keeps the old token (still connected) until the new code is approved
       Object.assign(st.relay, {
-        link: 'pairing', pairingPending: true, pairingCode: 'K7Q2-9XMA', approveUrl: 'https://relay.example.invalid/approve',
+        link: st.relay.link === 'connected' ? 'connected' : 'pairing', pairingPending: true, pairingCode: 'K7Q2-9XMA', approveUrl: 'https://relay.example.invalid/approve',
       });
+      relayChanged();
       return { ok: true };
     },
     DisconnectRelay: () => {
-      Object.assign(st.relay, { link: 'disconnected', pairingPending: false, profiles: [], profileId: '' });
+      if (st.relay.managed) return MANAGED;
+      Object.assign(st.relay, { link: 'disconnected', pairingPending: false, pairingCode: '', approveUrl: '', profiles: [],
+        profileId: '', message: '' });
+      relayChanged();
       return { ok: true };
     },
     SetRelayProfile: (d) => {
+      if (st.relay.managed) return MANAGED;
       if (!st.relay.profiles.some((p) => p.id === d.profileId)) return { ok: false, error: 'no such profile' };
       st.relay.profileId = d.profileId;
+      relayChanged();
       return { ok: true };
     },
-    GetFeeds: () => ({
-      feeds: [
-        { sourceName: 'CTD cam A', state: 'LIVE', width: 1920, height: 1080, fps: 29.97, decoder: 'videotoolbox' },
-        { sourceName: 'CTD cam B', state: 'NO SIGNAL', width: 0, height: 0, fps: 0, decoder: '' },
-      ],
-    }),
+    GetFeeds: () => ({ feeds: st.feeds.map((f) => ({ ...f })) }),
     ReconnectFeed: () => ({ ok: true }),
     GetSyncGroups: () => ({
       groups: [{
-        name: 'stage', autoSync: false, live: false,
+        name: 'stage', mode: 'align', autoSync: false, live: st.streaming, pending: st.sync.pending ? 1 : 0,
         members: [
-          { sourceName: 'CTD cam A', kind: 'timecode', state: 'locked', timecode: '10:00:00:00', delayMs: 0, reference: true },
-          { sourceName: 'Mic', kind: 'local', state: 'locked', delayMs: 120, nudgeMs: 0,
-            ...(st.sync.pending ? { pendingDelayMs: 140 } : {}) },
+          { sourceName: 'CTD cam A', kind: 'timecode', state: 'locked', timecode: '10:00:00:00', delayMs: 0, reference: true,
+            reason: '' },
+          { sourceName: 'CTD cam B', kind: 'timecode', state: 'freewheel', lost: true, timecode: '', delayMs: 182,
+            reference: false, reason: 'feed-offline' },
+          { sourceName: 'Mic', kind: 'local', state: 'locked', delayMs: 120, nudgeMs: st.sync.nudgeMs, reason: 'local',
+            atLimit: Math.abs(st.sync.nudgeMs) >= 5000, ...(st.sync.pending ? { pendingDelayMs: 140 } : {}) },
         ],
       }],
     }),
@@ -217,11 +257,20 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       st.sync.pending = false;
       return { ok: true };
     },
-    NudgeSyncSource: () => ({ ok: true }),
+    NudgeSyncSource: (d) => {
+      if (typeof d.nudgeMs !== 'number' || Math.abs(d.nudgeMs) > 5000) return { ok: false, error: 'nudgeMs is -5000 to 5000' };
+      st.sync.nudgeMs = d.nudgeMs;
+      return { ok: true };
+    },
     GetProgramScenes: () => ({
       scenes: [
-        { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [] },
-        { canvas: 'vertical', scene: 'Vertical Cam', sceneUuid: 'vuuid-0', scenes: [] },
+        { canvas: 'landscape', scene: st.program, sceneUuid: 'uuid-0', scenes: [], streaming: st.streaming,
+          outputs: st.streaming ? [{ output: 'main', state: 'live', kind: 'stream' }] : [] },
+        ...(st.vertical ? [{
+          canvas: 'vertical', scene: 'Vertical Cam', sceneUuid: 'vuuid-0', scenes: [],
+          streaming: st.verticalStream === 'live' || st.verticalStream === 'reconnecting',
+          outputs: st.verticalStream ? [{ output: 'vertical_canvas_stream', state: st.verticalStream, kind: 'stream' }] : [],
+        }] : []),
       ],
     }),
   };
@@ -230,6 +279,15 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     GetVersion: () => ({ obsVersion: '33.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1 }),
     GetStats: () => ({ cpuUsage: 12.5, memoryUsage: 812, activeFps: 30, renderSkippedFrames: 0, outputSkippedFrames: 0 }),
     GetStudioModeEnabled: () => ({ studioModeEnabled: st.studio }),
+    GetVideoSettings: () => ({
+      baseWidth: st.canvas.width, baseHeight: st.canvas.height, outputWidth: st.canvas.width, outputHeight: st.canvas.height,
+      fpsNumerator: 30, fpsDenominator: 1,
+    }),
+    GetCurrentProgramScene: () => ({ currentProgramSceneName: st.program, sceneName: st.program }),
+    GetCurrentPreviewScene: () => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
+      return { currentPreviewSceneName: st.preview, sceneName: st.preview };
+    },
     SetStudioModeEnabled: (d) => {
       st.studio = d.studioModeEnabled;
       st.preview = st.program;
@@ -262,7 +320,6 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       if (!st.groups[d.sceneName]) throw [600, 'No group by that name'];
       return { sceneItems: st.groups[d.sceneName].map(fullItem) };
     },
-    GetVideoSettings: () => ({ ...st.video }),
     CreateScene: (d) => {
       nameFree(d.sceneName);
       st.scenes.push(d.sceneName);
@@ -363,7 +420,7 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       const it = findItem(d.sceneName, d.sceneItemId);
       const dest = d.destinationSceneName || d.sceneName;
       if (it.isGroup && dest !== d.sceneName) throw [604, 'Groups cannot be duplicated to another scene'];
-      const copy = addItem(dest, it.sourceName, { enabled: it.sceneItemEnabled, more: { t: { ...(it.t || {}) }, isGroup: it.isGroup } });
+      const copy = addItem(dest, it.sourceName, { enabled: it.sceneItemEnabled, more: { sceneItemTransform: { ...fullItem(it, 0).sceneItemTransform }, isGroup: it.isGroup } });
       return { sceneItemId: copy.sceneItemId };
     },
     SetSceneItemIndex: (d) => {
@@ -372,22 +429,6 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       list.splice(list.indexOf(it), 1);
       list.splice(Math.max(0, Math.min(list.length, d.sceneItemIndex)), 0, it);
       reindexed(d.sceneName);
-    },
-    GetSceneItemTransform: (d) => {
-      const list = itemsOf(d.sceneName);
-      const it = findItem(d.sceneName, d.sceneItemId);
-      return { sceneItemTransform: fullItem(it, list.indexOf(it)).sceneItemTransform };
-    },
-    SetSceneItemTransform: (d) => {
-      const it = findItem(d.sceneName, d.sceneItemId);
-      const list = itemsOf(d.sceneName);
-      fullItem(it, 0);
-      for (const [k, v] of Object.entries(d.sceneItemTransform || {})) {
-        if (['width', 'height', 'sourceWidth', 'sourceHeight'].includes(k)) continue;
-        if (!(k in it.t)) throw [400, `Unknown transform field ${k}`];
-        it.t[k] = v;
-      }
-      emit('SceneItemTransformChanged', { sceneName: d.sceneName, sceneItemId: it.sceneItemId, sceneItemTransform: fullItem(it, list.indexOf(it)).sceneItemTransform });
     },
     GetSceneItemBlendMode: (d) => ({ sceneItemBlendMode: findItem(d.sceneName, d.sceneItemId).blend || 'OBS_BLEND_NORMAL' }),
     SetSceneItemBlendMode: (d) => {
@@ -409,6 +450,21 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       item.sceneItemEnabled = d.sceneItemEnabled;
       emit('SceneItemEnableStateChanged', d);
     },
+    GetSceneItemTransform: (d) => ({ sceneItemTransform: { ...sceneItem(d).sceneItemTransform } }),
+    SetSceneItemTransform: (d) => {
+      const item = sceneItem(d);
+      const t = d.sceneItemTransform || {};
+      for (const k of Object.keys(t)) {
+        if (!WRITABLE_TRANSFORM.includes(k)) throw [400, `${k} is not settable`];
+      }
+      if (t.boundsWidth !== undefined && t.boundsWidth < 1) throw [402, 'boundsWidth below 1'];
+      if (t.boundsHeight !== undefined && t.boundsHeight < 1) throw [402, 'boundsHeight below 1'];
+      item.sceneItemTransform = makeTransform({ ...item.sceneItemTransform, ...t });
+      st.transformSets++;
+      emit('SceneItemTransformChanged', {
+        sceneName: d.sceneName, sceneItemId: d.sceneItemId, sceneItemTransform: { ...item.sceneItemTransform },
+      });
+    },
     SetSceneItemLocked: (d) => {
       const item = findItem(d.sceneName, d.sceneItemId);
       item.sceneItemLocked = d.sceneItemLocked;
@@ -426,10 +482,32 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
       st.duration = d.transitionDuration;
     },
     GetSourceScreenshot: () => ({ imageData: JPEG }),
-    GetStreamStatus: () => ({
-      outputActive: st.streaming, outputTimecode: '00:00:05.000', outputBytes: 1000, outputSkippedFrames: 0,
-      outputTotalFrames: 150,
+    GetStreamStatus: () => {
+      // about 6 Mb/s since the fake started, whoever asks and how often
+      if (st.streaming) st.streamBytes = Math.round(((Date.now() - started) / 1000) * 750000);
+      return {
+        outputActive: st.streaming, outputReconnecting: false, outputTimecode: '00:00:05.000',
+        outputBytes: st.streaming ? st.streamBytes : 1000, outputSkippedFrames: st.streaming ? 3 : 0,
+        outputTotalFrames: st.streaming ? 1500 : 150,
+      };
+    },
+    GetOutputList: () => ({
+      outputs: [
+        { outputName: 'simple_stream', outputKind: 'rtmp_output', outputActive: st.streaming },
+        ...(st.verticalStream ? [{ outputName: 'vertical_canvas_stream', outputKind: 'rtmp_output',
+          outputActive: st.verticalStream === 'live' }] : []),
+      ],
     }),
+    GetOutputStatus: (d) => {
+      if (d.outputName === 'simple_stream') return handlers.GetStreamStatus();
+      if (d.outputName !== 'vertical_canvas_stream' || !st.verticalStream) throw [600, 'No output was found'];
+      const active = st.verticalStream !== 'stopped';
+      if (active) st.verticalBytes = Math.round(((Date.now() - started) / 1000) * 400000); // about 3.2 Mb/s
+      return {
+        outputActive: active, outputReconnecting: st.verticalStream === 'reconnecting', outputTimecode: '00:00:05.000',
+        outputBytes: st.verticalBytes, outputSkippedFrames: active ? 30 : 0, outputTotalFrames: active ? 1500 : 0,
+      };
+    },
     StartStream: () => {
       st.streaming = true;
       emit('StreamStateChanged', { outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED' });
@@ -494,12 +572,12 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     const salt = randomBytes(16).toString('base64');
     const challenge = randomBytes(16).toString('base64');
     let identified = false;
-    ws.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.5.4', rpcVersion: 1, authentication: { challenge, salt } } }));
+    ws.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.5.4', rpcVersion: 1, ...(auth ? { authentication: { challenge, salt } } : {}) } }));
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.op === 1) {
         const expected = b64sha(b64sha(password + salt) + challenge);
-        if (msg.d.authentication !== expected) return ws.close(4009, 'Authentication failed.');
+        if (auth && msg.d.authentication !== expected) return ws.close(4009, 'Authentication failed.');
         identified = true;
         clients.add(ws);
         ws.send(JSON.stringify({ op: 2, d: { negotiatedRpcVersion: 1 } }));
@@ -547,8 +625,32 @@ export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
     approvePairing() {
       Object.assign(st.relay, {
         link: 'connected', pairingPending: false, pairingCode: '', approveUrl: '', message: 'Connected',
-        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live' }, { id: 'p2', name: 'Rehearsal', status: '' }],
+        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live', live: true }, { id: 'p2', name: 'Rehearsal', status: '' }],
       });
+      relayChanged();
+    },
+    // Relay Pro Max: the server linked OBS to its own Relay (no pairing on the page)
+    linkSupervised() {
+      Object.assign(st.relay, {
+        managed: true, profileId: 'p1',
+        link: 'connected', server: 'relay.internal.invalid', message: 'Connected', pairingPending: false,
+        pairingCode: '', approveUrl: '',
+        profiles: [{ id: 'p1', name: 'Sunday service', status: 'live', live: true }, { id: 'p2', name: 'Rehearsal', status: '' }],
+      });
+      relayChanged();
+    },
+    // a CTD source's state changes (FeedStateChanged)
+    setFeedState(sourceName, state) {
+      const f = st.feeds.find((x) => x.sourceName === sourceName);
+      const previous = f.state;
+      f.state = state;
+      vendorEvent('FeedStateChanged', { sourceName, path: sourceName, serverId: 'srv-fake', state, previous });
+    },
+    // Aitum Vertical's stream goes live, reconnects or stops (OutputStateChanged, canvas vertical)
+    setVerticalStream(state) {
+      const previous = st.verticalStream || 'stopped';
+      st.verticalStream = state;
+      vendorEvent('OutputStateChanged', { output: 'vertical_canvas_stream', canvas: 'vertical', state, previous });
     },
     meters() {
       emit('InputVolumeMeters', { inputs: [{ inputName: 'Mic', inputLevelsMul: [[0.3, 0.5, 0.5], [0.3, 0.4, 0.4]] }] });

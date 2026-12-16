@@ -66,7 +66,7 @@ export async function w1Tests(browser, { check, until, sleep, serve, webRoot, cr
   await page.click(mi('Duplicate…'));
   await prompt('Camera 1 copy');
   check(await until(() => items('Camera 1 copy').length === 2), 'W1 scenes: duplicate copies the sources as references');
-  check(item('Camera 1 copy', 'Lower third') && item('Camera 1 copy', 'Lower third').t.positionY === 880, 'W1 scenes: duplicate keeps transforms');
+  check(item('Camera 1 copy', 'Lower third') && item('Camera 1 copy', 'Lower third').sceneItemTransform.positionY === item('Camera 1', 'Lower third').sceneItemTransform.positionY, 'W1 scenes: duplicate keeps transforms');
   check(await until(async () => (await page.textContent('#toast')).includes('group')), 'W1 scenes: duplicate says the group was left out');
 
   await sceneMenu('Camera 1');
@@ -195,15 +195,22 @@ export async function w1Tests(browser, { check, until, sleep, serve, webRoot, cr
   await page.click(mi('Lanczos'));
   check(await until(() => item('Camera 1', 'Lower third').scaleFilter === 'lanczos'), 'W1 sources: scale filtering (CTD plugin)');
 
+  // Transform ▸ comes from W9's transform.js (same actions as the Transform panel)
+  await sourceMenu('Lower third');
+  await page.click(mi('Transform ▸'));
+  await page.waitForSelector('.menu .menu-item:has-text("Edit transform…")');
+  check(true, 'W1 sources: Transform ▸ submenu from W9');
+  await page.keyboard.press('Escape');
+
   // copy with transform → paste into another scene
-  item('Camera 1', 'CTD cam A').t.positionX = 321;
+  item('Camera 1', 'CTD cam A').sceneItemTransform.positionX = 321;
   await sourceMenu('CTD cam A');
   await page.click(mi('Copy'));
   await page.click(scene('Camera 2'));
   check(await until(async () => (await page.$(src('CTD cam B'))) !== null), 'W1 sources: follow the Program scene');
   await sourceMenu('CTD cam B');
   await page.click(mi('Paste (Reference)'));
-  check(await until(() => !!item('Camera 2', 'CTD cam A') && item('Camera 2', 'CTD cam A').t.positionX === 321), 'W1 sources: Paste (Reference) keeps the transform');
+  check(await until(() => !!item('Camera 2', 'CTD cam A') && item('Camera 2', 'CTD cam A').sceneItemTransform.positionX === 321), 'W1 sources: Paste (Reference) keeps the transform');
   await sourceMenu('CTD cam B');
   await page.click(mi('Paste (Duplicate)'));
   check(await until(() => !!item('Camera 2', 'CTD cam A 2')), 'W1 sources: Paste (Duplicate) makes a new source');
