@@ -8,12 +8,13 @@ const level = (v, warn, bad) => (v >= bad ? 'bad' : v >= warn ? 'warn' : 'ok');
 export const panel = {
   id: 'stats',
   title: 'Stats',
-  icon: 'stats',
+  icon: 'cpu',
+  area: 'nav',
+  order: 60,
   mount(el, ctx) {
     ensureCss();
     const { obs } = ctx;
-    const own = owner(obs);
-    this._own = own;
+    const own = owner(ctx);
     const prev = new Map(); // output -> { bytes, at }
 
     const rows = new Map();
@@ -85,8 +86,5 @@ export const panel = {
       updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
     }
     own.every(2000, tick);
-  },
-  unmount() {
-    this._own?.stop();
   },
 };

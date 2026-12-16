@@ -95,63 +95,30 @@ export function saveSetting(name, value) {
   }
 }
 
+// ctx.ui does the toasts and the "run a request, show a failure" wrapper
 export function toast(ctx, text, bad = false) {
-  const ui = ctx && ctx.ui;
-  if (ui && typeof ui.toast === 'function') {
-    ui.toast(text, bad ? { kind: 'error' } : undefined);
-    return;
-  }
-  let box = document.getElementById('w7-toast');
-  if (!box) {
-    box = h('div', { id: 'w7-toast', class: 'w7 w7-toast', role: 'status' });
-    document.body.append(box);
-  }
-  box.textContent = text;
-  box.classList.toggle('bad', bad);
-  box.hidden = false;
-  clearTimeout(box._t);
-  box._t = setTimeout(() => (box.hidden = true), 4000);
+  ctx.ui.toast(text, bad ? 'error' : 'ok');
 }
-
-// runs a request; a failure becomes a toast, never an unhandled rejection
 export async function attempt(ctx, fn, what) {
-  try {
-    return await fn();
-  } catch (err) {
-    toast(ctx, `${what}: ${err.message}`, true);
-    return undefined;
-  }
+  return ctx.ui.attempt(fn, what);
 }
 
-// go to another panel (Settings): the shell's own way when it has one
-export function openPanel(ctx, id) {
-  const ui = ctx && ctx.ui;
-  for (const name of ['openPanel', 'showPanel', 'navigate', 'open']) {
-    if (ui && typeof ui[name] === 'function') return ui[name](id);
-  }
-  document.dispatchEvent(new CustomEvent('ctd:open-panel', { detail: { id } }));
-  return undefined;
-}
-
-// Subscriptions and timers a panel owns; stop() releases all of them.
-export function owner(obs) {
-  const offs = [];
-  const timers = [];
+// Subscriptions a panel owns. ctx.obs.on / ctx.obs.every are undone by the shell when the panel unmounts and
+// survive reconnects; `stopped` lets a panel give up on its own (an old server without a request it needs).
+export function owner(ctx) {
   let stopped = false;
   return {
     get stopped() {
       return stopped;
     },
     on(type, fn) {
-      const listener = (e) => fn(e.detail);
-      obs.addEventListener(type, listener);
-      offs.push(() => obs.removeEventListener(type, listener));
+      ctx.obs.on(type, (d) => !stopped && fn(d || {}));
     },
-    // fn now and every `ms`, but not while the tab is hidden and never two at once
+    // fn now, then every `ms` while connected and visible; never two at once
     every(ms, fn) {
       let busy = false;
       const run = async () => {
-        if (stopped || busy || document.hidden) return;
+        if (stopped || busy) return;
         busy = true;
         try {
           await fn();
@@ -161,99 +128,64 @@ export function owner(obs) {
           busy = false;
         }
       };
-      timers.push(setInterval(run, ms));
-      run();
+      ctx.obs.onConnect(run);
+      ctx.obs.every(ms, run);
       return run;
-    },
-    timeout(fn, ms) {
-      const id = setTimeout(() => !stopped && fn(), ms);
-      timers.push(id);
-      return id;
     },
     stop() {
       stopped = true;
-      offs.forEach((f) => f());
-      timers.forEach((id) => {
-        clearInterval(id);
-        clearTimeout(id);
-      });
     },
   };
 }
 
-// ------------------------------------------------------------------ confirmation
+// ------------------------------------------------------------------ going live (shared by the top bar and Controls)
 
-// Resolves true when confirmed. mode:
-//   'simple'  a Cancel button and a confirm button
-//   'hold'    hold the red button for 1.5 s (Space/Enter held does the same), or type the word: a stray tap can't do it
-export const HOLD_MS = 1500;
-export function confirmDialog({ title, body, confirmLabel, danger = false, mode = 'simple', word = 'STOP', holdMs = HOLD_MS }) {
-  return new Promise((resolve) => {
-    const dialog = h('dialog', { class: 'w7 w7-dialog', 'aria-labelledby': 'w7-dlg-title' });
-    let done = false;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(holdTimer);
-      dialog.close();
-      dialog.remove();
-      resolve(value);
-    };
-    let holdTimer;
-    const cancel = h('button', { type: 'button', class: 'w7-btn', 'data-act': 'cancel', onclick: () => finish(false) }, 'Cancel');
-    const children = [h('h2', { id: 'w7-dlg-title' }, title), body ? h('p', {}, body) : null];
-    let go;
-    if (mode === 'hold') {
-      const bar = h('span', { class: 'w7-hold-bar', 'aria-hidden': 'true' });
-      go = h('button', { type: 'button', class: 'w7-btn danger w7-hold', 'data-act': 'hold' }, bar, h('span', { class: 'w7-hold-label' }, `Hold to ${confirmLabel.toLowerCase()}`));
-      const start = () => {
-        if (done) return;
-        go.classList.add('holding');
-        bar.style.transitionDuration = `${holdMs}ms`;
-        clearTimeout(holdTimer);
-        holdTimer = setTimeout(() => finish(true), holdMs);
-      };
-      const stop = () => {
-        go.classList.remove('holding');
-        clearTimeout(holdTimer);
-      };
-      go.addEventListener('pointerdown', (e) => {
-        go.setPointerCapture?.(e.pointerId);
-        start();
-      });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) go.addEventListener(ev, stop);
-      go.addEventListener('keydown', (e) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-          e.preventDefault();
-          start();
-        }
-      });
-      go.addEventListener('keyup', stop);
-      go.addEventListener('contextmenu', (e) => e.preventDefault());
-      const typed = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, 'aria-label': `Type ${word} to confirm`, placeholder: word });
-      const typedGo = h('button', { type: 'button', class: 'w7-btn danger', disabled: true, 'data-act': 'typed' }, confirmLabel);
-      typed.addEventListener('input', () => (typedGo.disabled = typed.value.trim().toUpperCase() !== word));
-      typed.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !typedGo.disabled) finish(true);
-      });
-      typedGo.addEventListener('click', () => finish(true));
-      children.push(
-        h('div', { class: 'w7-dlg-row' }, go),
-        h('p', { class: 'w7-dim' }, `Or type ${word} and press ${confirmLabel}.`),
-        h('div', { class: 'w7-dlg-row' }, typed, typedGo),
-        h('div', { class: 'w7-dlg-row end' }, cancel),
-      );
+let busy = false;
+export async function toggleStream(ctx) {
+  if (busy) return;
+  busy = true;
+  try {
+    const { obs, ui, store, t } = ctx;
+    const live = (store.get('stream') || {}).active;
+    let ok;
+    if (live) {
+      ok = await ui.confirm({ title: t('Stop streaming?'), text: t('Viewers lose the stream until you go live again.'),
+        confirmLabel: t('Stop streaming'), danger: true, hold: true, word: 'STOP' });
     } else {
-      go = h('button', { type: 'button', class: `w7-btn ${danger ? 'danger' : 'primary'}`, 'data-act': 'confirm', onclick: () => finish(true) }, confirmLabel);
-      children.push(h('div', { class: 'w7-dlg-row end' }, cancel, go));
+      const name = await serviceName(obs);
+      ok = await ui.confirm({ title: t('Go live?'),
+        text: name ? t('Start streaming Program on {service} now.', { service: name }) : t('Start streaming Program to your stream service now.'),
+        confirmLabel: t('Go live') });
     }
-    dialog.append(...children.filter(Boolean));
-    dialog.addEventListener('cancel', (e) => {
-      e.preventDefault();
-      finish(false);
-    });
-    document.body.append(dialog);
-    dialog.showModal();
-    cancel.focus(); // a stray Enter lands on Cancel
-  });
+    if (!ok) return;
+    await ui.attempt(() => obs.call(live ? 'StopStream' : 'StartStream'), live ? t('Stop streaming') : t('Start streaming'));
+  } finally {
+    busy = false;
+  }
+}
+
+export async function toggleRecord(ctx) {
+  if (busy) return;
+  busy = true;
+  try {
+    const { obs, ui, store, t } = ctx;
+    const on = (store.get('record') || {}).active;
+    if (on && !(await ui.confirm({ title: t('Stop recording?'), text: t('The recording file is closed.'), confirmLabel: t('Stop recording'), danger: true }))) return;
+    const r = await ui.attempt(() => obs.call(on ? 'StopRecord' : 'StartRecord'), on ? t('Stop recording') : t('Start recording'));
+    if (on && r && r.outputPath) ui.toast(t('Recording saved: {file}', { file: r.outputPath.split(/[\\/]/).pop() }), 'ok');
+  } finally {
+    busy = false;
+  }
+}
+
+// the service's name ("Twitch"), never the server address or the key
+export async function serviceName(obs) {
+  try {
+    const r = await obs.call('GetStreamServiceSettings');
+    const name = String((r.streamServiceSettings || {}).service || '').trim();
+    if (name && !/[/:@]/.test(name)) return name;
+    return r.streamServiceType === 'rtmp_custom' ? 'your custom server' : '';
+  } catch {
+    return '';
+  }
 }

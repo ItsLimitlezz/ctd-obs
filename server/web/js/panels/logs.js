@@ -11,11 +11,12 @@ export const panel = {
   id: 'logs',
   title: 'Logs',
   icon: 'logs',
+  area: 'nav',
+  order: 70,
   mount(el, ctx) {
     ensureCss();
     const { obs } = ctx;
-    const own = owner(obs);
-    this._own = own;
+    const own = owner(ctx);
     const s = { lines: [], offset: null, follow: savedSetting('logFollow', true), tail: savedSetting('logTail', 500), query: '' };
 
     const search = h('input', { type: 'search', 'aria-label': 'Search the log', placeholder: 'Search', 'data-role': 'search', oninput: () => { s.query = search.value; draw(); } });
@@ -122,8 +123,5 @@ export const panel = {
     }
 
     reload().then(() => own.every(2000, more));
-  },
-  unmount() {
-    this._own?.stop();
   },
 };

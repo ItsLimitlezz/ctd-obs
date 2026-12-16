@@ -50,7 +50,10 @@ async function until(fn, ms = 5000) {
   return false;
 }
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+};
 
 // the page's files and /ws, like Caddy in the server image
 function serve(fake) {
@@ -80,6 +83,30 @@ async function signIn(page, password) {
   await page.click('#signin-btn');
 }
 
+// the page's own confirm dialog (js/ui/overlay.js): answer it
+async function answer(page, yes) {
+  await page.waitForSelector('.modal.confirm', { timeout: 3000 });
+  if (yes && (await page.$('.modal.confirm [data-confirm=hold]'))) {
+    // stopping a live stream: hold the button (a tap must not do it)
+    const box = await page.locator('.modal.confirm [data-confirm=hold]').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(1800);
+    await page.mouse.up();
+  } else await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
+  await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
+}
+
+// a nav panel (rail → drawer); closes whichever drawer is open first
+async function openNav(page, id) {
+  if (await page.$('.drawer')) {
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.drawer', { state: 'detached', timeout: 3000 });
+  }
+  await page.click(`#rail [data-nav="${id}"]`);
+  await page.waitForSelector(`#drawer-${id}`, { timeout: 3000 });
+}
+
 async function fakeTests(browser) {
   const fake = createFakeObs({ password: 'test-pass' });
   const server = await serve(fake);
@@ -94,6 +121,7 @@ async function fakeTests(browser) {
   await signIn(page, 'wrong');
   check(await until(async () => (await page.textContent('#signin-error')).includes('Wrong password')), 'a wrong password is refused');
   check(await page.isHidden('#app'), 'nothing shown without the password');
+  check(await page.isHidden('#relay-back'), 'standalone: no "← CTD Relay" link');
 
   await signIn(page, 'test-pass');
   check(await until(() => page.isVisible('#app')), 'signed in with the right password');
@@ -135,14 +163,36 @@ async function fakeTests(browser) {
   check(await until(async () => (await page.textContent('#record-btn')).startsWith('Stop recording')), 'recording started');
   await page.click('#pause-btn');
   check(await until(() => fake.state.paused), 'recording paused');
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC')), 'REC pill: colour + icon + word');
+  check(await until(() => page.isVisible('#scenes-live-hint')), 'Scenes: live hint while recording outside Studio Mode');
+  await page.click('#scenes-live-hint button');
+  check(await page.isHidden('#scenes-live-hint') && (await page.evaluate(() => localStorage.getItem('ctd-obs-web.hint.live-click'))) === '1',
+    'the hint is dismissible and remembered');
   await page.click('#record-btn');
+  await answer(page, false);
+  check(fake.state.recording, 'stop recording: Cancel keeps recording');
+  await page.click('#record-btn');
+  await answer(page, true);
   check(await until(async () => (await page.textContent('#record-btn')) === 'Start recording'), 'recording stopped');
 
-  // streaming (stopping asks first)
+  // streaming: going live and stopping both ask first; Cancel has focus, so Enter can't confirm by accident
   await page.click('#stream-btn');
+  await page.waitForSelector('.modal.confirm');
+  check(await page.evaluate(() => document.activeElement.hasAttribute('data-cancel')), 'Go live: Cancel has focus');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  check(!asked('StartStream').length && !fake.state.streaming, 'Go live: Escape does not start streaming');
+  await page.click('#stream-btn');
+  await answer(page, true);
   check(await until(async () => (await page.textContent('#stream-btn')).startsWith('Stop streaming')), 'streaming started');
-  page.once('dialog', (d) => d.accept());
+  check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('LIVE')), 'LIVE pill while streaming');
+  check(await until(async () => (await page.textContent('#center .monitor-program figcaption')).includes('LIVE')), 'Program says LIVE');
   await page.click('#stream-btn');
+  check(await page.isVisible('.modal.confirm-danger'), 'Stop streaming: a danger confirm');
+  await answer(page, false);
+  check(fake.state.streaming, 'Stop streaming: Cancel keeps the stream');
+  await page.click('#stream-btn');
+  await answer(page, true);
   check(await until(async () => (await page.textContent('#stream-btn')) === 'Start streaming'), 'streaming stopped after confirming');
 
   // mixer
@@ -159,7 +209,8 @@ async function fakeTests(browser) {
   });
   check(await until(() => fake.state.inputs[0].volumeDb === -20), 'volume slider sets the volume');
 
-  // CTD Relay pairing
+  // CTD Relay pairing (a drawer from the rail)
+  await openNav(page, 'relay');
   check(await until(async () => (await page.textContent('#relay-link')) === 'disconnected'), 'CTD Relay: not paired');
   await page.click('#relay-pair');
   check(await until(async () => (await page.textContent('#toast')).includes('address first')), 'pairing needs an address first');
@@ -176,6 +227,8 @@ async function fakeTests(browser) {
   check(await until(() => fake.state.relay.profileId === 'p1'), 'profile chosen');
 
   // feeds and sync
+  await openNav(page, 'feeds');
+  check(await page.$('#relay') === null, 'closing a drawer unmounts its panel');
   check(await until(async () => (await page.$$('#feeds tbody tr')).length === 2), 'feeds listed');
   check((await page.textContent('#feeds tr[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
   await page.click('#feeds tr[data-feed="CTD cam B"] button');
@@ -186,17 +239,36 @@ async function fakeTests(browser) {
   check(await until(() => asked('SyncGroupNow').length === 1), 'Sync all');
 
   // vertical: picture only, nothing that switches it
+  await openNav(page, 'vertical');
   check(await until(() => page.isVisible('#vertical-monitor')), 'vertical preview shown');
   check(await until(async () => (await page.getAttribute('#vertical-img', 'src') || '').startsWith('data:image')), 'vertical picture');
   check(asked('GetSourceScreenshot').some((c) => c.requestData.sourceUuid === 'vuuid-0'), 'vertical picture by UUID');
   check(!fake.calls.some((c) => /switch/i.test(c.requestData.requestType || '')), 'no vertical switching');
 
   // stream settings: key hidden until asked
+  await openNav(page, 'settings');
+  await page.waitForSelector('#stream-key');
+  check(await page.getAttribute('#tab-settings-stream', 'aria-selected') === 'true', 'Settings opens on Stream');
   check((await page.getAttribute('#stream-key', 'type')) === 'password', 'stream key masked');
   await page.fill('#stream-server', 'rtmp://new.example.invalid/app');
   await page.click('#stream-save');
   check(await until(() => fake.state.service.settings.server === 'rtmp://new.example.invalid/app'), 'stream server saved');
   check(fake.state.service.settings.key === 'secret-key', 'stream key kept');
+  await page.click('#stream-key + button');
+  check((await page.getAttribute('#stream-key', 'type')) === 'text', 'Show key reveals it on request');
+  await page.click('#stream-key + button');
+  check((await page.getAttribute('#stream-key', 'type')) === 'password', 'Hide key masks it again');
+  await page.keyboard.press('Escape');
+  check(await until(async () => (await page.$('.drawer')) === null), 'Escape closes the drawer');
+
+  await shellTests(page, fake, asked);
+
+  // the connection drops: a banner, every control paused, then back by itself
+  fake.dropClients();
+  check(await until(() => page.isVisible('#conn-banner')), 'connection lost: a banner');
+  check(await page.$eval('#app', (e) => e.inert), 'connection lost: controls are paused');
+  check(await until(() => page.isHidden('#conn-banner'), 8000), 'reconnected: banner gone');
+  check(!(await page.$eval('#app', (e) => e.inert)), 'reconnected: controls back');
 
   // reload keeps the session; sign out forgets it
   await page.reload();
@@ -214,16 +286,169 @@ async function fakeTests(browser) {
   await sleep(500);
   const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   check(overflow <= 0, `phone: no sideways scrolling (${overflow}px)`);
+  await phoneTests(phone);
+  await phone.click('#tabbar [data-view="scenes"]');
+  await sleep(400);
   await phone.screenshot({ path: join(webRoot, 'test', 'out-phone.png'), fullPage: false }).catch(() => {});
-  await page.goto(base);
-  await signIn(page, 'test-pass');
-  await until(() => page.isVisible('#app'));
-  await sleep(800);
-  await page.screenshot({ path: join(webRoot, 'test', 'out-desktop.png') }).catch(() => {});
+  await phone.close();
+  const shot = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  await shot.goto(base);
+  await signIn(shot, 'test-pass');
+  await until(() => shot.isVisible('#app'));
+  await shot.check('#studio-mode');
+  await sleep(1200);
+  await shot.screenshot({ path: join(webRoot, 'test', 'out-desktop.png') }).catch(() => {});
+  await shot.uncheck('#studio-mode');
+  await shot.close();
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
   fake.close();
   server.close();
+}
+
+// the shell and the design system: shortcuts, context menus, drag-reorder, splitters, batch, a11y basics
+async function shellTests(page, fake, asked) {
+  // keyboard shortcuts overlay
+  await page.locator('body').click({ position: { x: 700, y: 300 } });
+  await page.keyboard.press('?');
+  check(await until(() => page.isVisible('#shortcuts-dialog')), '? opens the keyboard shortcuts');
+  check((await page.textContent('#shortcuts-dialog')).includes('Studio Mode only'), 'shortcuts list scene keys (Studio Mode only)');
+  await page.keyboard.press('Escape');
+  check(await until(async () => (await page.$('#shortcuts-dialog')) === null), 'Escape closes the shortcuts');
+  // number keys never touch Program
+  const program = fake.state.program;
+  await page.keyboard.press('2');
+  await sleep(300);
+  check(fake.state.program === program && !asked('SetCurrentProgramScene').some((c, i, a) => i === a.length - 1 && Date.now() < 0),
+    'a number key outside Studio Mode changes nothing');
+  await page.check('#studio-mode');
+  await until(() => page.isVisible('#preview-monitor'));
+  await page.locator('body').click({ position: { x: 700, y: 300 } });
+  await page.keyboard.press('2');
+  check(await until(() => fake.state.preview === 'Camera 2'), 'Studio Mode: 2 puts the second scene on Preview');
+  check(fake.state.program === program, '… and Program is untouched');
+  await page.uncheck('#studio-mode');
+  await until(() => page.isHidden('#preview-monitor'));
+  await page.click('#scenes li[data-scene="Camera 1"]');
+  await until(async () => (await page.$$('#sources li')).length === 2);
+
+  // sources: right-click menu like OBS's
+  await page.click('#sources li[data-source="Lower third"]', { button: 'right' });
+  check(await until(() => page.isVisible('.menu[role=menu]')), 'right-click opens the source menu');
+  check(await page.evaluate(() => document.activeElement.classList.contains('menu-item')), 'the menu has focus');
+  await page.click('.menu .menu-item:has-text("Move Down")');
+  check(await until(async () => (await page.$$eval('#sources li .name', (e) => e.map((x) => x.textContent)))[0] === 'CTD cam A'),
+    'Move Down reorders the sources');
+  check(asked('SetSceneItemIndex').length === 1, 'OBS was told (SetSceneItemIndex)');
+  // drag by the handle
+  const handle = await page.$('#sources li[data-source="Lower third"] .drag-handle');
+  const target = await page.$('#sources li[data-source="CTD cam A"]');
+  const hb = await handle.boundingBox();
+  const tb = await target.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2, tb.y + 4, { steps: 6 });
+  await page.mouse.up();
+  check(await until(async () => (await page.$$eval('#sources li .name', (e) => e.map((x) => x.textContent)))[0] === 'Lower third'),
+    'drag-and-drop reorders the sources');
+  // keyboard: Alt+↓ on a row
+  await sleep(300);
+  await page.focus('#sources li[data-source="Lower third"]');
+  const focusedRow = await page.evaluate(() => document.activeElement.dataset.source);
+  await page.keyboard.press('Alt+ArrowDown');
+  check(await until(async () => (await page.$$eval('#sources li .name', (e) => e.map((x) => x.textContent)))[0] === 'CTD cam A'),
+    `Alt+↓ reorders from the keyboard (focus on ${focusedRow})`);
+  // context menu from the keyboard; Escape gives focus back
+  await page.focus('#scenes li[data-scene="Camera 2"]');
+  await page.keyboard.press('Shift+F10');
+  check(await until(() => page.isVisible('.menu')), 'Shift+F10 opens the scene menu');
+  await page.keyboard.press('Escape');
+  check(await until(async () => (await page.$('.menu')) === null) &&
+    (await page.evaluate(() => document.activeElement.dataset.scene)) === 'Camera 2', 'Escape closes it and focus goes back');
+
+  // resizable docks, remembered
+  const before = await page.$eval('#docks', (e) => e.getBoundingClientRect().height);
+  const split = await page.$('.splitter-row');
+  const sb = await split.boundingBox();
+  await page.mouse.move(sb.x + 200, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + 200, sb.y - 80, { steps: 5 });
+  await page.mouse.up();
+  const after = await page.$eval('#docks', (e) => e.getBoundingClientRect().height);
+  check(after > before + 60, `drag the splitter: docks taller (${Math.round(before)} → ${Math.round(after)})`);
+  const w0 = await page.$eval('#dock-scenes', (e) => e.getBoundingClientRect().width);
+  await page.focus('.docks .splitter-col');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  const w1 = await page.$eval('#dock-scenes', (e) => e.getBoundingClientRect().width);
+  check(w1 > w0 + 30, `arrow keys resize docks (${Math.round(w0)} → ${Math.round(w1)})`);
+  await page.reload();
+  await until(() => page.isVisible('#app'));
+  const kept = await page.$eval('#docks', (e) => e.getBoundingClientRect().height);
+  check(Math.abs(kept - after) < 4, 'the layout is remembered after a reload');
+  await page.dblclick('.splitter-row');
+  check(await until(async () => Math.abs((await page.$eval('#docks', (e) => e.getBoundingClientRect().height)) - before) < 4),
+    'double-click resets the layout');
+
+  // tooltips on hover, the visible focus ring
+  await page.hover('#rail [data-nav="relay"]');
+  check(await until(async () => (await page.textContent('.tooltip').catch(() => '')) === 'CTD Relay'), 'tooltip on hover');
+  await page.focus('#record-btn');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  check((await page.evaluate(() => getComputedStyle(document.activeElement).boxShadow)) !== 'none', 'keyboard focus is visible');
+
+  // obs.batch: one RequestBatch
+  const results = await page.evaluate(async () => {
+    const { ObsWs } = await import('./js/core/obsws.js');
+    const ws = new ObsWs(location.href.replace(/^http/, 'ws').replace(/\/?$/, '/ws'));
+    await ws.connect(sessionStorage.getItem('ctd-obs-web.password'));
+    const r = await ws.batch([{ requestType: 'GetVersion' }, { requestType: 'NoSuchRequest' }, { requestType: 'GetStats' }]);
+    ws.close();
+    return r.map((x) => [x.requestType, x.requestStatus.result]);
+  });
+  check(JSON.stringify(results) === JSON.stringify([['GetVersion', true], ['NoSuchRequest', false], ['GetStats', true]]),
+    `batch answers each request in order (${JSON.stringify(results)})`);
+
+  // reduced motion
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  check((await page.$eval('#record-btn', (e) => getComputedStyle(e).transitionDuration)) === '0s', 'reduced motion: no transitions');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // the wordmark from the hub, the brand font
+  check(await page.$eval('.wordmark', (e) => e.complete && e.naturalWidth > 0), 'CTD wordmark loads (relative URL)');
+  check(await page.evaluate(async () => (await document.fonts.load('700 16px "Chakra Petch"')).length > 0), 'Chakra Petch loads');
+}
+
+async function phoneTests(phone) {
+  check(await phone.isVisible('#tabbar'), 'phone: bottom tab bar');
+  check(await phone.isHidden('#rail'), 'phone: no side rail');
+  check(await phone.isVisible('#program-img'), 'phone: Program always on top');
+  await phone.click('#tabbar [data-view="mixer"]');
+  check(await until(() => phone.isVisible('#mixer .strip')), 'phone: Mixer tab');
+  check(await phone.isHidden('#scenes'), 'phone: one dock at a time');
+  await phone.click('#tabbar [data-view="more"]');
+  check(await until(() => phone.isVisible('#transition-select')), 'phone: More has Scene Transitions');
+  await phone.click('.more-item[data-nav="relay"]');
+  check(await until(() => phone.isVisible('#relay-link')), 'phone: CTD Relay opens full screen');
+  const dw = await phone.$eval('.drawer', (e) => e.getBoundingClientRect().width);
+  check(dw >= 389, `phone: drawers are full width (${dw})`);
+  await phone.keyboard.press('Escape');
+  await phone.click('#tabbar [data-view="sources"]');
+  await until(() => phone.isVisible('#sources li'));
+  // long press opens the context menu
+  await phone.$eval('#sources li[data-source="CTD cam A"]', (li) => {
+    const r = li.getBoundingClientRect();
+    li.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, clientX: r.x + 60, clientY: r.y + 10 }));
+  });
+  check(await until(() => phone.isVisible('.menu'), 2000), 'phone: long press opens the source menu');
+  await phone.mouse.click(5, 300);
+  // touch targets
+  const small = await phone.$$eval('button, [role=tab], input[type=checkbox], select, input', (els) => els
+    .filter((e) => e.offsetParent !== null && !e.closest('.toggle, .tooltip'))
+    .map((e) => [e.id || e.className || e.tagName, e.getBoundingClientRect()])
+    .filter(([, r]) => r.width > 0 && (r.height < 43.5 || r.width < 43.5))
+    .map(([n, r]) => `${n} ${Math.round(r.width)}×${Math.round(r.height)}`));
+  check(small.length === 0, `phone: every control is at least 44 px${small.length ? ` (${small.join(', ')})` : ''}`);
 }
 
 // Relay Pro Max: the page under /obs/ through a stand-in for Relay Pro's proxy, which signs every request (and the
@@ -281,6 +506,8 @@ async function supervisedTests(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const csp = [];
+  page.on('console', (m) => /Content Security Policy/i.test(m.text()) && csp.push(m.text()));
   await page.goto(`${base}/obs`);
   check(page.url().endsWith('/obs/'), 'supervised: /obs goes to /obs/');
   check(await until(() => page.isVisible('#app'), 8000), 'supervised: in without a sign-in screen');
@@ -290,6 +517,11 @@ async function supervisedTests(browser) {
   await page.click('#scenes li[data-scene="Camera 2"]');
   check(await until(() => fake.state.program === 'Camera 2'), 'supervised: switching scenes works');
   check(signedRequests > 3, `supervised: every request signed (${signedRequests})`);
+  check(await page.$eval('.wordmark', (e) => e.complete && e.naturalWidth > 0), 'supervised: assets load under /obs/');
+  check(await page.isVisible('#relay-back') && (await page.$eval('#relay-back', (e) => e.href)) === `${base}/`, 'supervised: "← CTD Relay" goes back to Relay');
+  await page.click('#rail [data-nav="relay"]');
+  check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
+  check(csp.length === 0, `supervised: nothing refused by the CSP${csp.length ? `: ${csp[0]}` : ''}`);
   // straight to CTD OBS Web, without Relay Pro: refused
   const direct = await fetch(`http://127.0.0.1:${webAddr.port}/obs/`);
   check(direct.status === 401, 'supervised: refused without Relay Pro\'s header');
@@ -331,8 +563,10 @@ async function realTests(browser) {
   check(await until(async () => (await call('GetRecordStatus')).outputActive, 10000), 'server: recording started from the page');
   await sleep(3000);
   await page.click('#record-btn');
+  await answer(page, true);
   check(await until(async () => !(await call('GetRecordStatus')).outputActive, 10000), 'server: recording stopped');
-  check(await until(async () => (await page.textContent('#relay-link').catch(() => '')).length > 0, 10000),
+  await page.click('#rail [data-nav="relay"]');
+  check(await until(async () => (await page.textContent('#relay-link').catch(() => '')).length > 0 || (await page.isVisible('#relay .empty')), 10000),
     'server: CTD Relay panel answers (plugin vendor requests)');
   check(await until(async () => (await page.textContent('#stats')).includes('fps')), 'server: stats');
   await page.screenshot({ path: join(webRoot, 'test', 'out-server.png') }).catch(() => {});

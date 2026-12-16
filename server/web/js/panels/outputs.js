@@ -12,12 +12,13 @@ function stateOf(o, st) {
 export const panel = {
   id: 'outputs',
   title: 'Outputs',
-  icon: 'outputs',
+  icon: 'signal',
+  area: 'nav',
+  order: 65,
   mount(el, ctx) {
     ensureCss();
     const { obs } = ctx;
-    const own = owner(obs);
-    this._own = own;
+    const own = owner(ctx);
     const ctdList = h('ul', { class: 'w7-outputs', 'data-role': 'ctd-outputs' });
     const otherList = h('ul', { class: 'w7-outputs', 'data-role': 'other-outputs' });
     const otherBox = h('details', { class: 'w7-more' }, h('summary', {}, 'Other outputs'), otherList);
@@ -49,8 +50,5 @@ export const panel = {
     }
     for (const ev of ['StreamStateChanged', 'RecordStateChanged', 'ReplayBufferStateChanged', 'VirtualcamStateChanged']) own.on(ev, () => load().catch(() => {}));
     own.every(2000, load);
-  },
-  unmount() {
-    this._own?.stop();
   },
 };

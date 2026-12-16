@@ -1,7 +1,7 @@
 // Scene Transitions dock: the transition list, duration, Quick Transitions and the T-bar (OBS "Scene Transitions").
 // Adding, removing and renaming a transition are not in obs-websocket 5; they are CTD vendor requests
 // (CreateTransition, RemoveTransition, RenameTransition), shown only when the server lists them in GetCtdCapabilities.
-import { h, ensureCss, owner, attempt, confirmDialog, savedSetting, saveSetting } from './_w7.js';
+import { h, ensureCss, owner, attempt, savedSetting, saveSetting } from './_w7.js';
 
 const DEFAULT_QUICK = [
   { name: 'Cut', transition: 'Cut', duration: 0 },
@@ -11,12 +11,15 @@ const DEFAULT_QUICK = [
 export const panel = {
   id: 'transitions',
   title: 'Scene Transitions',
-  icon: 'transitions',
+  icon: 'transition',
+  shortTitle: 'Transitions',
+  area: 'dock',
+  order: 40,
+  grow: 0.8,
   mount(el, ctx) {
     ensureCss();
     const { obs } = ctx;
-    const own = owner(obs);
-    this._own = own;
+    const own = owner(ctx);
     const s = {
       list: [],
       current: '',
@@ -29,8 +32,8 @@ export const panel = {
     };
     const canEdit = () => s.caps.has('CreateTransition') && s.caps.has('RemoveTransition') && s.caps.has('RenameTransition');
 
-    const select = h('select', { 'aria-label': 'Transition', 'data-role': 'transition-select', onchange: () => setCurrent(select.value) });
-    const durInput = h('input', { type: 'number', min: 0, max: 20000, step: 50, 'aria-label': 'Duration (ms)', 'data-role': 'duration', inputmode: 'numeric' });
+    const select = h('select', { id: 'transition-select', class: 'select', 'aria-label': 'Transition', 'data-role': 'transition-select', onchange: () => setCurrent(select.value) });
+    const durInput = h('input', { id: 'transition-duration', class: 'input', type: 'number', min: 0, max: 20000, step: 50, 'aria-label': 'Duration (ms)', 'data-role': 'duration', inputmode: 'numeric' });
     durInput.addEventListener('change', () => setDuration(Number(durInput.value)));
     const durRow = h('label', { class: 'w7-field' }, h('span', { class: 'w7-lbl' }, 'Duration'), durInput, h('span', { class: 'w7-dim' }, 'ms'));
 
@@ -93,8 +96,8 @@ export const panel = {
       bAdd.hidden = !canEdit();
       bRename.hidden = !canEdit();
       bRemove.hidden = !canEdit();
-      // Properties arrive with W6's properties form; until it is in the shell the button isn't shown
-      bProps.hidden = !(cur && cur.transitionConfigurable && ctx.ui && ctx.ui.propertiesForm && typeof ctx.ui.propertiesForm.open === 'function');
+      // the form is W6's (ctx.ui.propertiesForm); until it lands it says properties are coming soon
+      bProps.hidden = !(cur && cur.transitionConfigurable);
       tools.hidden = bAdd.hidden && bRename.hidden && bRemove.hidden && bProps.hidden;
       bRemove.disabled = s.list.length <= 1;
       renderQuick();
@@ -121,7 +124,7 @@ export const panel = {
         const r = await onSubmit(form);
         if (r !== false) formSlot.replaceChildren();
       } }, ...fields, h('div', { class: 'w7-buttons' },
-        h('button', { type: 'submit', class: 'w7-btn primary' }, confirmLabel),
+        h('button', { type: 'submit', class: 'btn btn-primary w7-btn' }, confirmLabel),
         h('button', { type: 'button', class: 'w7-btn', onclick: () => formSlot.replaceChildren() }, 'Cancel')));
       formSlot.replaceChildren(form);
       form.querySelector('input,select')?.focus();
@@ -153,7 +156,7 @@ export const panel = {
       });
     }
     async function remove() {
-      const ok = await confirmDialog({ title: `Remove "${s.current}"?`, body: 'The transition is deleted from OBS.', confirmLabel: 'Remove', danger: true });
+      const ok = await ctx.ui.confirm({ title: `Remove "${s.current}"?`, text: 'The transition is deleted from OBS.', confirmLabel: 'Remove', danger: true });
       if (!ok) return;
       const old = s.current;
       await attempt(ctx, () => obs.vendor('RemoveTransition', { transitionName: old }), 'Remove transition');
@@ -162,7 +165,8 @@ export const panel = {
       await load();
     }
     function openProps() {
-      ctx.ui.propertiesForm.open({ kind: 'transition', name: s.current });
+      const form = ctx.ui.propertiesForm({ obs, kind: 'transition', name: s.current });
+      ctx.ui.modal({ title: `${s.current}: properties`, body: form.el, onclose: () => form.destroy && form.destroy() });
     }
 
     // ---------------------------------------------------------------- quick transitions
@@ -299,12 +303,9 @@ export const panel = {
         load().catch(() => {});
       });
     }
-    loadStatic();
-    load().catch((err) => {
-      el.replaceChildren(h('p', { class: 'w7 w7-dim' }, `Transitions aren't available: ${err.message}`));
+    ctx.obs.onConnect(() => {
+      loadStatic();
+      load().catch(() => {});
     });
-  },
-  unmount() {
-    this._own?.stop();
   },
 };
