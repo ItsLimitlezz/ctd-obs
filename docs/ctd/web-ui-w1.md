@@ -1,73 +1,35 @@
-# CTD OBS Web: Scenes, Sources, Transform, Preview editor (lane W1)
+# CTD OBS Web: Scenes and Sources editing (lane W1)
 
-What the Scenes and Sources docks do, how they talk to the shell and the other lanes, and what needs the CTD plugin.
+This lane extends W0's `js/panels/scenes.js` and `js/panels/sources.js`. Shared helpers live in
+`js/panels/scene-tools.js`, styles in `css/panels/{scenes,sources}.css` (tokens only), and tests in
+`server/web/test/w1.test.mjs`. Transform and the Preview editor belong to lane W9.
 
-## Files
+## Hooks into other lanes
 
-| File | What |
-|---|---|
-| `server/web/js/panels/scenes.js` | Scenes dock (`panel`, id `scenes`) |
-| `server/web/js/panels/sources.js` | Sources dock (`panel`, id `sources`) |
-| `server/web/js/panels/transform.js` | Transform dock (`panel`, id `transform`), the Edit Transform dialog, OBS's Transform menu, transform geometry |
-| `server/web/js/ui/preview-editor.js` | `attachPreviewEditor(img, ctx, opts)`: editing on the Preview picture |
-| `server/web/js/panels/w1-kit.js` | W1's helpers: DOM, shared store, dialogs, context menus, drag reorder, throttle |
-| `server/web/css/panels/{w1-kit,scenes,sources,transform}.css`, `server/web/css/ui/preview-editor.css` | styles (tokens only) |
+All of them are loaded with a dynamic import. A menu item appears only once its module has landed.
 
-Registering in `js/panels/index.js` (W0) is one line per panel:
-
-```js
-export { panel as scenes } from './scenes.js'; // likewise sources, transform
-```
-
-The shell attaches the editor to whatever `<img>` shows the scene being edited (Preview in Studio Mode, Program
-otherwise): `attachPreviewEditor(previewImg, ctx)`; it returns `{ detach(), refresh() }`.
-
-## Shared state (`ctx.store`, or W1's own store until W0's lands)
-
-| Key | Value |
-|---|---|
-| `w1.scene` | the scene the Sources dock edits (Preview in Studio Mode, Program otherwise) |
-| `w1.item` | the selected source `{ sceneName, sceneItemId, sourceName, locked }` (`sceneName` is the group for a source in a group) |
-| `w1.program`, `w1.preview`, `w1.studio` | as the Scenes dock last saw them |
-| `w1.clipboard`, `w1.filtersClipboard`, `w1.transformClipboard` | Copy / Copy Filters / Copy Transform |
-| `w1.transformTick` | bumped after any transform change, so the docks and the editor re-read |
-
-`ctx.store` is used when it has `get(key)`, `set(key, value)` and `on(key, fn) → off`.
-
-## Other lanes
-
-- **Properties (W6)**: `sources.js` imports `../ui/properties-form.js` and calls its `openPropertiesDialog(ctx, inputName)`
-  (or `openProperties`). Until it lands, a plain settings editor opens instead (booleans, numbers, text; keys that look
-  like secrets are masked).
-- **Filters (W2)**: the Filters… menu item appears only when `./filters.js` exports `openFilters(ctx, sourceName)`.
-
-## What needs the CTD plugin (obs-websocket 5 has no request for it)
-
-The page asks once with the vendor request `GetWebCapabilities` (vendor `ctd`) and shows these controls only when the
-answer says so; with an older plugin they are simply not there.
-
-| Capability | Vendor request | Data |
+| Lane | Module | Used for |
 |---|---|---|
-| `sceneOrder` | `SetSceneOrder` | `{ scenes: [names, top first] }` → `{ ok }` |
-| `groups` | `GroupSceneItems` | `{ sceneName, sceneItemIds: [], groupName }` → `{ ok, sceneItemId }` (empty list = an empty group) |
-| `groups` | `UngroupSceneItem` | `{ sceneName, sceneItemId }` → `{ ok }` |
-| `scaleFilter` | `SetSceneItemScaleFilter` | `{ sceneName, sceneItemId, scaleFilter: disable/point/bicubic/bilinear/lanczos/area }` → `{ ok }` |
+| W6 | `js/ui/properties-dialog.js` → `openSourceProperties(ctx, sourceName)` | Properties…; a new source opens its Properties, as in OBS |
+| W2 | `js/panels/filters.js` → `openFilters(ctx, { sourceName, sourceType })`, `copyFilters`, `pasteFilters`, `hasCopiedFilters` | Filters…, Copy/Paste Filters (otherwise a built-in copy) |
+| W9 | `js/panels/transform.js` → `transformMenuItems(ctx, sceneName, [id])`, `openTransform(ctx, sceneName, id)` | the Transform ▸ submenu |
 
-Errors come back as `{ ok: false, error }`.
+Selection is shared as `ctx.store` key `selectedSceneItem` = `{ sceneName, sceneItemIds, sceneItemId }`. The Sources
+dock writes it and follows it. For a source inside a group, `sceneName` is the group's name, as obs-websocket expects.
 
-## Left out on purpose
+## Needs the CTD plugin (lane W5)
 
-- Source types that mean nothing on a server are never offered: desktop/window/game/screen capture, audio output
-  capture (no speakers), the virtual camera.
-- obs-websocket can't put a group in a second scene: Duplicate scene leaves groups out and says so; Paste and Add
-  reference are refused for groups with an explanation.
-- Not in obs-websocket 5 and not asked of the plugin yet: deinterlacing, "Hide in Mixer", Resize output (source size),
-  Interact, projectors (excluded for a headless server anyway).
+obs-websocket 5 has none of these, so they use vendor requests (vendor `ctd`). The page asks `GetWebCapabilities`
+once. Until the plugin reports a capability, its items show "(needs a newer CTD plugin)", disabled.
+
+- `SetSceneOrder {scenes: [top first]}` (capability `sceneOrder`): drag, buttons, Alt+↑/↓ and the Order menu for scenes.
+- `GroupSceneItems {sceneName, sceneItemIds, groupName}` and `UngroupSceneItem {sceneName, sceneItemId}` (capability `groups`).
+- `SetSceneItemScaleFilter {sceneName, sceneItemId, scaleFilter}` (capability `scaleFilter`).
+
+`test/fake-obs.mjs` implements these with the shapes above. Also asked of W5: deinterlacing, blend method, colour tags.
 
 ## Safety
 
-- The scene on Program can't be removed: the dock explains why. The last scene can't be removed either.
-- Removing a scene or a source always confirms; removing a source from the scene on Program says it leaves the show at once.
-- Editing the layout of the Program scene shows "Editing Program: changes are on air" on the picture.
-- On a phone, layout editing on the picture is switched on with "Edit layout", so scrolling the page can't move a source.
-- Locked sources can be selected but not moved, scaled or cropped.
+- The scene on Program can't be removed, and the dock says why. The last scene can't be removed either.
+- Removing a scene or source uses `ui.confirm({ danger: true })`. Removing a visible source from the Program scene says it leaves the show at once.
+- Capture source types (screen, window, game, audio output) are listed greyed out as "not on a server" and are never created.

@@ -1,441 +1,134 @@
-// Sources dock (lane W1): the sources of the selected scene, with OBS's editing: add (new or existing, by type),
-// rename, remove (with a confirm), duplicate / reference, show/hide, lock, reorder (drag or buttons), groups (expand,
-// and group/ungroup through the CTD plugin), copy/paste with transform, copy/paste filters, blending, scale filtering,
-// Properties, Filters and Transform, from a context menu that mirrors OBS's.
+// Sources dock: the items of the scene being edited (Preview in Studio Mode, else Program), top first.
+// Editing (lane W1), as in OBS: add (by type: new or existing), rename, remove (confirmed), duplicate, add reference,
+// show/hide, lock, reorder (drag, buttons, Alt+↑/↓, menu), groups (expand; group/ungroup with the CTD plugin),
+// copy/paste with transform, copy/paste filters, blending mode, scale filtering, multi-select (Ctrl/Shift+click),
+// and the entry points to Properties (W6), Filters (W2) and Transform (W9). The right-click menu follows OBS's order.
 
-import {
-  h, icon, store, lifetime, attempt, toast, dialog, confirm, prompt, menu, onContextMenu, sortable,
-  capabilities, vendor, uniqueName, loadCss,
-} from './w1-kit.js';
-import { transformMenu, openTransformDialog, getTransform, setTransform, writable } from './transform.js';
+import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModule, NEEDS_PLUGIN } from './scene-tools.js';
 
-// source types that mean nothing on a headless server (no desktop, no speakers) are never offered
-const HEADLESS_HIDDEN = /^(xshm_input|xcomposite_input|pipewire-.*capture|monitor_capture|window_capture|game_capture|display_capture|screen_capture|.*output_capture|sck_audio_capture|wasapi_process_output_capture|virtualcam)/;
+// source types that mean nothing on a headless server (no desktop, no speakers): shown greyed out, never created
+const NOT_ON_SERVER = /^(xshm_input|xcomposite_input|pipewire-.*capture|monitor_capture|window_capture|game_capture|display_capture|screen_capture|.*output_capture|sck_audio_capture|wasapi_process_output_capture|virtualcam)/;
 const KIND_NAMES = {
-  image_source: 'Image',
-  color_source: 'Color Source',
-  color_source_v2: 'Color Source',
-  color_source_v3: 'Color Source',
-  text_ft2_source: 'Text',
-  text_ft2_source_v2: 'Text',
-  text_gdiplus: 'Text',
-  text_gdiplus_v2: 'Text',
-  text_gdiplus_v3: 'Text',
-  ffmpeg_source: 'Media Source',
-  vlc_source: 'VLC Video Source',
-  slideshow: 'Image Slide Show',
-  slideshow_v2: 'Image Slide Show',
-  browser_source: 'Browser',
-  ndi_source: 'NDI™ Source',
-  pulse_input_capture: 'Audio Input Capture (PulseAudio)',
-  alsa_input_capture: 'Audio Input Capture (ALSA)',
-  jack_output_capture: 'JACK Input Client',
-  v4l2_input: 'Video Capture Device (V4L2)',
-  'decklink-input': 'Blackmagic Device',
-  ctd_live_source: 'CTD Live Feed',
-  ctd_relay_feed: 'CTD Relay Feed',
-  ffmpeg_srt_source: 'SRT Source',
+  image_source: 'Image', color_source: 'Color Source', color_source_v2: 'Color Source', color_source_v3: 'Color Source',
+  text_ft2_source: 'Text', text_ft2_source_v2: 'Text', text_gdiplus: 'Text', text_gdiplus_v2: 'Text', text_gdiplus_v3: 'Text',
+  ffmpeg_source: 'Media Source', vlc_source: 'VLC Video Source', slideshow: 'Image Slide Show', slideshow_v2: 'Image Slide Show',
+  browser_source: 'Browser', ndi_source: 'NDI™ Source', pulse_input_capture: 'Audio Input Capture (PulseAudio)',
+  alsa_input_capture: 'Audio Input Capture (ALSA)', jack_output_capture: 'JACK Input Client',
+  v4l2_input: 'Video Capture Device (V4L2)', 'decklink-input': 'Blackmagic Device', ctd_live_source: 'CTD Live Feed',
+  ctd_relay_feed: 'CTD Relay Feed', pulse_output_capture: 'Audio Output Capture (PulseAudio)', xshm_input: 'Screen Capture (XSHM)',
+  xshm_input_v2: 'Screen Capture (XSHM)', 'pipewire-screen-capture-source': 'Screen Capture (PipeWire)',
 };
 export function kindName(kind) {
   if (!kind) return 'Source';
-  if (KIND_NAMES[kind]) return KIND_NAMES[kind];
-  return kind.replace(/_v\d+$/, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  return KIND_NAMES[kind] || kind.replace(/_v\d+$/, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const BLEND_MODES = [
   ['OBS_BLEND_NORMAL', 'Normal'], ['OBS_BLEND_ADDITIVE', 'Additive'], ['OBS_BLEND_SUBTRACT', 'Subtract'],
-  ['OBS_BLEND_SCREEN', 'Screen'], ['OBS_BLEND_MULTIPLY', 'Multiply'], ['OBS_BLEND_LIGHTEN', 'Lighten'],
-  ['OBS_BLEND_DARKEN', 'Darken'],
+  ['OBS_BLEND_SCREEN', 'Screen'], ['OBS_BLEND_MULTIPLY', 'Multiply'], ['OBS_BLEND_LIGHTEN', 'Lighten'], ['OBS_BLEND_DARKEN', 'Darken'],
 ];
-const SCALE_FILTERS = [
-  ['disable', 'Disable'], ['point', 'Point'], ['bicubic', 'Bicubic'], ['bilinear', 'Bilinear'], ['lanczos', 'Lanczos'], ['area', 'Area'],
-];
-const isScene = (it) => it.sourceType === 'OBS_SOURCE_TYPE_SCENE' && !it.isGroup;
-
-// Properties: lane W6's form when it is there, a plain settings editor until then
-async function openProperties(ctx, sourceName) {
-  try {
-    const mod = await import('../ui/properties-form.js');
-    const fn = mod.openPropertiesDialog || mod.openProperties || (mod.default && mod.default.open);
-    if (typeof fn === 'function') return fn(ctx, sourceName);
-  } catch {
-    /* not landed yet */
-  }
-  return propertiesStub(ctx, sourceName);
-}
-async function propertiesStub(ctx, inputName) {
-  const cur = await attempt(ctx, 'Properties', () => ctx.obs.call('GetInputSettings', { inputName }));
-  if (!cur) return;
-  const kind = cur.inputKind;
-  const def = await ctx.obs.call('GetInputDefaultSettings', { inputKind: kind }).then((x) => x.defaultInputSettings || {}).catch(() => ({}));
-  const settings = { ...def, ...(cur.inputSettings || {}) };
-  const rows = [];
-  const fields = new Map();
-  for (const [k, v] of Object.entries(settings)) {
-    if (v !== null && typeof v === 'object') continue; // nested settings wait for the full Properties form
-    let input;
-    if (typeof v === 'boolean') input = h('input', { type: 'checkbox', checked: v, name: k });
-    else if (typeof v === 'number') input = h('input', { type: 'number', class: 'w1-input num', value: String(v), step: 'any', name: k });
-    else input = h('input', { type: /key|password|token|secret/i.test(k) ? 'password' : 'text', class: 'w1-input', value: String(v ?? ''), name: k, autocomplete: 'off' });
-    fields.set(k, { input, type: typeof v });
-    rows.push(typeof v === 'boolean'
-      ? h('label', { class: 'w1-check' }, input, h('span', {}, k))
-      : h('label', { class: 'w1-field' }, h('span', {}, k), input));
-  }
-  const body = h('div', { class: 'w1-form w1-props' },
-    h('p', { class: 'w1-dim' }, `${kindName(kind)} · basic settings. The full Properties window comes with the Properties form.`),
-    rows.length ? rows : h('p', { class: 'w1-empty' }, 'This source has no simple settings.'));
-  const v = await dialog({ title: `Properties for “${inputName}”`, body, wide: true, buttons: [{ label: 'Cancel', value: null, kind: 'ghost' }, { label: 'OK', value: 'ok', kind: 'primary' }] });
-  if (v !== 'ok') return;
-  const out = {};
-  for (const [k, f] of fields) {
-    const val = f.type === 'boolean' ? f.input.checked : f.type === 'number' ? Number(f.input.value) : f.input.value;
-    if (val !== settings[k]) out[k] = val;
-  }
-  if (Object.keys(out).length) await attempt(ctx, 'Properties', () => ctx.obs.call('SetInputSettings', { inputName, inputSettings: out, overlay: true }));
-}
-
-// Filters: lane W2's panel, when it is there
-let filtersMod;
-async function filtersOpener() {
-  if (filtersMod === undefined) {
-    filtersMod = await import('./filters.js').catch(() => null);
-  }
-  const fn = filtersMod && (filtersMod.openFilters || filtersMod.openFiltersDialog);
-  return typeof fn === 'function' ? fn : null;
-}
+const SCALE_FILTERS = [['disable', 'Disable'], ['point', 'Point'], ['bicubic', 'Bicubic'], ['bilinear', 'Bilinear'], ['lanczos', 'Lanczos'], ['area', 'Area']];
+const isScene = (i) => i.sourceType === 'OBS_SOURCE_TYPE_SCENE' && !i.isGroup;
+const isInput = (i) => !i.isGroup && !isScene(i);
+const CLIP = 'w1.sourceClipboard';
+const FILTER_CLIP = 'w1.filtersClipboard';
 
 export const panel = {
   id: 'sources',
   title: 'Sources',
-  icon: 'folder',
+  icon: 'sources',
+  area: 'dock',
+  order: 20,
   mount(el, ctx) {
-    loadCss('../../css/panels/sources.css');
-    const { obs } = ctx;
-    const st = store(ctx);
-    const life = lifetime(ctx);
-    this._life = life;
-    const s = {
-      scene: '',
-      items: [], // top first; group items carry .children (top first) once expanded
-      expanded: new Set(), // group names
-      selection: new Set(), // keys "scene\u0000id" of the selected rows
-      caps: {},
-      kinds: null,
-      filters: null,
-    };
-    const key = (sceneName, id) => `${sceneName}\u0000${id}`;
-
-    const title = h('span', { class: 'w1-scene-label' });
-    const list = h('ul', { class: 'w1-list w1-sources', role: 'tree', 'aria-label': 'Sources', 'aria-multiselectable': 'true' });
-    const empty = h('div', { class: 'w1-empty', hidden: true });
-    const tool = (name, label, fn, hidden = false) =>
-      h('button', { type: 'button', class: 'w1-tool', title: label, 'aria-label': label, hidden, onclick: fn }, icon(name));
-    const addBtn = tool('plus', 'Add source', () => openAddMenu(addBtn));
-    addBtn.setAttribute('aria-haspopup', 'menu');
-    const removeBtn = tool('minus', 'Remove source', () => current() && removeItem(current()));
-    const propsBtn = tool('gear', 'Properties', () => current() && !isScene(current()) && !current().isGroup && openProperties(ctx, current().sourceName));
-    const upBtn = tool('up', 'Move source up', () => current() && moveBy(current(), -1));
-    const downBtn = tool('down', 'Move source down', () => current() && moveBy(current(), 1));
-    const moreBtn = tool('more', 'More source actions', () => current() && menu(itemMenu(current()), moreBtn));
-    moreBtn.setAttribute('aria-haspopup', 'menu');
-    el.replaceChildren(h('div', { class: 'w1-dock w1-sources-dock' },
-      h('div', { class: 'w1-dock-sub' }, title),
-      list, empty,
-      h('div', { class: 'w1-toolbar', role: 'toolbar', 'aria-label': 'Source actions' }, addBtn, removeBtn, propsBtn, upBtn, downBtn, moreBtn)));
-
-    // ------------------------------------------------------------ loading
-
-    const fetchItems = async (sceneName, isGroup = false) => {
-      const r = await obs.call(isGroup ? 'GetGroupSceneItemList' : 'GetSceneItemList', { sceneName });
-      return [...(r.sceneItems || [])].sort((a, b) => b.sceneItemIndex - a.sceneItemIndex).map((it) => ({ ...it, parent: sceneName }));
-    };
-    let loadSeq = 0;
-    const load = async () => {
-      const sceneName = st.get('w1.scene') || '';
-      const seq = ++loadSeq;
-      if (sceneName !== s.scene) {
-        s.selection.clear();
-        s.scene = sceneName;
-      }
-      title.textContent = sceneName ? `Scene: ${sceneName}` : '';
-      if (!sceneName) {
-        s.items = [];
-        return render();
-      }
-      const items = await attempt(ctx, 'Sources', () => fetchItems(sceneName));
-      if (!items || seq !== loadSeq || !life.alive) return;
-      for (const it of items) {
-        if (it.isGroup && s.expanded.has(it.sourceName)) it.children = await fetchItems(it.sourceName, true).catch(() => []);
-      }
-      if (seq !== loadSeq) return;
-      s.items = items;
-      // forget selected rows that are gone
-      const keys = new Set(flat().map((it) => key(it.parent, it.sceneItemId)));
-      for (const k of [...s.selection]) if (!keys.has(k)) s.selection.delete(k);
-      render();
-    };
-    const flat = () => s.items.flatMap((it) => [it, ...(it.children || [])]);
-    const current = () => {
-      const sel = st.get('w1.item');
-      if (!sel) return null;
-      return flat().find((it) => it.parent === sel.sceneName && it.sceneItemId === sel.sceneItemId) || null;
-    };
-    const siblings = (it) => (it.parent === s.scene ? s.items : (s.items.find((g) => g.sourceName === it.parent) || {}).children || []);
-
-    // ------------------------------------------------------------ rendering
-
-    const select = (it, { additive = false } = {}) => {
-      if (!it) {
-        s.selection.clear();
-        st.set('w1.item', null);
-        return render();
-      }
-      const k = key(it.parent, it.sceneItemId);
-      if (additive) {
-        if (s.selection.has(k)) s.selection.delete(k);
-        else s.selection.add(k);
-      } else {
-        s.selection.clear();
-        s.selection.add(k);
-      }
-      st.set('w1.item', { sceneName: it.parent, sceneItemId: it.sceneItemId, sourceName: it.sourceName, locked: !!it.sceneItemLocked, rootScene: s.scene });
-      render();
-    };
-
-    const row = (it, depth) => {
-      const k = key(it.parent, it.sceneItemId);
-      const selected = s.selection.has(k);
-      const visible = !!it.sceneItemEnabled;
-      const locked = !!it.sceneItemLocked;
-      const expanded = it.isGroup && s.expanded.has(it.sourceName);
-      const typeLabel = it.isGroup ? 'Group' : isScene(it) ? 'Scene' : kindName(it.inputKind);
-      const li = h(
-        'li',
-        {
-          class: `w1-row ${selected ? 'selected' : ''} ${visible ? '' : 'is-hidden'} ${locked ? 'is-locked' : ''} depth-${depth}`,
-          role: 'treeitem',
-          'aria-level': String(depth + 1),
-          'aria-selected': String(selected),
-          'aria-expanded': it.isGroup ? String(expanded) : null,
-          tabindex: selected || (!s.selection.size && it === s.items[0]) ? '0' : '-1',
-          'data-source': it.sourceName,
-          'data-item': String(it.sceneItemId),
-          'data-sortable': '',
-          onclick: (e) => !e.target.closest('button') && select(it, { additive: e.ctrlKey || e.metaKey || e.shiftKey }),
-          ondblclick: (e) => !e.target.closest('button') && !it.isGroup && !isScene(it) && openProperties(ctx, it.sourceName),
-          onkeydown: (e) => rowKeys(e, it),
-        },
-        h('span', { class: 'w1-grip', title: 'Drag to reorder', 'aria-hidden': 'true' }, icon('grip')),
-        it.isGroup
-          ? h('button', { type: 'button', class: 'w1-expander', 'aria-label': `${expanded ? 'Collapse' : 'Expand'} group ${it.sourceName}`, onclick: (e) => {
-            e.stopPropagation();
-            if (expanded) s.expanded.delete(it.sourceName);
-            else s.expanded.add(it.sourceName);
-            load();
-          } }, icon(expanded ? 'chevronDown' : 'chevron'))
-          : null,
-        h('span', { class: 'w1-name-wrap' },
-          h('span', { class: 'w1-name' }, it.sourceName),
-          h('span', { class: 'w1-kind' }, typeLabel)),
-        visible ? null : h('span', { class: 'w1-badge muted' }, icon('eyeOff'), h('span', {}, 'Hidden')),
-        h('button', {
-          type: 'button', class: `w1-toggle eye ${visible ? 'on' : ''}`, 'aria-pressed': String(visible),
-          title: visible ? 'Visible: click to hide' : 'Hidden: click to show', 'aria-label': `Visible: ${it.sourceName}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            setVisible(it, !visible);
-          },
-        }, icon(visible ? 'eye' : 'eyeOff')),
-        h('button', {
-          type: 'button', class: `w1-toggle lock ${locked ? 'on' : ''}`, 'aria-pressed': String(locked),
-          title: locked ? 'Locked: click to unlock' : 'Unlocked: click to lock', 'aria-label': `Locked: ${it.sourceName}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            setLocked(it, !locked);
-          },
-        }, icon(locked ? 'lock' : 'unlock')),
-        h('button', {
-          type: 'button', class: 'w1-row-more', title: `Actions for ${it.sourceName}`, 'aria-label': `Actions for ${it.sourceName}`, 'aria-haspopup': 'menu',
-          onclick: (e) => {
-            e.stopPropagation();
-            if (!s.selection.has(k)) select(it);
-            menu(itemMenu(it), e.currentTarget);
-          },
-        }, icon('more')),
-      );
-      onContextMenu(li, (at) => {
-        if (!s.selection.has(k)) select(it);
-        menu(itemMenu(it), at);
-      });
-      return li;
-    };
-
-    const render = () => {
-      // rows are rebuilt: keep keyboard focus on the same row (or the selected one after a click)
-      const fa = document.activeElement;
-      const hadFocus = list.contains(fa);
-      const focusKey = hadFocus && fa.closest('.w1-row') ? `${fa.closest('.w1-row').dataset.item}|${fa.closest('.w1-row').dataset.source}` : null;
-      const rows = [];
-      for (const it of s.items) {
-        rows.push(row(it, 0));
-        if (it.children && s.expanded.has(it.sourceName)) {
-          if (!it.children.length) rows.push(h('li', { class: 'w1-row-note depth-1' }, 'Empty group'));
-          for (const c of it.children) rows.push(row(c, 1));
-        }
-      }
-      list.replaceChildren(...rows);
-      if (hadFocus) {
-        const sel = current();
-        const r = (focusKey && [...list.querySelectorAll('.w1-row')].find((x) => `${x.dataset.item}|${x.dataset.source}` === focusKey))
-          || (sel && list.querySelector(`.w1-row[data-item="${sel.sceneItemId}"]`));
-        if (r) {
-          list.querySelectorAll('.w1-row').forEach((x) => (x.tabIndex = -1));
-          r.tabIndex = 0;
-          r.focus({ preventScroll: true });
-        }
-      }
-      empty.hidden = !!s.items.length;
-      if (!s.scene) empty.replaceChildren(h('p', {}, 'Pick a scene to see its sources.'));
-      else empty.replaceChildren(h('p', {}, 'No sources in this scene yet.'), h('button', { type: 'button', class: 'w1-btn primary', onclick: (e) => openAddMenu(e.currentTarget) }, icon('plus'), ' Add source'));
-      const cur = current();
-      const sib = cur ? siblings(cur) : [];
-      const i = cur ? sib.indexOf(cur) : -1;
-      addBtn.disabled = !s.scene;
-      removeBtn.disabled = !cur;
-      propsBtn.disabled = !cur || cur.isGroup || isScene(cur);
-      upBtn.disabled = !cur || i <= 0;
-      downBtn.disabled = !cur || i < 0 || i >= sib.length - 1;
-      moreBtn.disabled = !cur;
-    };
-
-    const rowKeys = (e, it) => {
-      if (e.target.closest('button')) return;
-      const rows = [...list.querySelectorAll('.w1-row')];
-      const i = rows.indexOf(e.currentTarget);
-      const focus = (r) => {
-        if (!r) return;
-        rows.forEach((x) => (x.tabIndex = -1));
-        r.tabIndex = 0;
-        r.focus();
-      };
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        if (e.altKey) return moveBy(it, e.key === 'ArrowDown' ? 1 : -1);
-        focus(rows[i + (e.key === 'ArrowDown' ? 1 : -1)]);
-      } else if (e.key === ' ') {
-        e.preventDefault();
-        select(it, { additive: e.ctrlKey || e.metaKey });
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        select(it);
-        if (!it.isGroup && !isScene(it)) openProperties(ctx, it.sourceName);
-      } else if (e.key === 'ArrowRight' && it.isGroup && !s.expanded.has(it.sourceName)) {
-        s.expanded.add(it.sourceName);
-        load();
-      } else if (e.key === 'ArrowLeft' && it.isGroup && s.expanded.has(it.sourceName)) {
-        s.expanded.delete(it.sourceName);
-        load();
-      } else if (e.key === 'F2') {
-        e.preventDefault();
-        renameItem(it);
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        removeItem(it);
-      } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-        e.preventDefault();
-        select(it);
-        menu(itemMenu(it), e.currentTarget);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-        copyItem(it);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
-        paste('reference');
-      }
-    };
+    const { obs, store, ui, t } = ctx;
+    const { h } = ui;
+    const sourcesScene = () => (store.get('studio') && store.get('preview') ? store.get('preview') : store.get('program'));
+    const sceneLabel = h('span', { id: 'sources-scene', class: 'dock-sub' });
+    el.closest('.dock')?.querySelector('.dock-head')?.append(sceneLabel);
+    let sceneName = '';
+    let caps = {};
+    let kinds = null;
+    const expanded = new Set(); // group names
+    let selection = []; // keys of the selected rows
+    const mods = { props: null, filters: null, transform: null };
+    const key = (i) => `${i.parent}\u0000${i.sceneItemId}`;
 
     // ------------------------------------------------------------ actions
 
-    const setVisible = (it, on) =>
-      attempt(ctx, on ? 'Show' : 'Hide', async () => {
-        await obs.call('SetSceneItemEnabled', { sceneName: it.parent, sceneItemId: it.sceneItemId, sceneItemEnabled: on });
-        it.sceneItemEnabled = on;
-        render();
-      });
-    const setLocked = (it, on) =>
-      attempt(ctx, on ? 'Lock' : 'Unlock', async () => {
-        await obs.call('SetSceneItemLocked', { sceneName: it.parent, sceneItemId: it.sceneItemId, sceneItemLocked: on });
-        it.sceneItemLocked = on;
-        const sel = st.get('w1.item');
-        if (sel && sel.sceneItemId === it.sceneItemId && sel.sceneName === it.parent) st.set('w1.item', { ...sel, locked: on });
-        render();
-      });
-
-    const moveTo = async (it, to) => {
-      const sib = siblings(it);
-      const from = sib.indexOf(it);
-      if (from < 0 || to < 0 || to >= sib.length || to === from) return;
-      // the list is top first; OBS's index 0 is the bottom
-      await attempt(ctx, 'Reorder', () => obs.call('SetSceneItemIndex', { sceneName: it.parent, sceneItemId: it.sceneItemId, sceneItemIndex: sib.length - 1 - to }));
-      await load();
+    const setEnabled = (i, on) => ui.attempt(() => obs.call('SetSceneItemEnabled',
+      { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemEnabled: on }), t('Visibility'));
+    const setLocked = (i, on) => ui.attempt(() => obs.call('SetSceneItemLocked',
+      { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemLocked: on }), t('Lock'));
+    const siblings = (i) => list.items.filter((x) => x.parent === i.parent);
+    // shown top-first; OBS's sceneItemIndex counts from the bottom
+    const moveTo = (i, shownIndex) => {
+      const sib = siblings(i);
+      const n = sib.length;
+      const index = Math.max(0, Math.min(n - 1, n - 1 - shownIndex));
+      return ui.attempt(() => obs.call('SetSceneItemIndex', { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemIndex: index }),
+        t('Order')).then(load);
     };
-    const moveBy = (it, by) => moveTo(it, siblings(it).indexOf(it) + by);
-    sortable(list, {
-      onMove: (from, to) => {
-        // drag works within one level (a scene, or one group's sources)
-        const rows = [...list.querySelectorAll('.w1-row')];
-        const a = rowItem(rows[from]);
-        const b = rowItem(rows[to]);
-        if (!a || !b) return;
-        if (a.parent !== b.parent) return toast(ctx, 'Drag within the same scene or group; use Group/Ungroup to move between them.', true);
-        moveTo(a, siblings(a).indexOf(b));
-      },
-    });
-    const rowItem = (r) => r && flat().find((it) => String(it.sceneItemId) === r.dataset.item && it.sourceName === r.dataset.source);
 
-    const allSourceNames = async () => {
-      const [i, sc, g] = await Promise.all([
+    async function allSourceNames() {
+      const [i, s, g] = await Promise.all([
         obs.call('GetInputList').catch(() => ({ inputs: [] })),
         obs.call('GetSceneList').catch(() => ({ scenes: [] })),
         obs.call('GetGroupList').catch(() => ({ groups: [] })),
       ]);
-      return [...(i.inputs || []).map((x) => x.inputName), ...(sc.scenes || []).map((x) => x.sceneName), ...(g.groups || [])];
-    };
+      return [...(i.inputs || []).map((x) => x.inputName), ...(s.scenes || []).map((x) => x.sceneName), ...(g.groups || [])];
+    }
+    const takenMsg = (names, except) => (v) => (v !== except && names.includes(v) ? t('Another source already has that name.') : '');
 
-    const renameItem = async (it) => {
+    async function renameItem(i) {
       const names = await allSourceNames();
-      const next = await prompt({
-        title: 'Rename source', label: 'Name', value: it.sourceName, action: 'Rename',
-        validate: (v) => (v !== it.sourceName && names.includes(v) ? 'Another source already has that name.' : ''),
-      });
-      if (!next || next === it.sourceName) return;
-      await attempt(ctx, 'Rename', () =>
-        it.sourceType === 'OBS_SOURCE_TYPE_SCENE'
-          ? obs.call('SetSceneName', { sceneName: it.sourceName, newSceneName: next })
-          : obs.call('SetInputName', { inputName: it.sourceName, newInputName: next }));
-      if (it.isGroup && s.expanded.delete(it.sourceName)) s.expanded.add(next);
-      await load();
-    };
+      const next = await promptName(ui, t, { title: t('Rename source'), label: t('Name'), value: i.sourceName, action: t('Rename'),
+        validate: takenMsg(names, i.sourceName) });
+      if (!next || next === i.sourceName) return;
+      await ui.attempt(() => (i.sourceType === 'OBS_SOURCE_TYPE_SCENE'
+        ? obs.call('SetSceneName', { sceneName: i.sourceName, newSceneName: next })
+        : obs.call('SetInputName', { inputName: i.sourceName, newInputName: next })), t('Rename'));
+      if (i.isGroup && expanded.delete(i.sourceName)) expanded.add(next);
+      load();
+    }
 
-    const removeItem = async (it) => {
-      const where = it.parent === s.scene ? `“${s.scene}”` : `the group “${it.parent}”`;
-      const live = st.get('w1.program') === s.scene;
-      const yes = await confirm({
-        title: 'Remove source?',
-        text: `Remove “${it.sourceName}” from ${where}?${live ? ' This scene is on Program: it disappears from the show at once.' : ''} The source stays in other scenes that use it.`,
-        action: 'Remove',
+    async function removeItem(i) {
+      const onAir = sceneName === store.get('program') && i.sceneItemEnabled;
+      const where = i.parent === sceneName ? `“${sceneName}”` : t('the group “{g}”', { g: i.parent });
+      const yes = await ui.confirm({
+        title: t('Remove source?'),
+        text: `${t('Remove “{name}” from {where}?', { name: i.sourceName, where })} ${onAir ? t('This scene is on Program: it leaves the show at once.') : ''} ${t('The source stays in other scenes that use it.')}`,
+        confirmLabel: t('Remove'),
+        danger: true,
       });
       if (!yes) return;
-      await attempt(ctx, 'Remove', () => obs.call('RemoveSceneItem', { sceneName: it.parent, sceneItemId: it.sceneItemId }));
-      const sel = st.get('w1.item');
-      if (sel && sel.sceneItemId === it.sceneItemId && sel.sceneName === it.parent) st.set('w1.item', null);
-      await load();
-    };
+      await ui.attempt(() => obs.call('RemoveSceneItem', { sceneName: i.parent, sceneItemId: i.sceneItemId }), t('Remove'));
+      selection = selection.filter((k) => k !== key(i));
+      publishSelection();
+      load();
+    }
 
-    // copies a source's filters onto another source (OBS's Copy Filters / Paste Filters)
-    const copyFiltersTo = async (from, to) => {
+    const getTransform = (scene, id) => obs.call('GetSceneItemTransform', { sceneName: scene, sceneItemId: id })
+      .then((r) => r.sceneItemTransform || {});
+    const WRITABLE = ['positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
+      'boundsWidth', 'boundsHeight', 'cropLeft', 'cropRight', 'cropTop', 'cropBottom', 'cropToBounds'];
+    const writable = (tr) => Object.fromEntries(WRITABLE.filter((k) => tr[k] !== undefined && tr[k] !== null).map((k) => [k, tr[k]]));
+    const setTransform = (scene, id, tr) => obs.call('SetSceneItemTransform', { sceneName: scene, sceneItemId: id, sceneItemTransform: writable(tr) });
+
+    // OBS's Copy Filters / Paste Filters: W2's when it's there (one clipboard with the Filters window)
+    async function copyFilters(i) {
+      if (mods.filters && mods.filters.copyFilters) {
+        const n = await ui.attempt(() => mods.filters.copyFilters(ctx, { sourceName: i.sourceName }), t('Copy Filters'));
+        if (n !== undefined) ui.toast(t('{n} filter(s) of “{name}” copied', { n, name: i.sourceName }), 'ok');
+        return;
+      }
+      store.set(FILTER_CLIP, i.sourceName);
+      ui.toast(t('Filters of “{name}” copied', { name: i.sourceName }), 'ok');
+    }
+    const hasFilterClip = () => (mods.filters && mods.filters.hasCopiedFilters ? mods.filters.hasCopiedFilters(ctx) : !!store.get(FILTER_CLIP));
+    async function copyFiltersBetween(from, to) {
       const r = await obs.call('GetSourceFilterList', { sourceName: from });
-      const have = await obs.call('GetSourceFilterList', { sourceName: to }).then((x) => (x.filters || []).map((f) => f.filterName)).catch(() => []);
+      const have = await obs.call('GetSourceFilterList', { sourceName: to }).then((x) => (x.filters || []).map((f) => f.filterName), () => []);
       let n = 0;
-      for (const f of r.filters || []) {
+      for (const f of [...(r.filters || [])].sort((a, b) => a.filterIndex - b.filterIndex)) {
         const filterName = uniqueName(f.filterName, have);
         have.push(filterName);
         await obs.call('CreateSourceFilter', { sourceName: to, filterName, filterKind: f.filterKind, filterSettings: f.filterSettings || {} });
@@ -443,276 +136,444 @@ export const panel = {
         n++;
       }
       return n;
-    };
+    }
+    async function pasteFilters(i) {
+      if (mods.filters && mods.filters.pasteFilters) {
+        await ui.attempt(() => mods.filters.pasteFilters(ctx, { sourceName: i.sourceName, sourceType: isInput(i) ? 'input' : 'scene' }), t('Paste Filters'));
+        return;
+      }
+      const n = await ui.attempt(() => copyFiltersBetween(store.get(FILTER_CLIP), i.sourceName), t('Paste Filters'));
+      if (n !== undefined) ui.toast(t('{n} filter(s) pasted on “{name}”', { n, name: i.sourceName }), 'ok');
+    }
 
-    // a new, independent copy of an input in a scene: settings, filters, transform (OBS's Paste (Duplicate))
-    const duplicateInput = async (src, targetScene, transform) => {
+    // a new, independent copy of an input: settings, filters, transform (OBS's Paste (Duplicate))
+    async function duplicateInput(src, targetScene, transform) {
       const names = await allSourceNames();
       const settings = await obs.call('GetInputSettings', { inputName: src.sourceName });
       const inputName = uniqueName(src.sourceName, names);
-      const r = await obs.call('CreateInput', {
-        sceneName: targetScene, inputName, inputKind: settings.inputKind || src.inputKind, inputSettings: settings.inputSettings || {},
-        sceneItemEnabled: src.sceneItemEnabled !== false,
-      });
-      if (transform) await setTransform(obs, targetScene, r.sceneItemId, transform);
-      await copyFiltersTo(src.sourceName, inputName).catch(() => 0);
-      return { inputName, sceneItemId: r.sceneItemId };
-    };
-
-    const duplicateItem = async (it) => {
-      if (it.isGroup) return toast(ctx, "obs-websocket can't duplicate a group.", true);
-      await attempt(ctx, 'Duplicate', async () => {
-        const t = await getTransform(obs, it.parent, it.sceneItemId);
-        if (isScene(it)) {
-          const r = await obs.call('DuplicateSceneItem', { sceneName: it.parent, sceneItemId: it.sceneItemId });
-          await setTransform(obs, it.parent, r.sceneItemId, t);
-        } else await duplicateInput(it, it.parent, t);
-      });
-      await load();
-    };
-    const referenceItem = async (it) => {
-      if (it.isGroup) return toast(ctx, "obs-websocket can't add a group to a scene twice.", true);
-      await attempt(ctx, 'Add reference', () => obs.call('DuplicateSceneItem', { sceneName: it.parent, sceneItemId: it.sceneItemId }));
-      await load();
-    };
-
-    const copyItem = async (it) => {
-      const t = await attempt(ctx, 'Copy', () => getTransform(obs, it.parent, it.sceneItemId));
-      if (!t) return;
-      st.set('w1.clipboard', {
-        sourceName: it.sourceName, sourceType: it.sourceType, inputKind: it.inputKind, isGroup: !!it.isGroup,
-        sceneItemEnabled: it.sceneItemEnabled, transform: writable(t),
-      });
-      toast(ctx, `Copied “${it.sourceName}”`);
-      render();
-    };
-    // pastes into the selected scene, keeping the copied transform
-    const paste = async (how) => {
-      const clip = st.get('w1.clipboard');
-      if (!clip || !s.scene) return;
-      if (clip.isGroup) return toast(ctx, "obs-websocket can't add a group to a second scene.", true);
-      if (clip.sourceType === 'OBS_SOURCE_TYPE_SCENE' && clip.sourceName === s.scene) return toast(ctx, "A scene can't be pasted into itself.", true);
-      await attempt(ctx, how === 'duplicate' ? 'Paste (Duplicate)' : 'Paste (Reference)', async () => {
-        if (how === 'duplicate' && clip.sourceType !== 'OBS_SOURCE_TYPE_SCENE') {
-          await duplicateInput(clip, s.scene, clip.transform);
-        } else {
-          const r = await obs.call('CreateSceneItem', { sceneName: s.scene, sourceName: clip.sourceName, sceneItemEnabled: clip.sceneItemEnabled !== false });
-          await setTransform(obs, s.scene, r.sceneItemId, clip.transform);
+      const r = await obs.call('CreateInput', { sceneName: targetScene, inputName, inputKind: settings.inputKind || src.inputKind,
+        inputSettings: settings.inputSettings || {}, sceneItemEnabled: src.sceneItemEnabled !== false });
+      if (transform) await setTransform(targetScene, r.sceneItemId, transform);
+      await copyFiltersBetween(src.sourceName, inputName).catch(() => 0);
+      return r;
+    }
+    async function duplicateItem(i) {
+      await ui.attempt(async () => {
+        const tr = await getTransform(i.parent, i.sceneItemId);
+        if (isScene(i)) {
+          const r = await obs.call('DuplicateSceneItem', { sceneName: i.parent, sceneItemId: i.sceneItemId });
+          await setTransform(i.parent, r.sceneItemId, tr);
+        } else await duplicateInput(i, i.parent, tr);
+      }, t('Duplicate'));
+      load();
+    }
+    async function referenceItem(i) {
+      await ui.attempt(() => obs.call('DuplicateSceneItem', { sceneName: i.parent, sceneItemId: i.sceneItemId }), t('Add reference'));
+      load();
+    }
+    async function copyItem(i) {
+      const tr = await ui.attempt(() => getTransform(i.parent, i.sceneItemId), t('Copy'));
+      if (!tr) return;
+      store.set(CLIP, { sourceName: i.sourceName, sourceType: i.sourceType, inputKind: i.inputKind, isGroup: !!i.isGroup,
+        sceneItemEnabled: i.sceneItemEnabled, transform: writable(tr) });
+      ui.toast(t('Copied “{name}”', { name: i.sourceName }), 'ok');
+    }
+    // into the scene being edited, keeping the copied transform
+    async function paste(how) {
+      const clip = store.get(CLIP);
+      if (!clip || !sceneName) return;
+      if (clip.isGroup) return ui.toast(t("obs-websocket can't add a group to a second scene."), 'error');
+      if (clip.sourceType === 'OBS_SOURCE_TYPE_SCENE' && clip.sourceName === sceneName) return ui.toast(t("A scene can't be pasted into itself."), 'error');
+      await ui.attempt(async () => {
+        if (how === 'duplicate' && clip.sourceType !== 'OBS_SOURCE_TYPE_SCENE') await duplicateInput(clip, sceneName, clip.transform);
+        else {
+          const r = await obs.call('CreateSceneItem', { sceneName, sourceName: clip.sourceName, sceneItemEnabled: clip.sceneItemEnabled !== false });
+          await setTransform(sceneName, r.sceneItemId, clip.transform);
         }
-      });
-      await load();
-    };
+      }, how === 'duplicate' ? t('Paste (Duplicate)') : t('Paste (Reference)'));
+      load();
+    }
 
-    const groupSelected = async () => {
-      const sel = flat().filter((it) => s.selection.has(key(it.parent, it.sceneItemId)) && it.parent === s.scene && !it.isGroup);
-      if (!sel.length) return toast(ctx, 'Select sources of this scene first (Ctrl or Shift + click).', true);
+    async function groupSelected() {
+      const picked = list.items.filter((x) => selection.includes(key(x)) && x.parent === sceneName && !x.isGroup);
+      if (!picked.length) return ui.toast(t('Select sources of this scene first (Ctrl or Shift + click).'), 'error');
       const names = await allSourceNames();
-      const groupName = await prompt({ title: 'Group selected sources', label: 'Group name', value: uniqueName('Group', names), action: 'Group',
-        validate: (v) => (names.includes(v) ? 'Another source already has that name.' : '') });
+      const groupName = await promptName(ui, t, { title: t('Group selected sources'), label: t('Group name'), value: uniqueName(t('Group'), names),
+        action: t('Group'), validate: takenMsg(names) });
       if (!groupName) return;
-      await attempt(ctx, 'Group', () => vendor(obs, 'GroupSceneItems', { sceneName: s.scene, sceneItemIds: sel.map((x) => x.sceneItemId), groupName }));
-      s.expanded.add(groupName);
-      await load();
-    };
-    const ungroup = async (it) => {
-      await attempt(ctx, 'Ungroup', () => vendor(obs, 'UngroupSceneItem', { sceneName: it.parent, sceneItemId: it.sceneItemId }));
-      s.expanded.delete(it.sourceName);
-      await load();
-    };
+      const ok = await ui.attempt(() => vendorCall(obs, 'GroupSceneItems', { sceneName, sceneItemIds: picked.map((x) => x.sceneItemId), groupName }), t('Group'));
+      if (ok) expanded.add(groupName);
+      load();
+    }
+    async function addGroup() {
+      const names = await allSourceNames();
+      const groupName = await promptName(ui, t, { title: t('Add group'), label: t('Group name'), value: uniqueName(t('Group'), names),
+        action: t('Add'), validate: takenMsg(names) });
+      if (groupName) await ui.attempt(() => vendorCall(obs, 'GroupSceneItems', { sceneName, sceneItemIds: [], groupName }), t('Add group'));
+      load();
+    }
+    async function ungroup(i) {
+      await ui.attempt(() => vendorCall(obs, 'UngroupSceneItem', { sceneName: i.parent, sceneItemId: i.sceneItemId }), t('Ungroup'));
+      expanded.delete(i.sourceName);
+      load();
+    }
+
+    const openProperties = (i) => mods.props && mods.props.openSourceProperties && mods.props.openSourceProperties(ctx, i.sourceName);
+    const openFilters = (i) => mods.filters && mods.filters.openFilters
+      && mods.filters.openFilters(ctx, { sourceName: i.sourceName, sourceType: isInput(i) ? 'input' : 'scene' });
+    const openTransform = (i) => mods.transform && mods.transform.openTransform && mods.transform.openTransform(ctx, i.parent, i.sceneItemId);
 
     // ------------------------------------------------------------ adding sources
 
-    const loadKinds = async () => {
-      if (s.kinds) return s.kinds;
-      const r = await attempt(ctx, 'Source types', () => obs.call('GetInputKindList', { unversioned: false }));
-      const kinds = ((r && r.inputKinds) || []).filter((k) => !HEADLESS_HIDDEN.test(k));
-      // one entry per name (the newest version of a kind wins)
+    async function loadKinds() {
+      if (kinds) return kinds;
+      const r = await ui.attempt(() => obs.call('GetInputKindList', { unversioned: false }), t('Source types'));
       const byName = new Map();
-      for (const k of kinds) byName.set(kindName(k), k);
-      s.kinds = [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, kind]) => ({ label, kind }));
-      return s.kinds;
-    };
-    const openAddMenu = async (at) => menu(addMenuItems(await loadKinds()), at);
-    const addMenuItems = (kinds) => [
-      ...kinds.map((k) => ({ label: k.label, id: `add-${k.kind}`, action: () => addSource({ kind: k.kind, label: k.label }) })),
-      'sep',
-      { label: 'Scene', id: 'add-scene', action: () => addSource({ scene: true, label: 'Scene' }) },
-      s.caps.groups ? { label: 'Group', id: 'add-group', action: () => addGroup() } : null,
+      for (const k of (r && r.inputKinds) || []) byName.set(kindName(k), k); // the newest version of a kind wins
+      kinds = [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, kind]) => ({ label, kind, server: !NOT_ON_SERVER.test(kind) }));
+      return kinds;
+    }
+    const addItems = (ks) => [
+      ...ks.filter((k) => k.server).map((k) => ({ label: k.label, onselect: () => addSource({ kind: k.kind, label: k.label }) })),
+      '-',
+      { label: t('Scene'), icon: 'scenes', onselect: () => addSource({ scene: true, label: t('Scene') }) },
+      caps.groups ? { label: t('Group'), onselect: addGroup } : { label: `${t('Group')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+      ...(ks.some((k) => !k.server) ? ['-'] : []),
+      ...ks.filter((k) => !k.server).map((k) => ({ label: `${k.label} (${t('not on a server')})`, disabled: true })),
     ];
-
-    const addGroup = async () => {
-      const names = await allSourceNames();
-      const groupName = await prompt({ title: 'Add group', label: 'Group name', value: uniqueName('Group', names), action: 'Add', validate: (v) => (names.includes(v) ? 'Another source already has that name.' : '') });
-      if (!groupName) return;
-      await attempt(ctx, 'Add group', () => vendor(obs, 'GroupSceneItems', { sceneName: s.scene, sceneItemIds: [], groupName }));
-      await load();
-    };
+    async function openAddMenu(anchor) {
+      const ks = await loadKinds();
+      const r = anchor.getBoundingClientRect();
+      ui.openMenu(addItems(ks), { x: r.left, y: r.top, back: anchor, label: t('Add source') });
+    }
 
     // OBS's "Create new / Add existing" window for a source type
-    const addSource = async ({ kind, scene, label }) => {
-      const sceneName = s.scene;
+    async function addSource({ kind, scene, label }) {
+      const target = sceneName;
       const [names, existing] = await Promise.all([
         allSourceNames(),
         scene
-          ? obs.call('GetSceneList').then((r) => (r.scenes || []).map((x) => x.sceneName).filter((n) => n !== sceneName)).catch(() => [])
-          : obs.call('GetInputList', { inputKind: kind }).then((r) => (r.inputs || []).filter((x) => x.inputKind === kind).map((x) => x.inputName)).catch(() => []),
+          ? obs.call('GetSceneList').then((r) => (r.scenes || []).map((x) => x.sceneName).filter((n) => n !== target), () => [])
+          : obs.call('GetInputList', { inputKind: kind }).then((r) => (r.inputs || []).filter((x) => x.inputKind === kind).map((x) => x.inputName), () => []),
       ]);
-      const uid = Math.random().toString(36).slice(2, 7);
-      const newRadio = h('input', { type: 'radio', name: `w1-add-${uid}`, value: 'new', checked: !scene });
-      const oldRadio = h('input', { type: 'radio', name: `w1-add-${uid}`, value: 'existing', checked: !!scene, disabled: !existing.length });
-      const nameInput = h('input', { type: 'text', class: 'w1-input', value: uniqueName(label, names), 'aria-label': 'New source name', autocomplete: 'off', spellcheck: 'false' });
-      const pick = h('select', { class: 'w1-input', size: String(Math.min(6, Math.max(2, existing.length))), 'aria-label': 'Existing source' },
-        ...existing.map((n, i) => h('option', { value: n, selected: i === 0 }, n)));
+      const group = ui.nextId('add');
+      const radio = (value, checked, disabled) => h('input', { type: 'radio', name: group, value, checked, disabled });
+      const newRadio = radio('new', !scene, false);
+      const oldRadio = radio('existing', !!scene, !existing.length);
+      const nameInput = ui.textInput({ label: t('New source name'), value: uniqueName(label, names), autocomplete: 'off' });
+      const pickList = ui.select({ label: t('Existing source'), options: existing, value: existing[0] });
+      pickList.size = Math.min(6, Math.max(2, existing.length));
       const visible = h('input', { type: 'checkbox', checked: true });
-      const err = h('p', { class: 'w1-error', role: 'alert' });
+      const err = h('p', { class: 'field-error', role: 'alert' });
       const sync = () => {
         nameInput.disabled = !newRadio.checked;
-        pick.disabled = !oldRadio.checked;
+        pickList.disabled = !oldRadio.checked;
       };
       newRadio.addEventListener('change', sync);
       oldRadio.addEventListener('change', sync);
       sync();
-      const body = h('div', { class: 'w1-form w1-add-source' },
-        scene ? null : h('label', { class: 'w1-check' }, newRadio, h('span', {}, 'Create new')),
-        scene ? null : h('div', { class: 'w1-indent' }, nameInput),
-        h('label', { class: 'w1-check' }, oldRadio, h('span', {}, existing.length ? 'Add existing' : scene ? 'No other scenes to add' : `Add existing (no ${label} sources yet)`)),
-        existing.length ? h('div', { class: 'w1-indent' }, pick) : null,
-        h('label', { class: 'w1-check' }, visible, h('span', {}, 'Make source visible')),
-        err);
-      const v = await dialog({
-        title: `Add ${label}`, body,
-        buttons: [{ label: 'Cancel', value: null, kind: 'ghost' }, { label: 'Add', value: 'add', kind: 'primary' }],
-        onOpen: ({ box, close }) => {
-          nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), box.querySelector('[data-value="add"]').click()));
-          box.querySelector('[data-value="add"]').addEventListener('click', (e) => {
-            if (newRadio.checked && !scene) {
-              const n = nameInput.value.trim();
-              const problem = !n ? 'Type a name.' : names.includes(n) ? 'Another source already has that name.' : '';
-              if (problem) {
-                err.textContent = problem;
-                e.stopImmediatePropagation();
-              }
-            }
-          }, true);
-          void close;
+      let go = false;
+      const submit = () => {
+        if (newRadio.checked && !scene) {
+          const n = nameInput.value.trim();
+          const problem = !n ? t('Type a name.') : names.includes(n) ? t('Another source already has that name.') : '';
+          err.textContent = problem;
+          if (problem) return;
+        }
+        go = true;
+        m.close(true);
+      };
+      nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), submit()));
+      const m = ui.modal({
+        title: t('Add {kind}', { kind: label }),
+        body: h('div', { class: 'w1-form w1-add-source' },
+          scene ? null : h('label', { class: 'w1-choice' }, newRadio, h('span', {}, t('Create new'))),
+          scene ? null : h('div', { class: 'w1-indent' }, nameInput),
+          h('label', { class: 'w1-choice' }, oldRadio, h('span', {}, existing.length ? t('Add existing')
+            : scene ? t('No other scenes to add') : t('Add existing (no {kind} sources yet)', { kind: label }))),
+          existing.length ? h('div', { class: 'w1-indent' }, pickList) : null,
+          h('label', { class: 'w1-choice' }, visible, h('span', {}, t('Make source visible'))),
+          err),
+        actions: [
+          ui.button({ label: t('Cancel'), onclick: () => m.close(false) }),
+          ui.button({ label: t('Add'), variant: 'primary', attrs: { 'data-add': '' }, onclick: submit }),
+        ],
+        onclose: async () => {
+          if (!go) return;
+          const enabled = visible.checked;
+          let created;
+          if (oldRadio.checked && pickList.value) {
+            created = await ui.attempt(() => obs.call('CreateSceneItem', { sceneName: target, sourceName: pickList.value, sceneItemEnabled: enabled }), t('Add source'));
+          } else if (!scene) {
+            const inputName = nameInput.value.trim();
+            created = await ui.attempt(() => obs.call('CreateInput', { sceneName: target, inputName, inputKind: kind, inputSettings: {}, sceneItemEnabled: enabled }), t('Add source'));
+            if (created && mods.props && mods.props.openSourceProperties) mods.props.openSourceProperties(ctx, inputName); // as OBS does
+          }
+          await load();
+          if (created) select({ parent: target, sceneItemId: created.sceneItemId });
         },
       });
-      if (v !== 'add') return;
-      const enabled = visible.checked;
-      let created = null;
-      if (oldRadio.checked && pick.value) {
-        created = await attempt(ctx, 'Add source', () => obs.call('CreateSceneItem', { sceneName, sourceName: pick.value, sceneItemEnabled: enabled }));
-      } else if (!scene) {
-        const inputName = nameInput.value.trim();
-        created = await attempt(ctx, 'Add source', () => obs.call('CreateInput', { sceneName, inputName, inputKind: kind, inputSettings: {}, sceneItemEnabled: enabled }));
-        if (created) {
-          await load();
-          const it = flat().find((x) => x.sceneItemId === created.sceneItemId && x.parent === sceneName);
-          if (it) select(it);
-          openProperties(ctx, inputName); // as OBS does: a new source opens its Properties
-          return;
+    }
+
+    // ------------------------------------------------------------ selection (shared with the Preview editor, W9)
+
+    function publishSelection() {
+      const sel = list.items.filter((x) => selection.includes(key(x)));
+      const first = sel[0];
+      store.set('selectedSceneItem', first
+        ? { sceneName: first.parent, sceneItemIds: sel.filter((x) => x.parent === first.parent).map((x) => x.sceneItemId), sceneItemId: first.sceneItemId }
+        : null);
+    }
+    function select(i, additive = false) {
+      const k = key(i);
+      if (additive) selection = selection.includes(k) ? selection.filter((x) => x !== k) : [...selection, k];
+      else selection = [k];
+      publishSelection();
+      paint();
+    }
+    // the Preview editor selects too: follow it
+    store.on('selectedSceneItem', (v) => {
+      if (!v) {
+        if (selection.length) {
+          selection = [];
+          paint();
+        }
+        return;
+      }
+      const ids = v.sceneItemIds || (v.sceneItemId !== undefined ? [v.sceneItemId] : []);
+      const next = ids.map((id) => `${v.sceneName}\u0000${id}`);
+      if (next.join('|') !== selection.join('|')) {
+        selection = next;
+        paint();
+      }
+    }, { now: false });
+    const current = () => list.items.find((x) => key(x) === selection[0]) || null;
+
+    // ------------------------------------------------------------ the menu (OBS's order)
+
+    const rowOf = (i) => [...list.el.children].find((li) => li.dataset.key === key(i)) || list.el;
+    function itemMenu(i) {
+      if (!selection.includes(key(i))) select(i);
+      const sib = siblings(i);
+      const at = sib.indexOf(i);
+      const last = sib.length - 1;
+      const row = rowOf(i);
+      const clip = store.get(CLIP);
+      const multi = selection.length > 1;
+      const order = [
+        { label: t('Move Up'), icon: 'up', disabled: at <= 0, onselect: () => moveTo(i, at - 1) },
+        { label: t('Move Down'), icon: 'down', disabled: at >= last, onselect: () => moveTo(i, at + 1) },
+        { label: t('Move to Top'), disabled: at <= 0, onselect: () => moveTo(i, 0) },
+        { label: t('Move to Bottom'), disabled: at >= last, onselect: () => moveTo(i, last) },
+      ];
+      const transform = mods.transform && mods.transform.transformMenuItems
+        ? mods.transform.transformMenuItems(ctx, i.parent, [i.sceneItemId]).map((x) => ({ label: x.label, disabled: x.disabled || (i.sceneItemLocked && x.id !== 'copy' && x.id !== 'edit'), onselect: x.run }))
+        : null;
+      return [
+        kinds ? subMenu(ui, t('Add'), addItems(kinds), row, { icon: 'plus' }) : { label: t('Add'), icon: 'plus', onselect: () => openAddMenu(row) },
+        '-',
+        { label: t('Copy'), onselect: () => copyItem(i) },
+        { label: t('Paste (Reference)'), disabled: !clip, onselect: () => paste('reference') },
+        { label: t('Paste (Duplicate)'), disabled: !clip || clip.sourceType === 'OBS_SOURCE_TYPE_SCENE', onselect: () => paste('duplicate') },
+        { label: t('Duplicate'), disabled: !!i.isGroup, onselect: () => duplicateItem(i) },
+        { label: t('Add reference'), disabled: !!i.isGroup, onselect: () => referenceItem(i) },
+        '-',
+        { label: t('Copy Filters'), onselect: () => copyFilters(i) },
+        { label: t('Paste Filters'), disabled: !hasFilterClip(), onselect: () => pasteFilters(i) },
+        '-',
+        { label: t('Rename…'), onselect: () => renameItem(i) },
+        { label: t('Remove…'), icon: 'trash', danger: true, onselect: () => removeItem(i) },
+        '-',
+        subMenu(ui, t('Order'), order, row),
+        transform ? subMenu(ui, t('Transform'), transform, row) : null,
+        '-',
+        { label: t('Visible'), checked: !!i.sceneItemEnabled, onselect: () => setEnabled(i, !i.sceneItemEnabled) },
+        { label: t('Lock'), checked: !!i.sceneItemLocked, onselect: () => setLocked(i, !i.sceneItemLocked) },
+        '-',
+        !i.isGroup && i.parent === sceneName
+          ? (caps.groups ? { label: multi ? t('Group selected items…') : t('Group…'), onselect: groupSelected } : { label: `${t('Group…')} (${t(NEEDS_PLUGIN)})`, disabled: true })
+          : null,
+        i.isGroup ? (caps.groups ? { label: t('Ungroup'), onselect: () => ungroup(i) } : { label: `${t('Ungroup')} (${t(NEEDS_PLUGIN)})`, disabled: true }) : null,
+        caps.scaleFilter
+          ? subMenu(ui, t('Scale filtering'), SCALE_FILTERS.map(([v, l]) => ({ label: t(l), checked: (i.scaleFilter || 'disable') === v,
+            onselect: () => ui.attempt(() => vendorCall(obs, 'SetSceneItemScaleFilter', { sceneName: i.parent, sceneItemId: i.sceneItemId, scaleFilter: v })
+              .then(() => (i.scaleFilter = v)), t('Scale filtering')) })), row)
+          : { label: `${t('Scale filtering')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        subMenu(ui, t('Blending mode'), BLEND_MODES.map(([v, l]) => ({ label: t(l), checked: (i.sceneItemBlendMode || 'OBS_BLEND_NORMAL') === v,
+          onselect: () => ui.attempt(() => obs.call('SetSceneItemBlendMode', { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemBlendMode: v })
+            .then(() => (i.sceneItemBlendMode = v)), t('Blending mode')) })), row),
+        '-',
+        mods.filters && mods.filters.openFilters ? { label: t('Filters…'), icon: 'filters', onselect: () => openFilters(i) } : null,
+        isInput(i) && mods.props && mods.props.openSourceProperties ? { label: t('Properties…'), icon: 'settings', onselect: () => openProperties(i) } : null,
+      ];
+    }
+
+    // ------------------------------------------------------------ the list
+
+    const list = ui.list({
+      id: 'sources',
+      label: t('Sources'),
+      key,
+      empty: ui.empty({ icon: 'sources', title: t('No sources yet. Add one with +') }),
+      rowAttrs: (i) => ({
+        'data-source': i.sourceName,
+        'data-item': String(i.sceneItemId),
+        title: i.sourceName,
+        'aria-current': selection.includes(key(i)) ? 'true' : undefined, // selected (an <li> can't carry aria-selected)
+        class: [i.sceneItemEnabled ? '' : 'hidden-item', selection.includes(key(i)) && 'selected', i.depth && 'in-group'].filter(Boolean).join(' '),
+        onclick: (e) => {
+          if (e.target.closest('button, input, select, a, .drag-handle')) return;
+          select(i, e.ctrlKey || e.metaKey || e.shiftKey);
+        },
+        ondblclick: (e) => !e.target.closest('button') && isInput(i) && openProperties(i),
+        onkeydown: (e) => rowKeys(e, i),
+      }),
+      render: (i) => [
+        i.isGroup ? ui.iconButton({ icon: expanded.has(i.sourceName) ? 'chevron-down' : 'chevron-right', class: 'btn-sm expander',
+          label: expanded.has(i.sourceName) ? t('Collapse {name}', { name: i.sourceName }) : t('Expand {name}', { name: i.sourceName }),
+          attrs: { 'aria-expanded': String(expanded.has(i.sourceName)) },
+          onclick: () => {
+            if (expanded.has(i.sourceName)) expanded.delete(i.sourceName);
+            else expanded.add(i.sourceName);
+            load();
+          } }) : null,
+        h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
+          h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind)))),
+        i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')),
+        h('span', { class: 'row-actions' },
+          ui.iconButton({ icon: i.sceneItemEnabled ? 'eye' : 'eye-off', class: `eye ${i.sceneItemEnabled ? 'on' : ''}`,
+            label: i.sceneItemEnabled ? t('Hide {name}', { name: i.sourceName }) : t('Show {name}', { name: i.sourceName }),
+            pressed: i.sceneItemEnabled, onclick: () => setEnabled(i, !i.sceneItemEnabled) }),
+          ui.iconButton({ icon: i.sceneItemLocked ? 'lock' : 'unlock', class: `lock ${i.sceneItemLocked ? 'on' : ''}`,
+            label: i.sceneItemLocked ? t('Unlock {name}', { name: i.sourceName }) : t('Lock {name}', { name: i.sourceName }),
+            pressed: !!i.sceneItemLocked, onclick: () => setLocked(i, !i.sceneItemLocked) }),
+          ui.iconButton({ icon: 'more', class: 'row-more', label: t('Actions for {name}', { name: i.sourceName }), attrs: { 'aria-haspopup': 'menu' },
+            onclick: (e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              ui.openMenu(itemMenu(i), { x: r.left, y: r.bottom, back: e.currentTarget, label: t('Source actions') });
+            } })),
+      ],
+      onReorder: (i, from, to) => {
+        // within one level only (the scene, or one group)
+        const target = list.items[to];
+        if (!target || target.parent !== i.parent) {
+          ui.toast(t('Drag within the same scene or group; use Group/Ungroup to move between them.'), 'error');
+          return paint();
+        }
+        return moveTo(i, siblings(i).indexOf(target));
+      },
+      menu: itemMenu,
+    });
+
+    function rowKeys(e, i) {
+      if (e.target !== e.currentTarget) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        select(i);
+        if (isInput(i)) openProperties(i);
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        select(i, mod);
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        renameItem(i);
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        removeItem(i);
+      } else if (mod && e.key === 'c') copyItem(i);
+      else if (mod && e.key === 'v') paste('reference');
+      else if (i.isGroup && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.altKey) {
+        const open = e.key === 'ArrowRight';
+        if (open !== expanded.has(i.sourceName)) {
+          if (open) expanded.add(i.sourceName);
+          else expanded.delete(i.sourceName);
+          load();
         }
       }
-      await load();
-      if (created) {
-        const it = flat().find((x) => x.sceneItemId === created.sceneItemId && x.parent === sceneName);
-        if (it) select(it);
-      }
+    }
+
+    // ------------------------------------------------------------ toolbar
+
+    const tb = (icon, label, onclick, attrs = {}) => ui.iconButton({ icon, label, onclick, class: 'btn-sm', attrs });
+    const addBtn = tb('plus', t('Add source'), (e) => openAddMenu(e.currentTarget), { 'aria-haspopup': 'menu', 'data-act': 'add' });
+    const removeBtn = tb('minus', t('Remove source'), () => current() && removeItem(current()), { 'data-act': 'remove' });
+    const propsBtn = tb('settings', t('Properties'), () => current() && openProperties(current()), { 'data-act': 'properties' });
+    const upBtn = tb('up', t('Move source up'), () => current() && moveTo(current(), siblings(current()).indexOf(current()) - 1), { 'data-act': 'up' });
+    const downBtn = tb('down', t('Move source down'), () => current() && moveTo(current(), siblings(current()).indexOf(current()) + 1), { 'data-act': 'down' });
+    const moreBtn = tb('more', t('More source actions'), (e) => {
+      if (!current()) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      ui.openMenu(itemMenu(current()), { x: r.left, y: r.top - 8, back: e.currentTarget, label: t('Source actions') });
+    }, { 'aria-haspopup': 'menu', 'data-act': 'more' });
+    const toolbar = h('div', { class: 'dock-toolbar', role: 'toolbar', 'aria-label': t('Source actions') }, addBtn, removeBtn, propsBtn, upBtn, downBtn, moreBtn);
+    el.append(list.el, toolbar);
+
+    function paint() {
+      list.update(list.items);
+      const cur = current();
+      const sib = cur ? siblings(cur) : [];
+      const at = cur ? sib.indexOf(cur) : -1;
+      addBtn.disabled = !sceneName;
+      removeBtn.disabled = !cur;
+      propsBtn.hidden = !(mods.props && mods.props.openSourceProperties);
+      propsBtn.disabled = !cur || !isInput(cur);
+      upBtn.disabled = !cur || at <= 0;
+      downBtn.disabled = !cur || at < 0 || at >= sib.length - 1;
+      moreBtn.disabled = !cur;
+    }
+
+    // ------------------------------------------------------------ loading
+
+    const fetchItems = async (scene, group = false, depth = 0) => {
+      const r = await obs.call(group ? 'GetGroupSceneItemList' : 'GetSceneItemList', { sceneName: scene });
+      return [...(r.sceneItems || [])].sort((a, b) => b.sceneItemIndex - a.sceneItemIndex).map((x) => ({ ...x, parent: scene, depth }));
     };
-
-    // ------------------------------------------------------------ the context menu (OBS's order)
-
-    const itemMenu = (it) => {
-      const sib = siblings(it);
-      const i = sib.indexOf(it);
-      const clip = st.get('w1.clipboard');
-      const filterClip = st.get('w1.filtersClipboard');
-      const isInput = !it.isGroup && !isScene(it);
-      const multi = [...s.selection].length > 1;
-      return [
-        { label: 'Add', id: 'add', items: s.kinds ? addMenuItems(s.kinds) : [{ label: 'Loading…', disabled: true }] },
-        'sep',
-        { label: 'Copy', id: 'copy', action: () => copyItem(it) },
-        { label: 'Paste (Reference)', id: 'paste-reference', disabled: !clip, action: () => paste('reference') },
-        { label: 'Paste (Duplicate)', id: 'paste-duplicate', disabled: !clip || clip.sourceType === 'OBS_SOURCE_TYPE_SCENE', action: () => paste('duplicate') },
-        { label: 'Duplicate', id: 'duplicate', disabled: !!it.isGroup, action: () => duplicateItem(it) },
-        { label: 'Add reference', id: 'reference', disabled: !!it.isGroup, title: 'Another copy of the same source in this scene', action: () => referenceItem(it) },
-        'sep',
-        { label: 'Copy Filters', id: 'copy-filters', action: () => {
-          st.set('w1.filtersClipboard', it.sourceName);
-          toast(ctx, `Filters of “${it.sourceName}” copied`);
-        } },
-        { label: 'Paste Filters', id: 'paste-filters', disabled: !filterClip || filterClip === it.sourceName, action: async () => {
-          const n = await attempt(ctx, 'Paste Filters', () => copyFiltersTo(filterClip, it.sourceName));
-          if (n !== undefined) toast(ctx, `${n} filter${n === 1 ? '' : 's'} pasted on “${it.sourceName}”`);
-        } },
-        'sep',
-        { label: 'Rename…', id: 'rename', action: () => renameItem(it) },
-        { label: 'Remove…', id: 'remove', danger: true, action: () => removeItem(it) },
-        'sep',
-        { label: 'Order', id: 'order', items: [
-          { label: 'Move up', id: 'move-up', disabled: i <= 0, action: () => moveBy(it, -1) },
-          { label: 'Move down', id: 'move-down', disabled: i >= sib.length - 1, action: () => moveBy(it, 1) },
-          { label: 'Move to top', id: 'move-top', disabled: i <= 0, action: () => moveTo(it, 0) },
-          { label: 'Move to bottom', id: 'move-bottom', disabled: i >= sib.length - 1, action: () => moveTo(it, sib.length - 1) },
-        ] },
-        { label: 'Transform', id: 'transform', items: transformMenu(ctx, it.parent, it.sceneItemId, { locked: !!it.sceneItemLocked })
-          .map((x) => (x && x.id === 'edit-transform' ? { ...x, action: () => openTransformDialog(ctx, it.parent, it.sceneItemId, it.sourceName) } : x)) },
-        'sep',
-        { label: 'Visible', id: 'visible', checked: !!it.sceneItemEnabled, action: () => setVisible(it, !it.sceneItemEnabled) },
-        { label: 'Lock', id: 'lock', checked: !!it.sceneItemLocked, action: () => setLocked(it, !it.sceneItemLocked) },
-        s.caps.groups ? 'sep' : null,
-        s.caps.groups && !it.isGroup && it.parent === s.scene ? { label: multi ? 'Group selected items…' : 'Group…', id: 'group', action: () => groupSelected() } : null,
-        s.caps.groups && it.isGroup ? { label: 'Ungroup', id: 'ungroup', action: () => ungroup(it) } : null,
-        'sep',
-        s.caps.scaleFilter ? { label: 'Scale filtering', id: 'scale-filtering', items: SCALE_FILTERS.map(([v, l]) => ({
-          label: l, id: `scale-${v}`, checked: (it.scaleFilter || 'disable') === v,
-          action: () => attempt(ctx, 'Scale filtering', async () => {
-            await vendor(obs, 'SetSceneItemScaleFilter', { sceneName: it.parent, sceneItemId: it.sceneItemId, scaleFilter: v });
-            it.scaleFilter = v;
-          }),
-        })) } : null,
-        { label: 'Blending mode', id: 'blending', items: BLEND_MODES.map(([v, l]) => ({
-          label: l, id: `blend-${v}`, checked: (it.sceneItemBlendMode || 'OBS_BLEND_NORMAL') === v,
-          action: () => attempt(ctx, 'Blending mode', async () => {
-            await obs.call('SetSceneItemBlendMode', { sceneName: it.parent, sceneItemId: it.sceneItemId, sceneItemBlendMode: v });
-            it.sceneItemBlendMode = v;
-          }),
-        })) },
-        'sep',
-        s.filters ? { label: 'Filters…', id: 'filters', action: () => s.filters(ctx, it.sourceName) } : null,
-        isInput ? { label: 'Properties…', id: 'properties', action: () => openProperties(ctx, it.sourceName) } : null,
-      ];
-    };
-
-    // ------------------------------------------------------------ events
-
-    life.add(st.on('w1.scene', load));
-    life.add(st.on('w1.item', () => render()));
-    for (const e of ['SceneItemCreated', 'SceneItemRemoved', 'SceneItemListReindexed', 'InputNameChanged', 'SceneNameChanged']) life.on(e, load);
-    life.on('SceneItemEnableStateChanged', (d) => {
-      const it = flat().find((x) => x.parent === d.sceneName && x.sceneItemId === d.sceneItemId);
-      if (it) {
-        it.sceneItemEnabled = d.sceneItemEnabled;
-        render();
+    let seq = 0;
+    async function load() {
+      const scene = sourcesScene() || '';
+      if (scene !== sceneName) {
+        selection = [];
+        sceneName = scene;
+        publishSelection();
       }
-    });
-    life.on('SceneItemLockStateChanged', (d) => {
-      const it = flat().find((x) => x.parent === d.sceneName && x.sceneItemId === d.sceneItemId);
-      if (it) {
-        it.sceneItemLocked = d.sceneItemLocked;
-        render();
+      sceneLabel.textContent = sceneName;
+      if (!sceneName) {
+        list.update([]);
+        return paint();
       }
+      const n = ++seq;
+      const top = await ui.attempt(() => fetchItems(sceneName), t('Sources'));
+      if (!top || n !== seq || scene !== sourcesScene()) return;
+      const rows = [];
+      for (const it of top) {
+        rows.push(it);
+        if (it.isGroup && expanded.has(it.sourceName)) rows.push(...await fetchItems(it.sourceName, true, 1).catch(() => []));
+      }
+      if (n !== seq) return;
+      list.update(rows);
+      const keys = new Set(rows.map(key));
+      const kept = selection.filter((k) => keys.has(k));
+      if (kept.length !== selection.length) {
+        selection = kept;
+        publishSelection();
+      }
+      paint();
+    }
+    for (const k of ['program', 'preview', 'studio']) store.on(k, load, { now: false });
+    for (const e of ['SceneItemEnableStateChanged', 'SceneItemLockStateChanged', 'SceneItemCreated', 'SceneItemRemoved',
+      'SceneItemListReindexed', 'InputNameChanged', 'SceneNameChanged']) obs.on(e, load);
+    obs.onConnect(() => {
+      load();
+      capabilities(obs).then((c) => {
+        caps = c || {};
+        paint();
+      });
+      loadKinds();
     });
-    capabilities(obs).then((c) => {
-      s.caps = c || {};
-      if (life.alive) render();
-    });
-    filtersOpener().then((fn) => (s.filters = fn));
-    loadKinds();
-    load();
-  },
-  unmount() {
-    if (this._life) this._life.end();
+    // the other lanes' modules, when they have landed
+    optionalModule('../ui/properties-dialog.js').then((m) => { mods.props = m; paint(); });
+    optionalModule('./filters.js').then((m) => { mods.filters = m; });
+    optionalModule('./transform.js').then((m) => { mods.transform = m; });
   },
 };

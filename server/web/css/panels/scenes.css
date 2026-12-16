@@ -1,5 +1,14 @@
-/* Scenes dock (lane W1). Shared rows/toolbars: w1-kit.css */
-.w1-scenes .w1-row.program { box-shadow: inset 3px 0 0 var(--w1-live); }
-.w1-scenes .w1-row.preview { box-shadow: inset 3px 0 0 var(--w1-ok); }
-.w1-scenes .w1-row.selected.program { border-color: var(--w1-live); }
-.w1-scenes .w1-row.selected.preview { border-color: var(--w1-ok); }
+/* Scenes dock editing (lane W1). Tokens only (css/tokens.css). */
+#scenes .list-row.selected { box-shadow: inset 3px 0 0 var(--accent); background: var(--bg-hover); }
+#scenes .list-row .row-more { margin-left: auto; }
+#scenes.no-reorder .drag-handle { visibility: hidden; width: var(--space-2); }
+/* grid view: tiles that read well on a phone */
+#scenes.scenes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-2); }
+#scenes.scenes-grid .list-row { min-height: calc(var(--touch) * 1.6); flex-wrap: wrap; align-content: center; padding: var(--space-2); }
+#scenes.scenes-grid .list-row .name { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; font-family: var(--font-display); }
+#scenes.scenes-grid .drag-handle { display: none; }
+.dock-toolbar { display: flex; align-items: center; gap: var(--space-1); padding-top: var(--space-1); margin-top: var(--space-1); border-top: 1px solid var(--border); flex-wrap: wrap; }
+.dock-toolbar .spacer { flex: 1; }
+.w1-form { display: grid; gap: var(--space-3); }
+.w1-hint { margin: 0; color: var(--text-muted); }
+.field-error { margin: 0; min-height: 1.2em; color: var(--danger); font-size: var(--text-sm); }
