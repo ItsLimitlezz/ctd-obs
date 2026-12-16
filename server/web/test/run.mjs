@@ -689,6 +689,30 @@ async function supervisedTests(browser) {
   await answer(page, true);
   await until(() => !fake.state.streaming);
   STATUS.profiles[0].status = 'live';
+
+  // per-output states from the plugin's GetSupervisedState, in Relay's words (Outputs to Relay)
+  fake.state.supervisedOutputs = {
+    landscape: { state: 'stopped', reason: '', paused_by_user: true, set: true },
+    vertical: { state: 'unset', reason: 'This profile has no vertical destination.', paused_by_user: false, set: false },
+  };
+  await page.click('#rail [data-nav="outputs-relay"]');
+  const outState = (key) => page.$eval(`#outputs-relay [data-out="${key}"] .ctd-out-state .pill`, (e) => [e.dataset.state, e.textContent]).catch(() => []);
+  const outDetail = (key) => page.textContent(`#outputs-relay [data-out="${key}"] .ctd-out-detail`).catch(() => '');
+  check(await until(async () => (await outState('landscape')).join() === 'stopped,Stopped', 6000), 'supervised state: stopped → "Stopped"');
+  check((await outDetail('landscape')).includes('Stopped by a person'), 'supervised state: stopped by a person, and it stays off');
+  check(await until(async () => (await outState('vertical')).join() === 'unset,Not set up'), 'supervised state: unset → "Not set up"');
+  check((await outDetail('vertical')).includes('no vertical destination'), 'supervised state: the reason is shown');
+  fake.state.supervisedOutputs.landscape = { state: 'error', reason: 'Relay refused the stream key.', paused_by_user: false, set: true };
+  check(await until(async () => (await outState('landscape')).join() === 'error,Error', 6000) &&
+    (await outDetail('landscape')).includes('Relay refused'), 'supervised state: error → "Error" with its reason');
+  fake.state.supervisedOutputs.landscape = { state: 'reconnecting', reason: '', paused_by_user: false, set: true };
+  check(await until(async () => (await outState('landscape')).join() === 'reconnecting,Reconnecting', 6000), 'supervised state: reconnecting');
+  fake.state.supervisedOutputs.landscape = { state: 'starting', reason: '', paused_by_user: false, set: true };
+  check(await until(async () => (await outState('landscape')).join() === 'starting,Starting', 6000), 'supervised state: starting');
+  fake.state.supervisedOutputs.landscape = { state: 'live', reason: '', paused_by_user: false, set: true };
+  check(await until(async () => (await outState('landscape')).join() === 'live,Sending', 6000), 'supervised state: live → "Sending"');
+  await page.keyboard.press('Escape');
+  fake.state.supervisedOutputs = undefined;
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
   check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');
