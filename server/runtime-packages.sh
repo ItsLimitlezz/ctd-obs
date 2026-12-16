@@ -29,7 +29,7 @@ LIBRARIES='
   libqt6dbus6 libqt6gui6 libqt6network6 libqt6svg6 libqt6widgets6 libqt6xml6 librabbitmq4 librav1e0.8 libraw1394-11
   librist4 librsvg2-2 librtmp1 librubberband3 libsamplerate0 libsasl2-2 libseccomp2 libselinux1 libserd-0-0
   libsharpyuv0 libshine3 libsnappy1v5 libsndfile1 libsodium23 libsord-0-0 libsoxr0 libspeex1 libspeexdsp1
-  libsratom-0-0 libsrt1.5-gnutls libsrt1.5-openssl libssh-4 libssh2-1t64 libssl3t64 libstdc++6 libsvtav1enc2
+  libsratom-0-0 libsrt1.5-gnutls libssh-4 libssh2-1t64 libssl3t64 libstdc++6 libsvtav1enc2
   libswresample6 libswscale9 libsystemd0 libtasn1-6 libthai0 libtheoradec2 libtheoraenc2 libtwolame0 libudev1
   libudfread3 libunibreak6 libunistring5 libusb-1.0-0 libuuid1 libv4l-0t64 libv4lconvert0t64 libva-drm2 libva-x11-2
   libva2 libvdpau1 libvidstab1.1 libvorbis0a libvorbisenc2 libvorbisfile3 libvpl2 libvpx12 libvulkan1 libwebp7
