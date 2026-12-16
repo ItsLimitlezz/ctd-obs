@@ -1,13 +1,13 @@
 // Lane W1's fake obs-websocket requests: editing scenes, sources and groups (Scenes and Sources docks), and the CTD
 // plugin's requests for what obs-websocket 5 lacks (W5, ctd-obs-plugin #82: SetSceneIndex, CreateGroup,
 // UngroupSceneItem, Get/SetSceneItemOptions(List)). Scene items keep sceneItemIndex = their place in the array
-// (0 = bottom, as OBS). Scene item requests take a group's name as sceneName, as obs-websocket does.
+// (0 = bottom, as OBS). Scene item requests take a group's name as sceneName, as obs-websocket does. Groups follow
+// W9's model (test/fake/w9-transforms.mjs): state.groups[name] = true, the group's items in state.items[name].
+// Transforms (W9) and filters (W2) are answered by those lanes' plugins.
 //
 // helpers (fake.plugins['w1-scenes']): seed() adds a group and two sources to Camera 1; snapshot() / restore()
 // put the shared state back after W1's suite, so later suites see the scenes they expect.
 
-const WRITABLE = ['positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
-  'boundsWidth', 'boundsHeight', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'cropToBounds'];
 // the same shape as fake-obs.mjs's makeTransform (W9)
 function transform(o = {}) {
   const t = {
@@ -19,7 +19,7 @@ function transform(o = {}) {
   t.height = (t.sourceHeight - t.cropTop - t.cropBottom) * Math.abs(t.scaleY);
   return t;
 }
-const SNAP_KEYS = ['scenes', 'items', 'groups', 'inputs', 'program', 'preview', 'studio', 'overrides', 'filters', 'inputSettings'];
+const SNAP_KEYS = ['scenes', 'items', 'groups', 'inputs', 'program', 'preview', 'studio', 'overrides', 'filters', 'inputSettings', 'w1NextItemId'];
 const KINDS = ['image_source', 'color_source_v3', 'text_ft2_source_v2', 'ffmpeg_source', 'pulse_input_capture',
   'pulse_output_capture', 'xshm_input_v2', 'ctd_live_source', 'v4l2_input'];
 
@@ -28,9 +28,9 @@ export default ({ state: st, emit }) => {
   const isScene = (n) => st.scenes.includes(n);
   const kindOf = (n) => (st.inputs.find((i) => i.inputName === n) || {}).inputKind || null;
   const input = (n) => st.inputs.find((i) => i.inputName === n);
+  const isGroupName = (n) => !!(st.groups && st.groups[n]);
   const listOf = (name) => {
-    if (st.items[name] || isScene(name)) return (st.items[name] ||= []);
-    if (st.groups[name]) return st.groups[name];
+    if (isScene(name) || isGroupName(name)) return (st.items[name] ||= []);
     throw [600, `No scene or group named ${name}`];
   };
   // array order = OBS order; sceneItemIndex follows it (other lanes' handlers read the field)
@@ -70,14 +70,14 @@ export default ({ state: st, emit }) => {
     return it;
   };
   const renameAll = (from, to) => {
-    for (const list of [...Object.values(st.items), ...Object.values(st.groups)]) for (const it of list) if (it.sourceName === from) it.sourceName = to;
+    for (const list of Object.values(st.items)) for (const it of list) if (it.sourceName === from) it.sourceName = to;
   };
   const sceneList = () => st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` }));
   const ok = (o = {}) => ({ ok: true, ...o });
   const refuse = (error) => ({ ok: false, error });
 
   return {
-    state: { groups: {}, overrides: {}, filters: {}, inputSettings: {}, w1NextItemId: 100 },
+    state: { groups: {}, overrides: {}, inputSettings: {}, w1NextItemId: 100 },
     requests: {
       GetSceneItemList: (d) => {
         if (!isScene(d.sceneName)) throw [600, 'No scene by that name'];
@@ -85,8 +85,8 @@ export default ({ state: st, emit }) => {
       },
       GetGroupList: () => ({ groups: Object.keys(st.groups) }),
       GetGroupSceneItemList: (d) => {
-        if (!st.groups[d.sceneName]) throw [600, 'No group by that name'];
-        return { sceneItems: ordered(st.groups[d.sceneName]).map(full) };
+        if (!isGroupName(d.sceneName)) throw [600, 'No group by that name'];
+        return { sceneItems: ordered(st.items[d.sceneName] || []).map(full) };
       },
       SetSceneItemEnabled: (d) => {
         find(d.sceneName, d.sceneItemId).sceneItemEnabled = d.sceneItemEnabled;
@@ -103,17 +103,6 @@ export default ({ state: st, emit }) => {
         list.splice(Math.max(0, Math.min(list.length, d.sceneItemIndex)), 0, it);
         reindex(list);
         emit('SceneItemListReindexed', { sceneName: d.sceneName, sceneItems: list.map((i) => ({ sceneItemId: i.sceneItemId, sceneItemIndex: i.sceneItemIndex })) });
-      },
-      GetSceneItemTransform: (d) => ({ sceneItemTransform: { ...find(d.sceneName, d.sceneItemId).sceneItemTransform } }),
-      SetSceneItemTransform: (d) => {
-        const it = find(d.sceneName, d.sceneItemId);
-        const t = d.sceneItemTransform || {};
-        for (const k of Object.keys(t)) if (!WRITABLE.includes(k)) throw [400, `${k} is not settable`];
-        if (t.boundsWidth !== undefined && t.boundsWidth < 1) throw [402, 'boundsWidth below 1'];
-        if (t.boundsHeight !== undefined && t.boundsHeight < 1) throw [402, 'boundsHeight below 1'];
-        it.sceneItemTransform = transform({ ...it.sceneItemTransform, ...t });
-        st.transformSets = (st.transformSets || 0) + 1;
-        emit('SceneItemTransformChanged', { sceneName: d.sceneName, sceneItemId: d.sceneItemId, sceneItemTransform: { ...it.sceneItemTransform } });
       },
       GetSceneItemBlendMode: (d) => ({ sceneItemBlendMode: find(d.sceneName, d.sceneItemId).blend || 'OBS_BLEND_NORMAL' }),
       SetSceneItemBlendMode: (d) => {
@@ -139,16 +128,16 @@ export default ({ state: st, emit }) => {
         emit('SceneListChanged', { scenes: sceneList() });
       },
       SetSceneName: (d) => {
-        const group = !!st.groups[d.sceneName];
+        const group = isGroupName(d.sceneName);
         if (!group && !isScene(d.sceneName)) throw [600, 'No scene by that name'];
         free(d.newSceneName);
+        st.items[d.newSceneName] = st.items[d.sceneName] || [];
+        delete st.items[d.sceneName];
         if (group) {
           st.groups[d.newSceneName] = st.groups[d.sceneName];
           delete st.groups[d.sceneName];
         } else {
           st.scenes = st.scenes.map((x) => (x === d.sceneName ? d.newSceneName : x));
-          st.items[d.newSceneName] = st.items[d.sceneName] || [];
-          delete st.items[d.sceneName];
           if (st.program === d.sceneName) st.program = d.newSceneName;
           if (st.preview === d.sceneName) st.preview = d.newSceneName;
         }
@@ -190,7 +179,7 @@ export default ({ state: st, emit }) => {
         i.inputName = d.newInputName;
         renameAll(d.inputName, d.newInputName);
         st.inputSettings[d.newInputName] = st.inputSettings[d.inputName] || {};
-        st.filters[d.newInputName] = st.filters[d.inputName] || [];
+        if (st.filters && st.filters[d.inputName]) st.filters[d.newInputName] = st.filters[d.inputName];
         emit('InputNameChanged', { oldInputName: d.inputName, inputName: d.newInputName });
       },
       GetInputSettings: (d) => {
@@ -221,17 +210,6 @@ export default ({ state: st, emit }) => {
         return { sceneItemId: copy.sceneItemId };
       },
 
-      GetSourceFilterList: (d) => ({ filters: (st.filters[d.sourceName] || []).map((f) => ({ ...f })) }),
-      CreateSourceFilter: (d) => {
-        const list = (st.filters[d.sourceName] ||= []);
-        if (list.some((f) => f.filterName === d.filterName)) throw [601, 'A filter already has that name'];
-        list.push({ filterName: d.filterName, filterKind: d.filterKind, filterSettings: d.filterSettings || {}, filterEnabled: true, filterIndex: list.length });
-      },
-      SetSourceFilterEnabled: (d) => {
-        const f = (st.filters[d.sourceName] || []).find((x) => x.filterName === d.filterName);
-        if (!f) throw [600, 'No filter by that name'];
-        f.filterEnabled = d.filterEnabled;
-      },
     },
 
     // W5's requests (ctd-obs-plugin #82, docs/api.md "More of OBS")
@@ -257,7 +235,8 @@ export default ({ state: st, emit }) => {
         const list = ordered(listOf(d.sceneName));
         const picked = list.filter((i) => ids.includes(i.sceneItemId));
         if (picked.some((i) => i.isGroup)) return refuse("groups can't nest");
-        st.groups[d.groupName] = picked;
+        st.groups[d.groupName] = true;
+        st.items[d.groupName] = picked;
         reindex(picked);
         const at = picked.length ? Math.max(...picked.map((i) => list.indexOf(i))) - picked.length + 1 : list.length;
         const rest = list.filter((i) => !picked.includes(i));
@@ -272,10 +251,11 @@ export default ({ state: st, emit }) => {
         const list = ordered(listOf(d.sceneName));
         const g = list.find((i) => i.sceneItemId === d.sceneItemId && i.isGroup);
         if (!g) return refuse('not a group');
-        const kids = (st.groups[g.sourceName] || []).map((k) => ({ ...k, sceneItemId: nextId() }));
+        const kids = (st.items[g.sourceName] || []).map((k) => ({ ...k, sceneItemId: nextId() }));
         list.splice(list.indexOf(g), 1, ...kids);
         reindex(list);
         delete st.groups[g.sourceName];
+        delete st.items[g.sourceName];
         emit('SceneItemRemoved', { sceneName: d.sceneName, sourceName: g.sourceName, sceneItemId: g.sceneItemId });
         return ok();
       },
@@ -300,16 +280,17 @@ export default ({ state: st, emit }) => {
       seed() {
         if (st.groups.Graphics) return;
         st.inputs.push({ inputName: 'Logo', inputKind: 'image_source', audio: false }, { inputName: 'Clock', inputKind: 'text_ft2_source_v2', audio: false });
+        if (!st.inputs.some((i) => i.inputName === 'CTD cam B')) st.inputs.push({ inputName: 'CTD cam B', inputKind: 'ctd_live_source', audio: false });
         const list = ordered(st.items['Camera 1']);
         list.push({ sceneItemId: 3, sourceName: 'Graphics', sceneItemEnabled: true, sceneItemLocked: false, isGroup: true,
           sceneItemIndex: list.length, sceneItemTransform: transform() });
-        st.groups.Graphics = [
+        st.groups.Graphics = true;
+        st.items.Graphics = [
           { sceneItemId: 1, sourceName: 'Logo', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
             sceneItemTransform: transform({ positionX: 1460, positionY: 40, sourceWidth: 400, sourceHeight: 200 }) },
           { sceneItemId: 2, sourceName: 'Clock', sceneItemEnabled: false, sceneItemLocked: false, sceneItemIndex: 1,
             sceneItemTransform: transform({ sourceWidth: 300, sourceHeight: 80 }) },
         ];
-        st.filters['CTD cam A'] = [{ filterName: 'Color Correction', filterKind: 'color_filter_v2', filterEnabled: true, filterIndex: 0, filterSettings: { gamma: 0.1 } }];
         st.inputSettings['CTD cam A'] = { feed: 'cam-a' };
       },
       // only the keys W1's suite changes (plain data)

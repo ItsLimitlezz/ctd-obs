@@ -150,9 +150,9 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await page.click(`${src('Graphics')} .expander`);
     check(await until(async () => (await page.$(src('Clock'))) !== null), 'W1 sources: expand a group');
     check((await page.textContent(`${src('Clock')} .pill`)).includes('Hidden'), 'W1 sources: hidden shown with icon and word');
-    check((await page.textContent(`${src('Logo')} .kind`)) === 'Image', 'W1 sources: each row says its type');
+    check((await page.textContent(`${src('Lower third')} .kind`)) === 'Image', 'W1 sources: each row says its type');
     await page.click(`${src('Clock')} .eye`);
-    check(await until(() => fake.state.groups.Graphics[1].sceneItemEnabled === true), 'W1 sources: show a source inside a group');
+    check(await until(() => fake.state.items.Graphics.find((x) => x.sourceName === 'Clock').sceneItemEnabled === true), 'W1 sources: show a source inside a group');
 
     // add: type picker
     await page.click(sourceTool('add'));
@@ -165,6 +165,11 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await page.waitForSelector('.w1-add-source');
     await page.click('.modal [data-add]');
     check(await until(() => !!item('Camera 1', 'Color Source')), 'W1 sources: create a new source');
+    // as OBS does, a new source opens its Properties (W6)
+    check(await until(async () => (await page.$$('.scrim')).length > 0 && (await page.textContent('.scrim')).includes('Color Source')),
+      'W1 sources: a new source opens its Properties (W6)');
+    await sleep(300);
+    await page.keyboard.press('Escape');
     await page.waitForSelector('.scrim', { state: 'detached' });
     await page.click(sourceTool('add'));
     await page.click('.menu .menu-item span:text-is("Image")');
@@ -240,13 +245,13 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await sourceMenu('CTD cam B');
     await page.click(mi('Paste (Duplicate)'));
     check(await until(() => !!item('Camera 2', 'CTD cam A 2')), 'W1 sources: Paste (Duplicate) makes a new source');
-    check(await until(() => (fake.state.filters['CTD cam A 2'] || []).length === 1) && (fake.state.inputSettings['CTD cam A 2'] || {}).feed === 'cam-a',
+    check(await until(() => (fake.state.filters['CTD cam A 2'] || []).length === (fake.state.filters['CTD cam A'] || []).length && (fake.state.filters['CTD cam A 2'] || []).length > 0) && (fake.state.inputSettings['CTD cam A 2'] || {}).feed === 'cam-a',
       'W1 sources: … with the same settings and filters');
     await sourceMenu('CTD cam A');
     await page.click(mi('Copy Filters'));
     await sourceMenu('CTD cam B');
     await page.click(mi('Paste Filters'));
-    check(await until(() => (fake.state.filters['CTD cam B'] || []).length === 1), 'W1 sources: Copy / Paste Filters');
+    check(await until(() => (fake.state.filters['CTD cam B'] || []).length > 0), 'W1 sources: Copy / Paste Filters (W2\'s filterMenuItems)');
 
     // multi-select, group, ungroup (CTD plugin)
     await page.click(`${src('CTD cam B')} .name`);
@@ -255,7 +260,7 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await sourceMenu('CTD cam A');
     await page.click(mi('Group selected items…'));
     await prompt('Cams');
-    check(await until(() => (fake.state.groups.Cams || []).length === 2), 'W1 sources: group selected items');
+    check(await until(() => !!fake.state.groups.Cams && (fake.state.items.Cams || []).length === 2), 'W1 sources: group selected items');
     await until(async () => (await page.$(src('Cams'))) !== null);
     await sourceMenu('Cams');
     await page.click(mi('Ungroup'));
