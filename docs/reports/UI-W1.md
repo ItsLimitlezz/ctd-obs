@@ -1,11 +1,15 @@
 # UI lane W1 report: Scenes and Sources editing (2026-12-16)
 
-**Status:** PR #74 `ui/w1-scenes-sources` → `ctd/f7-web` is up to date with the base and waiting for Lucia.
+**Status:** **PR #74 merged** into `ctd/f7-web` (2026-12-16 07:21). Follow-up **PR #89** is open: test fake only, it announces W5's requests through W0's plugin capabilities (#86).
 
-**Tests:**
-- Local: `node server/web/test/run.mjs` passes 372, fails 0 on the merged tree (50 of the checks are W1's).
-- W8's `ux-audit.mjs --strict`: 0 serious.
-- CI: one run failed on an unhandled ECONNRESET in the supervised test's stand-in proxy (base CI was green). I added an error handler and pushed; that rerun hadn't reported when I wrote this.
+**Tests:** 815 passed, 0 failed locally on #89's tree. CI "CTD OBS Web tests" was green on #74's final head, dd95d0f. W8's `ux-audit.mjs --strict`: 0 serious.
+
+## Since the last report
+- Moved into W0's lane layout (#80): `css/lanes/w1.css`, `test/fake/w1-scenes.mjs`, `test/suites/w1-scenes-sources.mjs`. Shared files are untouched except two core-check fixes in `run.mjs` (Order ▸ in the source menu; the proxy socket error handler).
+- Switched to W5's real API (#82): GetCapabilities, SetSceneIndex, CreateGroup (ids as objects), UngroupSceneItem, Get/SetSceneItemOptions(List). New Blending method ▸ menu.
+- Hooks now in use: W2's `filterMenuItems` (Filters / Copy / Paste in both menus), W6's `ctx.ui.openSourceProperties` (a new source opens Properties), W9's `transformMenuItems`.
+- The fake follows W9's group model; transforms are left to W9 and filters to W2.
+- W8's items: submenus open in place of the parent with "‹ back" (phone drill-down); statusPill; no nested-interactive left (0 serious). Also: a hidden source's name collapsed to 0 px in a narrow dock (fixed).
 
 ## What changed since the first push
 - **Rebuilt on W0's shell (#71).** W1 now extends `js/panels/scenes.js` and `js/panels/sources.js` with `ctx.ui` and W0's tokens. W1's own kit, the test harness and the parallel panels are gone.
