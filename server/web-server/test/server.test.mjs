@@ -283,6 +283,39 @@ describe('health in Relay Pro Max: software rendering', () => {
   });
 });
 
+describe('health in Relay Pro Max: the vertical canvas switched off', () => {
+  it('/healthz says verticalCanvas and outputs.vertical "off" as the plugin reports them', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'off' }, { verticalCanvas: false });
+      let body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.vertical === 'off' ? b : null;
+      });
+      assert.deepEqual(body.outputs, { landscape: 'live', vertical: 'off' });
+      assert.equal(body.verticalCanvas, false);
+      sup.set({ landscape: 'live', vertical: 'starting' }, { verticalCanvas: true });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.verticalCanvas === true ? b : null;
+      });
+      assert.equal(body.outputs.vertical, 'starting');
+      sup.set({ landscape: 'live', vertical: 'live' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.vertical === 'live' ? b : null;
+      });
+      assert.equal(body.verticalCanvas, undefined, 'an older plugin: left out (Relay reads it as on)');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
 describe('health while CTD OBS is down', () => {
   it('starting during the grace time, then crashed; still 200 while the page can serve', async () => {
     const env = { CTD_OBS_WS_PORT: '1', CTD_OBS_WS_PASSWORD_FILE: passwordFile };

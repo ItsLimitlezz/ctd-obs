@@ -34,7 +34,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
     });
 
-  const SUPERVISED_STATES = new Set(['live', 'reconnecting', 'starting', 'stopped', 'unset', 'error']);
+  // 'off': the vertical canvas is switched off (no GPU: Relay makes the vertical from the landscape)
+  const SUPERVISED_STATES = new Set(['live', 'reconnecting', 'starting', 'stopped', 'unset', 'error', 'off']);
   const RENDERERS = new Set(['software', 'gpu']);
   // one printable line of at most 120 characters (Relay Pro's card shows it as a tooltip)
   const rendererName = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, ' ').slice(0, 120) : '');
@@ -68,6 +69,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
           supervised = { landscape: o.landscape.state, vertical: o.vertical.state };
         // what OBS draws with (plugin: renderer "software" | "gpu", rendererName): Relay's card says "Software
         // rendering (no GPU)" for "software"; anything else is left out
+        if (d.supervised && typeof d.verticalCanvas === 'boolean') next.verticalCanvas = d.verticalCanvas;
         if (d.supervised && RENDERERS.has(d.renderer)) {
           next.renderer = d.renderer;
           next.rendererName = rendererName(d.rendererName);
@@ -143,6 +145,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       const obs = identified ? 'running' : everUp ? 'crashed' : now() - startedAt < startGraceMs ? 'starting' : 'crashed';
       const body = { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
         cpu: identified ? health.cpu : 0, skippedFrames: health.skippedFrames };
+      if (typeof health.verticalCanvas === 'boolean') body.verticalCanvas = health.verticalCanvas; // absent: on (older)
       if (health.renderer) { // only once the plugin has said (missing: unknown, Relay shows nothing)
         body.renderer = health.renderer;
         body.rendererName = health.rendererName;
