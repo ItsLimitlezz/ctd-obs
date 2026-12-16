@@ -58,8 +58,10 @@ plugin's vendor requests) over `/ws`.
   is no vertical switching, Juan 2026-12-16).
 - **CTD Relay**: whether CTD OBS is paired; pair it from the page (CTD Relay's address, then the pairing code and
   approve link to approve in CTD Relay, exactly as in the dock); pick this OBS's profile. New plugin vendor requests:
-  `GetRelayStatus`, `SetRelayServer`, `StartRelayPairing`, `CancelRelayPairing`, `SetRelayProfile`, event
-  `RelayStatusChanged`. No token ever reaches the page.
+  `GetRelayStatus`, `SetRelayServer`, `StartRelayPairing`, `DisconnectRelay`, `SetRelayProfile` (plugin #76; the page
+  asks `GetRelayStatus` again every 2 s while pairing, every 5 s otherwise). A code nobody approves expires by itself
+  in CTD Relay; there's no separate cancel. No token ever reaches the page. In Relay Pro Max the link is managed
+  (`managed: true`, "Linked to this server's Relay") and the changing requests answer "managed by Relay Pro".
 - **Feeds and sync**: CTD Live / CTD Relay Feed sources with their state (`GetFeeds`), reconnect; sync groups with
   Sync all and nudges (`GetSyncGroups`, `SyncGroupNow`, `NudgeSyncSource`), as in the Feeds dock.
 - **Stream settings**: the stream service (server, stream key, shown masked) through `Get/SetStreamServiceSettings`.
