@@ -1,6 +1,6 @@
 # UI-W10: CTD panels (2026-12-16)
 
-Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (the panels, ported onto W0's shell) and #77 (W8 review fixes, W8 OK, axe 0 violations) are both in `ctd/f7-web`.
+Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (the panels, ported onto W0's shell), #77 (W8 review fixes) and #84 (own-files layout, Outputs to Relay panel, shared primary buttons) are all in `ctd/f7-web`, each with W8 OK and green CI.
 
 ## Delivered
 - `js/panels/relay.js`
@@ -43,9 +43,15 @@ Lane W10 (Mid dev, Lucia's team). Status: **merged**. ItsLimitlezz/ctd-obs#68 (t
 - W0 fixed the `.pill-error` contrast. `.btn-primary` (white on `--brand-from` #0b8fb0, 3.77:1) is still below AA and is still a warning in `w10.mjs`.
 - Tests: `w10.mjs` 91/91, `run.mjs` 122/122.
 
+## #84 (merged)
+- **Outputs to Relay** is its own nav panel, shown only on Relay Pro Max (`panel.when: store.supervised`). The CTD Relay drawer links to it. Where only the plugin says managed, the card stays in the drawer.
+- **Main buttons** use the shared `.btn-primary` again, on W0's AA gradient. `w10.mjs` checks contrast with no exceptions.
+- **W10's own files only:**
+  - styles in `css/lanes/w10.css`;
+  - fake requests in `test/fake/w10-ctd.mjs`, with core `fake-obs.mjs` back to its pre-W10 content plus `auth: false`;
+  - panels registered in `js/panels/lanes/w10.js`;
+  - `run.mjs` untouched.
+- Tests at merge: `w10.mjs` 99/99, `run.mjs` 342/342, web-server 16/16. W0 and W8 approved.
+
 ## Open points
-1. **Next W10 PR, after W0's follow-up (`ui/w0-followup`) merges:**
-   - move Outputs to Relay into its own nav panel with `when: (store) => !!store.get('supervised')`;
-   - use `--on-air` and `--danger`;
-   - W0 decides whether the main buttons go back to `.btn-primary` once `--brand-gradient-strong` is in.
-2. **W6:** the shared properties form must accept kind `output` (`vertical_canvas_stream`) before the vertical Encoder settings button appears.
+1. **W6:** the shared properties form must accept kind `output` (`vertical_canvas_stream`) before the vertical Encoder settings button appears.
