@@ -22,9 +22,11 @@ export const panel = {
   mount(el, { obs, ui, t }) {
     const { h } = ui;
     const name = h('span', { id: 'vertical-name', class: 'monitor-scene' });
-    const img = h('img', { id: 'vertical-img', alt: t('Vertical canvas picture') });
+    // no broken-image frame: the picture shows once the first screenshot arrives, "No picture yet" until then
+    const img = h('img', { id: 'vertical-img', alt: t('Vertical canvas picture'), hidden: true });
+    const waiting = h('p', { class: 'ctd-screen-empty dim', id: 'vertical-waiting' }, t('No picture yet'));
     const monitor = h('figure', { class: 'monitor monitor-vertical', id: 'vertical-monitor', hidden: true },
-      h('figcaption', {}, ui.statusPill('program', t('VERTICAL')), name), h('div', { class: 'screen screen-vertical' }, img));
+      h('figcaption', {}, ui.statusPill('program', t('VERTICAL')), name), h('div', { class: 'screen screen-vertical' }, img, waiting));
     const stateBox = h('div', { class: 'row', id: 'vertical-outputs' });
     // encoder settings open the shared properties form (W6); hidden until the shell has one (never a broken control)
     const encoder = typeof ui.openProperties === 'function'
@@ -89,7 +91,11 @@ export const panel = {
       busy = true;
       try {
         const r = await obs.call('GetSourceScreenshot', { sourceUuid: vertical.sceneUuid, imageFormat: 'jpg', imageCompressionQuality: 70, imageHeight: 640 });
-        if (r.imageData) img.src = r.imageData;
+        if (r.imageData) {
+          img.src = r.imageData;
+          img.hidden = false;
+          waiting.hidden = true;
+        }
       } catch {
         // the next round asks again
       } finally {
