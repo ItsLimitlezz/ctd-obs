@@ -11,7 +11,9 @@ let inst = null;
 export const panel = {
   id: 'collections',
   title: 'Scene Collections',
-  icon: 'collection',
+  icon: 'scenes',
+  area: 'nav',
+  order: 12,
   mount(el, ctx) {
     inst = createNamedList(el, ctx, {
       what: 'scene collection',

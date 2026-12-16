@@ -2,7 +2,7 @@
 // import, export. Each action shows only when obs-websocket or the CTD plugin can do it; switching is blocked while
 // live, with the reason.
 
-import { h, ensureCss, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests } from './settings-kit.js';
+import { h, ensureCss, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests, listen } from './settings-kit.js';
 
 // kind: {
 //   what: 'profile', title: 'Profiles', listEvent, currentEvent,
@@ -37,8 +37,7 @@ export function createNamedList(root, ctx, kind) {
     render();
   });
   const onList = () => refresh();
-  obs.addEventListener(kind.listEvent, onList);
-  obs.addEventListener(kind.currentEvent, onList);
+  const offs = [listen(obs, kind.listEvent, onList), listen(obs, kind.currentEvent, onList)];
 
   probe().then(refresh);
 
@@ -196,8 +195,7 @@ export function createNamedList(root, ctx, kind) {
   return {
     destroy() {
       watcher.stop();
-      obs.removeEventListener(kind.listEvent, onList);
-      obs.removeEventListener(kind.currentEvent, onList);
+      offs.forEach((off) => off());
     },
   };
 }

@@ -2,31 +2,34 @@
    brand values as fallbacks until the shell's tokens load. Targets are 44 px; text meets WCAG AA on the void. */
 
 .w4-settings, .w4-named, .w4-dialog {
-  /* the shared Night tokens (docs/ctd/web-ui-review.md, Part 3); fallbacks are the same values */
-  --w4-bg: var(--bg, #04070c);
-  --w4-panel: var(--bg-elev, #08111a);
-  --w4-panel-2: var(--bg-elev-2, #0b1821);
-  --w4-hover: var(--bg-hover, #10222c);
-  --w4-line: var(--border-strong, #2a3540);
-  --w4-control: var(--border-control, #5a6c78);
-  --w4-text: var(--text, #f2fbff);
-  --w4-dim: var(--text-muted, #8ba3af);
-  --w4-cyan: var(--accent, #39e7ff);
-  --w4-cyan-fg: var(--accent-fg, #04070c);
-  --w4-cyan-soft: var(--accent-soft, #0d2b33);
-  --w4-live: var(--danger, #ff5a6e);
-  --w4-warn: var(--warn, #f2aa3c);
-  --w4-grad: var(--brand-gradient, linear-gradient(135deg, #0b8fb0, #c2008c));
-  --w4-radius: var(--radius, 4px);
-  --w4-target: 44px;
-  --w4-display: var(--font-display, 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif);
-  --w4-body: var(--font-body, 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif);
-  --w4-num: var(--font-num, 'Space Mono', ui-monospace, 'SF Mono', Menlo, monospace);
+  /* the shell's tokens only (css/tokens.css, docs/ctd/web-ui.md); no raw colours or font names here */
+  --w4-bg: var(--color-bg);
+  --w4-panel: var(--color-surface-1);
+  --w4-panel-2: var(--color-surface-2);
+  --w4-hover: var(--color-surface-3);
+  --w4-line: var(--color-line);
+  --w4-control: var(--color-line-strong);
+  --w4-text: var(--color-text);
+  --w4-dim: var(--color-text-dim);
+  --w4-cyan: var(--color-accent);
+  --w4-cyan-fg: var(--color-text-on-bright);
+  --w4-cyan-soft: var(--color-accent-soft);
+  --w4-live: var(--color-danger, var(--color-live));
+  --w4-warn: var(--color-warn);
+  --w4-grad: var(--gradient-obs);
+  --w4-radius: var(--radius-1);
+  --w4-target: var(--touch);
+  --w4-display: var(--font-display);
+  --w4-body: var(--font-body);
+  --w4-num: var(--font-mono);
+  --w4-scrim: var(--color-overlay);
   color: var(--w4-text);
   font-family: var(--w4-body);
 }
 
 /* ------------------------------------------------------------ shared controls */
+
+.w4-settings [hidden], .w4-named [hidden], .w4-dialog [hidden] { display: none !important; }
 
 .w4-btn {
   min-height: var(--w4-target); min-width: var(--w4-target); padding: 0 16px; border-radius: var(--w4-radius);
@@ -80,7 +83,7 @@
 .w4-note.warn { background: var(--w4-panel-2); color: var(--w4-text); border-left: 3px solid var(--w4-warn); }
 .w4-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .w4-title { margin: 0; font-family: var(--w4-display); font-weight: 700; font-size: 20px; letter-spacing: 0.02em; }
-kbd { font-family: ui-monospace, monospace; border: 1px solid var(--w4-line); border-radius: 4px; padding: 0 6px; }
+.w4-settings kbd { font-family: var(--w4-num); border: 1px solid var(--w4-control); border-radius: var(--w4-radius); padding: 0 6px; }
 
 /* ------------------------------------------------------------ Settings window */
 
@@ -168,7 +171,7 @@ kbd { font-family: ui-monospace, monospace; border: 1px solid var(--w4-line); bo
   max-width: min(460px, calc(100vw - 32px)); width: 100%; padding: 20px; border-radius: var(--w4-radius);
   border: 1px solid var(--w4-line); background: var(--w4-panel); color: var(--w4-text);
 }
-.w4-dialog::backdrop { background: rgb(4 7 12 / 0.75); }
+.w4-dialog::backdrop { background: var(--w4-scrim); }
 .w4-dialog h2 { margin: 0 0 8px; font-family: var(--w4-display); font-weight: 700; font-size: 18px; overflow-wrap: anywhere; }
 .w4-dialog p { color: var(--w4-dim); line-height: 1.45; }
 .w4-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }

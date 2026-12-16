@@ -31,7 +31,7 @@ export function ensureCss() {
 // ------------------------------------------------------------------ messages
 
 export function notify(ctx, text, bad = false) {
-  if (ctx.ui && typeof ctx.ui.toast === 'function') return ctx.ui.toast(text, bad);
+  if (ctx.ui && typeof ctx.ui.toast === 'function') return ctx.ui.toast(text, bad ? 'error' : 'ok');
   let t = document.getElementById('toast');
   if (!t) {
     t = h('div', { id: 'toast', class: 'toast', role: 'status' });
@@ -76,7 +76,8 @@ export function dialog({ title, body, buttons, cancelValue = null, content = nul
 }
 
 export async function confirmDialog(ctx, { title, body, ok = 'OK', danger = false }) {
-  if (ctx.ui && typeof ctx.ui.confirm === 'function') return !!(await ctx.ui.confirm({ title, body, ok, danger }));
+  // the shell's confirm: Cancel has the focus, so Enter can't confirm by accident
+  if (ctx.ui && typeof ctx.ui.confirm === 'function') return !!(await ctx.ui.confirm({ title, text: body, confirmLabel: ok, danger }));
   return dialog({
     title, body, cancelValue: false,
     buttons: [{ label: 'Cancel', value: false, kind: 'ghost' }, { label: ok, value: true, kind: danger ? 'danger' : 'primary' }],
@@ -135,6 +136,17 @@ export function nameError(name, existing, what) {
 
 // ------------------------------------------------------------------ live state
 
+// Subscribes fn(eventData) to an obs-websocket event on either ctx.obs (the shell's: on() returns an unsubscribe)
+// or a bare ObsWs (an EventTarget). Returns the unsubscribe function.
+export function listen(obs, type, fn) {
+  if (typeof obs.addEventListener === 'function') {
+    const l = (e) => fn(e.detail || {});
+    obs.addEventListener(type, l);
+    return () => obs.removeEventListener(type, l);
+  }
+  return obs.on(type, (d) => fn(d || {})) || (() => {});
+}
+
 // Tracks whether OBS is streaming, recording or holding a replay buffer. onChange(live) after every change.
 export function watchLive(obs, onChange) {
   const live = { streaming: false, recording: false, replay: false, get any() { return this.streaming || this.recording || this.replay; } };
@@ -143,14 +155,10 @@ export function watchLive(obs, onChange) {
     RecordStateChanged: (d) => (live.recording = !!d.outputActive),
     ReplayBufferStateChanged: (d) => (live.replay = !!d.outputActive),
   };
-  const listeners = Object.entries(handlers).map(([type, fn]) => {
-    const l = (e) => {
-      fn(e.detail || {});
-      onChange(live);
-    };
-    obs.addEventListener(type, l);
-    return [type, l];
-  });
+  const offs = Object.entries(handlers).map(([type, fn]) => listen(obs, type, (d) => {
+    fn(d);
+    onChange(live);
+  }));
   const ready = Promise.all([
     obs.call('GetStreamStatus').then((r) => (live.streaming = !!r.outputActive), () => {}),
     obs.call('GetRecordStatus').then((r) => (live.recording = !!r.outputActive), () => {}),
@@ -159,7 +167,7 @@ export function watchLive(obs, onChange) {
   return {
     live,
     ready,
-    stop: () => listeners.forEach(([type, l]) => obs.removeEventListener(type, l)),
+    stop: () => offs.forEach((off) => off()),
   };
 }
 

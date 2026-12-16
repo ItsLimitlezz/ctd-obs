@@ -20,9 +20,138 @@ try {
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 
+// Until the shell (W0) brings css/tokens.css, the harness serves a copy of its :root tokens so the panels draw as
+// they will in the shell. The real file wins as soon as it exists.
+const TOKENS_STUB = `:root {
+  /* --- brand --- */
+  --ctd-void: #04070c;
+  --ctd-grid: #0b1821;
+  --ctd-cyan: #39e7ff;
+  --ctd-ink: #f2fbff;
+  --ctd-magenta: #ff00b8;
+  --obs-start: #0b8fb0;
+  --obs-end: #c2008c;
+  --gradient-obs: linear-gradient(100deg, var(--obs-start), var(--obs-end));
+  --gradient-stripe: linear-gradient(90deg, var(--ctd-cyan) 0 42%, var(--ctd-ink) 42% 52%, var(--ctd-magenta) 52% 100%);
+
+  /* --- surfaces (each step a little lighter than the void) --- */
+  --color-bg: var(--ctd-void);
+  --color-surface-1: #0a1018; /* docks, top bar */
+  --color-surface-2: #101823; /* rows, inputs */
+  --color-surface-3: #172231; /* hover, raised */
+  --color-surface-4: #1f2d40; /* pressed, selected */
+  --color-overlay: rgb(2 4 8 / 72%);
+  --color-line: #1c2a3a;
+  --color-line-strong: #2c3f55;
+
+  /* --- text (AA on every surface above) --- */
+  --color-text: #e9f2fa; /* 16:1 on surface-1 */
+  --color-text-dim: #9fb0c3; /* 8:1 on surface-1 */
+  --color-text-faint: #73859a; /* 4.6:1 on surface-1: hints only, never alone for meaning */
+  --color-text-on-accent: #ffffff;
+  --color-text-on-bright: #04070c;
+
+  /* --- accents --- */
+  --color-accent: var(--ctd-cyan); /* focus, selection, links */
+  --color-accent-strong: #0b8fb0;
+  --color-accent-soft: rgb(57 231 255 / 14%);
+  --color-magenta: var(--ctd-magenta);
+
+  /* --- status (always with an icon and a word) --- */
+  --color-live: #ff3b4e; /* LIVE, PROGRAM, danger */
+  --color-live-strong: #d81f33;
+  --color-live-soft: rgb(255 59 78 / 16%);
+  --color-rec: #ff5a6b; /* REC */
+  --color-rec-soft: rgb(255 90 107 / 16%);
+  --color-preview: #2fd17a; /* PREVIEW, OK */
+  --color-preview-soft: rgb(47 209 122 / 16%);
+  --color-warn: #ffb020;
+  --color-warn-soft: rgb(255 176 32 / 16%);
+  --color-info: var(--ctd-cyan);
+  --color-info-soft: rgb(57 231 255 / 14%);
+  --color-idle: #8496aa;
+  --color-idle-soft: rgb(132 150 170 / 14%);
+
+  /* --- meters (OBS zones: green < -20 dB < yellow < -9 dB < red) --- */
+  --meter-ok: #2fd17a;
+  --meter-warn: #ffd23f;
+  --meter-hot: #ff3b4e;
+
+  /* --- space (4 px base) --- */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* --- size --- */
+  --touch: 44px; /* minimum touch target */
+  --control-h: 44px;
+  --control-h-sm: 32px;
+  --topbar-h: 56px;
+  --rail-w: 76px;
+  --tabbar-h: 60px;
+  --dock-h: 300px;
+  --drawer-w: 480px;
+  --grid-size: 64px;
+
+  /* --- radius (the CTD mark is angular: keep radii small) --- */
+  --radius-1: 3px;
+  --radius-2: 6px;
+  --radius-3: 10px;
+  --radius-pill: 999px;
+
+  /* --- type --- */
+  --font-display: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --weight-regular: 400;
+  --weight-medium: 600;
+  --weight-bold: 700;
+  --leading: 1.45;
+  --tracking-display: 0.04em;
+
+  /* --- elevation --- */
+  --shadow-1: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 45%);
+  --shadow-3: 0 20px 60px rgb(0 0 0 / 60%);
+  --glow-accent: 0 0 0 1px var(--ctd-cyan), 0 0 16px rgb(57 231 255 / 25%);
+  --glow-live: 0 0 0 1px var(--color-live), 0 0 18px rgb(255 59 78 / 35%);
+  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--ctd-cyan);
+
+  /* --- motion --- */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+  --dur-slow: 280ms;
+
+  /* --- layers --- */
+  --z-splitter: 5;
+  --z-topbar: 20;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-menu: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+}
+
+`;
+
 const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark"><link rel="stylesheet" href="/app.css"><title>W4</title></head>
-<body><main id="root" style="padding:12px;height:calc(100vh - 24px)"></main>
+<meta name="color-scheme" content="dark"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css"><title>W4</title>
+<style>body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body)}#root{padding:12px;height:calc(100vh - 24px);box-sizing:border-box}</style></head>
+<body><main id="root"></main>
 <script type="module">
 import { ObsWs } from '/js/obsws.js';
 const q = new URLSearchParams(location.search);
@@ -39,6 +168,10 @@ function serve(fake) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/__w4.html') return res.writeHead(200, { 'content-type': 'text/html' }).end(HARNESS);
+    if (url.pathname === '/css/tokens.css') {
+      const real = await readFile(join(webRoot, 'css/tokens.css')).catch(() => null);
+      return res.writeHead(200, { 'content-type': 'text/css' }).end(real || TOKENS_STUB);
+    }
     const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
     const file = join(webRoot, path);
     if (!file.startsWith(webRoot) || file.includes(join(webRoot, 'test'))) return res.writeHead(404).end();

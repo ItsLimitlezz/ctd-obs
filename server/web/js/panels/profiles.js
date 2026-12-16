@@ -12,7 +12,9 @@ let inst = null;
 export const panel = {
   id: 'profiles',
   title: 'Profiles',
-  icon: 'profile',
+  icon: 'profiles',
+  area: 'nav',
+  order: 11,
   mount(el, ctx) {
     inst = createNamedList(el, ctx, {
       what: 'profile',

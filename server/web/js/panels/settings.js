@@ -3,7 +3,7 @@
 // Sections that OBS locks while live (Stream while streaming; Output, Video, Advanced while any output is on) are
 // read-only then, with the reason shown.
 
-import { h, ensureCss, notify, dialog, watchLive, liveWords, isSupervised } from './settings-kit.js';
+import { h, ensureCss, notify, dialog, watchLive, liveWords, isSupervised, listen } from './settings-kit.js';
 import { buildStream } from './settings-stream.js';
 import { buildOutput } from './settings-output.js';
 import { buildVideo, buildAdvanced } from './settings-video.js';
@@ -25,6 +25,8 @@ export const panel = {
   id: 'settings',
   title: 'Settings',
   icon: 'settings',
+  area: 'nav',
+  order: 10,
   mount(el, ctx) {
     ensureCss();
     inst = createSettings(el, ctx);
@@ -85,7 +87,7 @@ function createSettings(root, ctx) {
     updateChrome();
   });
   const onProfile = () => reloadAll('The profile changed, so its settings were loaded again.');
-  ctx.obs.addEventListener('CurrentProfileChanged', onProfile);
+  const offProfile = listen(ctx.obs, 'CurrentProfileChanged', onProfile);
   const onUnload = (e) => {
     if (!dirty()) return;
     e.preventDefault();
@@ -267,7 +269,7 @@ function createSettings(root, ctx) {
     beforeLeave,
     destroy() {
       watcher.stop();
-      ctx.obs.removeEventListener('CurrentProfileChanged', onProfile);
+      offProfile();
       window.removeEventListener('beforeunload', onUnload);
       for (const sec of loaded.values()) sec.unmount?.();
     },
