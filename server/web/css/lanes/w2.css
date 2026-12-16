@@ -1,2 +1,3 @@
 /* Lane W2's styles. Only W2 edits this file; index.html links it.
    Put rules here or @import url('../panels/<id>.css'); tokens only. */
+@import url('../panels/filters.css');

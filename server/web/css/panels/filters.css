@@ -1,0 +1,283 @@
+/* CTD OBS Web: the Filters window and drawer (lane W2). Tokens only (css/tokens.css), no hex, no font-family:
+   buttons, lists, menus, the modal and pills come from css/components.css. */
+
+/* ---------------------------------------------------------------- the window (a ui.modal) */
+.modal.flt {
+  max-width: min(1120px, calc(100vw - var(--space-6)));
+  height: min(780px, calc(100dvh - var(--space-6)));
+}
+.modal.flt .modal-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.flt-body {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.flt-lists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  overflow: auto;
+  min-height: 0;
+  background: var(--color-bg);
+  border-right: 1px solid var(--color-line);
+}
+.flt-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  overflow: auto;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- the two lists */
+.flt-section {
+  display: grid;
+  gap: var(--space-2);
+}
+.flt-section-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-display);
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+}
+.flt-list .list-row {
+  min-height: calc(var(--touch) + var(--space-2));
+  border-color: var(--color-line);
+}
+/* the chosen filter: a cyan bar on a raised ground */
+.flt-list .list-row.selected {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  box-shadow: inset 4px 0 0 var(--color-accent);
+}
+.flt-list .list-row.off .flt-name-text {
+  color: var(--color-text-dim);
+}
+.flt-empty {
+  color: var(--color-text-dim);
+  font-size: var(--text-sm);
+}
+
+/* on/off: colour + icon + word */
+.flt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  min-height: var(--touch);
+  min-width: 64px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--color-text-dim);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.flt-toggle.on {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.flt-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: var(--leading);
+}
+.flt-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flt-kind {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
+.flt-name.editing {
+  gap: var(--space-1);
+}
+.flt-rename {
+  min-height: 36px;
+}
+
+.flt-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.flt-tools .spacer {
+  flex: 1;
+}
+.flt-clip {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-line);
+}
+.flt-clip .btn {
+  flex: 1;
+}
+
+/* ---------------------------------------------------------------- preview and properties */
+.flt-preview {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+.flt-preview-img {
+  display: block;
+  width: 100%;
+  max-height: 34dvh;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: var(--screen-bg);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-1);
+}
+.flt-preview figcaption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
+.flt-preview figcaption svg {
+  color: var(--color-preview);
+}
+.flt-preview[hidden] {
+  display: none;
+}
+
+.flt-detail {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+.flt-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+.flt-detail-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.flt-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.flt-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warn);
+  border-radius: var(--radius-1);
+  background: var(--color-warn-soft);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+.flt-banner svg {
+  color: var(--color-warn);
+  flex: none;
+}
+.flt-dim {
+  margin: 0;
+  color: var(--color-text-dim);
+}
+
+/* the Properties pane: W6's form goes in here */
+.flt-form {
+  display: grid;
+  gap: var(--space-3);
+}
+.flt-err {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: var(--text-sm);
+  color: var(--color-danger);
+}
+.input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+.flt-ask {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* ---------------------------------------------------------------- the drawer */
+.flt-drawer-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-dim);
+}
+#filters-sources .list-row svg {
+  color: var(--color-text-dim);
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- phone: a full-screen sheet, the lists first */
+@media (max-width: 720px) {
+  .scrim-modal:has(.modal.flt) {
+    padding: 0;
+  }
+  .modal.flt {
+    max-width: none;
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .modal.flt .modal-body {
+    overflow: auto;
+  }
+  .flt-body {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .flt-body > *,
+  .flt-main > * {
+    flex: none;
+  }
+  .flt-main {
+    display: contents;
+  }
+  .flt-lists {
+    order: 0;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .flt-preview {
+    order: 1;
+    padding: var(--space-3) var(--space-3) 0;
+  }
+  .flt-detail {
+    order: 2;
+    padding: var(--space-3);
+  }
+  .flt-preview-img {
+    max-height: 26dvh;
+  }
+}

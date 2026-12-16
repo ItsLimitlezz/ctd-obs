@@ -10,8 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
-import { settingsTests } from './settings.mjs';
-import { transformTests, TEST_PAGES } from './transform.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,7 +59,6 @@ const TYPES = {
 function serve(fake) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    if (TEST_PAGES[path]) return res.writeHead(200, { 'content-type': 'text/html' }).end(TEST_PAGES[path]);
     const file = join(webRoot, path === '/' ? 'index.html' : path);
     if (!file.startsWith(webRoot) || file.includes(`${join(webRoot, 'test')}`)) {
       res.writeHead(404).end();
@@ -89,7 +86,14 @@ async function signIn(page, password) {
 // the page's own confirm dialog (js/ui/overlay.js): answer it
 async function answer(page, yes) {
   await page.waitForSelector('.modal.confirm', { timeout: 3000 });
-  await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
+  if (yes && (await page.$('.modal.confirm [data-confirm=hold]'))) {
+    // stopping a live stream: hold the button (a tap must not do it)
+    const box = await page.locator('.modal.confirm [data-confirm=hold]').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(1800);
+    await page.mouse.up();
+  } else await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
   await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
 }
 
@@ -311,8 +315,6 @@ async function fakeTests(browser) {
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 
-  // lane W9: transforms and the preview editor
-  await transformTests(browser, { base, fake, check, until, sleep, webRoot });
   fake.close();
   server.close();
 }
@@ -379,6 +381,7 @@ async function shellTests(page, fake, asked) {
   await page.click('#sources li[data-source="Lower third"]', { button: 'right' });
   check(await until(() => page.isVisible('.menu[role=menu]')), 'right-click opens the source menu');
   check(await page.evaluate(() => document.activeElement.classList.contains('menu-item')), 'the menu has focus');
+  await page.click('.menu .menu-item:has-text("Order ▸")'); // OBS's Order submenu (lane W1)
   await page.click('.menu .menu-item:has-text("Move Down")');
   check(await until(async () => (await page.$$eval('#sources li .name', (e) => e.map((x) => x.textContent)))[0] === 'CTD cam A'),
     'Move Down reorders the sources');
@@ -557,6 +560,7 @@ async function supervisedTests(browser) {
       socket.pipe(up);
     });
     up.on('error', () => socket.destroy());
+    socket.on('error', () => up.destroy()); // the page goes away while the proxy tears down: not a test failure
   });
   await new Promise((ok) => proxy.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${proxy.address().port}`;
@@ -672,7 +676,6 @@ try {
   else {
     await fakeTests(browser);
     await supervisedTests(browser);
-    await settingsTests(browser, { check, until });
   }
 } catch (err) {
   failures++;

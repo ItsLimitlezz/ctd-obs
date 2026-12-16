@@ -8,6 +8,7 @@
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { t } from '../core/i18n.js';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const stack = [];
@@ -74,6 +75,8 @@ function openLayer({ cls, box, label, onclose, dismissable = true, beforeClose }
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !stack.length) return;
+  // a context menu open over a dialog closes first (context-menu.js handles its own Escape)
+  if (document.querySelector('.menu[role=menu]')) return;
   const top = stack[stack.length - 1];
   if (top.dismissable) {
     e.preventDefault();
@@ -99,16 +102,62 @@ export function modal({ title, body, actions = [], onclose, size = 'md', dismiss
   return { el: box, close: layer.close };
 }
 
-export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false }) {
+// hold: the confirm button must be held (or the word typed) so a stray tap can't do it: used to stop a live stream.
+export const HOLD_MS = 1500;
+export function confirm({ title, text, confirmLabel = 'OK', cancelLabel = 'Cancel', danger = false, hold = false, word = 'STOP', holdMs = HOLD_MS }) {
   return new Promise((resolve) => {
     let answer = false;
-    const ok = h('button', { type: 'button', class: ['btn', danger ? 'btn-danger' : 'btn-primary'], 'data-confirm': '',
-      onclick: () => { answer = true; m.close(true); } }, confirmLabel);
     const cancel = h('button', { type: 'button', class: 'btn btn-secondary', 'data-cancel': '', 'data-autofocus': '',
       onclick: () => m.close(false) }, cancelLabel);
-    const m = modal({ title, body: h('p', {}, text), actions: [cancel, ok], size: 'sm', onclose: () => resolve(answer) });
+    let body = h('p', {}, text);
+    let actions;
+    if (hold) {
+      const bar = h('span', { class: 'hold-bar', 'aria-hidden': 'true' });
+      const go = h('button', { type: 'button', class: 'btn btn-danger hold-btn', 'data-confirm': 'hold' }, bar,
+        h('span', { class: 'hold-label', 'aria-live': 'off' }, t('Hold to {action}', { action: confirmLabel.toLowerCase() })));
+      const label = go.querySelector('.hold-label');
+      let timer;
+      let tick;
+      // the bar fills while held; the label counts down too, so reduced motion (no fill) still has a cue
+      const stop = () => {
+        go.classList.remove('holding');
+        clearTimeout(timer);
+        clearInterval(tick);
+        label.textContent = t('Hold to {action}', { action: confirmLabel.toLowerCase() });
+      };
+      const start = () => {
+        go.classList.add('holding');
+        bar.style.transitionDuration = `${holdMs}ms`;
+        clearTimeout(timer);
+        clearInterval(tick);
+        const t0 = Date.now();
+        const show = () => { label.textContent = t('Keep holding… {s}', { s: (Math.max(0, holdMs - (Date.now() - t0)) / 1000).toFixed(1) }); };
+        show();
+        tick = setInterval(show, 100);
+        timer = setTimeout(() => { answer = true; clearInterval(tick); m.close(true); }, holdMs);
+      };
+      go.addEventListener('pointerdown', (e) => { go.setPointerCapture?.(e.pointerId); start(); });
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) go.addEventListener(ev, stop);
+      go.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); start(); } });
+      go.addEventListener('keyup', stop);
+      go.addEventListener('contextmenu', (e) => e.preventDefault());
+      const typed = h('input', { type: 'text', class: 'input', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false,
+        'aria-label': t('Type {word} to confirm', { word }), placeholder: word });
+      const typedGo = h('button', { type: 'button', class: 'btn btn-danger', disabled: true, 'data-confirm': 'typed',
+        onclick: () => { answer = true; m.close(true); } }, confirmLabel);
+      typed.addEventListener('input', () => (typedGo.disabled = typed.value.trim().toUpperCase() !== word));
+      typed.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !typedGo.disabled) typedGo.click(); });
+      body = h('div', {}, h('p', {}, text), h('div', { class: 'hold-row' }, go),
+        h('p', { class: 'hold-or' }, t('Or type {word} and press {action}.', { word, action: confirmLabel })), h('div', { class: 'hold-row' }, typed, typedGo));
+      actions = [cancel];
+    } else {
+      const ok = h('button', { type: 'button', class: ['btn', danger ? 'btn-danger' : 'btn-primary'], 'data-confirm': '',
+        onclick: () => { answer = true; m.close(true); } }, confirmLabel);
+      actions = [cancel, ok];
+    }
+    const m = modal({ title, body, actions, size: 'sm', onclose: () => resolve(answer) });
     m.el.classList.add('confirm');
-    if (danger) m.el.classList.add('confirm-danger');
+    if (danger || hold) m.el.classList.add('confirm-danger');
   });
 }
 

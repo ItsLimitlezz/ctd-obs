@@ -1,2 +1,3 @@
-/* Lane W1's styles. Only W1 edits this file; index.html links it.
-   Put rules here or @import url('../panels/<id>.css'); tokens only. */
+/* Lane W1's styles (Scenes and Sources editing). Only W1 edits this file; index.html links it. Tokens only. */
+@import url('../panels/scenes.css');
+@import url('../panels/sources.css');

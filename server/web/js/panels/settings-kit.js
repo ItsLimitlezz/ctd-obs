@@ -27,12 +27,7 @@ export function useShellUi(ui) {
 let uid = 0;
 export const nextId = (prefix) => `${prefix}-${++uid}`;
 
-// the panels' stylesheet, linked once (CSP allows style-src 'self', not inline styles)
-export function ensureCss() {
-  const href = new URL('../../css/settings.css', import.meta.url).href;
-  if ([...document.querySelectorAll('link[rel=stylesheet]')].some((l) => l.href === href)) return;
-  document.head.append(h('link', { rel: 'stylesheet', href }));
-}
+// styles: css/settings.css, imported by css/lanes/w4.css (linked by index.html)
 
 // ------------------------------------------------------------------ messages
 

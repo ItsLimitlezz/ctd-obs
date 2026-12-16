@@ -1,2 +1,144 @@
-/* Lane W7's styles. Only W7 edits this file; index.html links it.
-   Put rules here or @import url('../panels/<id>.css'); tokens only. */
+/* Lane W7: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs. Linked by index.html; reads css/tokens.css only. */
+/* Lane W7: Controls, Scene Transitions, Studio Mode, Stats, Logs, Outputs. Reads css/tokens.css only: no hex, no font-family. */
+.w7 {
+  --w7-ink: var(--text);
+  --w7-dim: var(--text-muted);
+  --w7-void: var(--bg);
+  --w7-card: var(--bg-elev);
+  --w7-raise: var(--bg-elev-2);
+  --w7-line: var(--border-strong);
+  --w7-ctl: var(--border-control);
+  --w7-cyan: var(--accent);
+  --w7-magenta: var(--magenta);
+  --w7-warn: var(--warn);
+  --w7-bad: var(--danger);
+  --w7-ok: var(--success);
+  --w7-rec: var(--rec);
+  --w7-radius: var(--radius);
+  --w7-gap: 12px;
+  --w7-num: var(--font-num);
+  --w7-display: var(--font-display);
+  color: var(--w7-ink);
+  font: 14px/1.4 var(--font-body);
+  display: block;
+  min-width: 0;
+}
+.w7 *, .w7 *::before, .w7 *::after { box-sizing: border-box; }
+.w7 [hidden], .w7[hidden] { display: none !important; }
+.w7-dim { color: var(--w7-dim); }
+.w7-sr { position: absolute; width: 1px; height: 1px; overflow: hidden;  clip-path: inset(50%); }
+.w7-sub { font: 700 13px var(--w7-display); letter-spacing: .08em; text-transform: uppercase; color: var(--w7-dim); margin: 14px 0 6px; }
+.w7-lbl { display: block; font-size: 12px; color: var(--w7-dim); }
+
+/* buttons: 44px targets */
+.w7-btn {
+  min-height: 44px; min-width: 44px; padding: 8px 14px; border-radius: var(--w7-radius);
+  background: var(--w7-raise); color: var(--w7-ink); border: 1px solid var(--w7-ctl);
+  font: 600 14px var(--font-body); cursor: pointer; touch-action: manipulation;
+}
+.w7-btn:hover:not(:disabled) { border-color: var(--w7-cyan); }
+.w7-btn:focus-visible, .w7 select:focus-visible, .w7 input:focus-visible, .w7-tbar:focus-visible, .w7-scene:focus-visible, .w7-log:focus-visible {
+  outline: 3px solid var(--w7-cyan); outline-offset: 2px;
+}
+.w7-btn:disabled { opacity: .5; cursor: not-allowed; }
+.w7-btn.primary { background: var(--w7-cyan); border-color: var(--w7-cyan); color: var(--accent-fg); }
+.w7-btn.danger { background: transparent; border-color: var(--w7-bad); color: var(--w7-bad); }
+.w7-btn.big { min-height: 56px; font-size: 16px; flex: 0 0 min(100%, 13rem) !important; text-align: center; font-family: var(--w7-display); letter-spacing: .04em; }
+.w7-btn.live { background: var(--w7-raise); border-color: var(--w7-magenta); box-shadow: inset 0 0 0 1px var(--w7-magenta); }
+.w7-btn.rec { background: var(--w7-raise); border-color: var(--w7-rec); box-shadow: inset 0 0 0 1px var(--w7-rec); }
+.w7-btn.on, .w7-btn[aria-pressed='true'] { border-color: var(--w7-cyan); box-shadow: inset 0 0 0 1px var(--w7-cyan); }
+.w7-btn.icon { padding: 0; width: 44px; }
+.w7-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.w7-buttons.main { gap: 16px; }
+.w7-split { display: inline-flex; gap: 2px; }
+.w7 select, .w7 input[type=text], .w7 input[type=number], .w7 input[type=search] {
+  min-height: 44px; padding: 6px 10px; border-radius: 8px; background: var(--w7-void); color: var(--w7-ink);
+  border: 1px solid var(--w7-ctl); font: 14px var(--font-body); max-width: 100%;
+}
+.w7 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--w7-cyan); }
+.w7-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.w7-field .w7-lbl { min-width: 74px; }
+.w7-field.grow select { flex: 1; min-width: 0; }
+.w7-form { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--w7-line); border-radius: var(--w7-radius); background: var(--w7-card); }
+.w7-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.w7-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.w7-toolbar.wrap { flex-wrap: wrap; justify-content: flex-start; }
+.w7-toolbar.wrap input[type=search] { flex: 1 1 160px; }
+
+/* indicators: colour + shape + word */
+.w7-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.w7-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; min-height: 32px; border-radius: var(--w7-radius); font: 700 13px var(--w7-display); letter-spacing: .06em; border: 2px solid transparent; }
+.w7-chip.live { background: var(--w7-magenta); color: var(--w7-void); border-color: var(--w7-magenta); }
+.w7-chip.rec { background: var(--w7-rec); color: var(--w7-void); border-color: var(--w7-rec); }
+.w7-chip.warn { background: transparent; color: var(--w7-warn); border-color: var(--w7-warn); }
+.w7-chip.replay { background: transparent; color: var(--w7-cyan); border-color: var(--w7-cyan); }
+.w7-chip.off { background: transparent; color: var(--w7-dim); border-color: var(--w7-line); }
+.w7-chip.live .w7-ico { animation: w7-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .w7-chip.live .w7-ico { animation: none; } }
+@keyframes w7-pulse { 50% { opacity: .35; } }
+
+/* timers */
+.w7-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 12px 0; }
+.w7-stat { background: var(--w7-card); border: 1px solid var(--w7-line); border-radius: var(--w7-radius); padding: 8px 10px; }
+.w7-val { display: block; font: 400 18px var(--w7-num); font-variant-numeric: tabular-nums; }
+.w7-val.warn, .w7-lvl.warn { color: var(--w7-warn); }
+.w7-val.bad, .w7-lvl.bad { color: var(--w7-bad); }
+.w7-lvl.ok { color: var(--w7-ok); }
+
+/* stats table / outputs */
+.w7-table { width: 100%; border-collapse: collapse; margin: 0 0 14px; }
+.w7-table caption { text-align: left; font: 700 13px var(--w7-display); letter-spacing: .08em; text-transform: uppercase; color: var(--w7-dim); padding: 6px 0; }
+.w7-table th, .w7-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--w7-line); font-weight: 400; }
+.w7-table td.w7-num { font-family: var(--w7-num); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.w7-table td.w7-flag { width: 1%; white-space: nowrap; font-size: 12px; }
+.w7-outputs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.w7-output { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; background: var(--w7-card); border: 1px solid var(--w7-line); border-radius: var(--w7-radius); padding: 10px 12px; }
+.w7-output.live { border-color: var(--w7-magenta); }
+.w7-output-name { font-weight: 700; overflow-wrap: anywhere; }
+.w7-output-meta { grid-column: 1 / -1; }
+.w7-more { margin-top: 12px; } .w7-more summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+
+/* studio */
+
+/* T-bar */
+.w7-tbar { position: relative; height: 56px; touch-action: none; cursor: ew-resize; margin: 8px 0; border-radius: var(--w7-radius); background: var(--w7-card); border: 1px solid var(--w7-line); user-select: none; }
+.w7-tbar-rail { position: absolute; left: 24px; right: 24px; top: 50%; height: 8px; margin-top: -4px; border-radius: 4px; background: var(--brand-gradient); }
+.w7-tbar-handle { position: absolute; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: var(--w7-ink); border: 4px solid var(--w7-cyan); pointer-events: none; }
+.w7-tbar-handle { margin-left: calc(24px - 22px); margin-top: -22px; }
+.w7-tbar.dragging { border-color: var(--w7-cyan); }
+
+/* logs */
+.w7-log { height: min(60vh, 420px); overflow: auto; margin: 8px 0; padding: 8px; background: var(--w7-void); border: 1px solid var(--w7-line); border-radius: var(--w7-radius); font: 12px/1.5 var(--font-num); white-space: pre-wrap; overflow-wrap: anywhere; }
+.w7-logline.error { color: var(--w7-bad); } .w7-logline.warn { color: var(--w7-warn); }
+.w7-log mark { background: var(--w7-warn); color: var(--w7-void); }
+
+/* dialog and toast */
+
+.w7-tc { font-family: var(--w7-num); font-variant-numeric: tabular-nums; font-weight: 400; margin-left: 4px; }
+.w7-chip.warn .w7-ico { display: inline-block; }
+
+.w7-out { min-height: 56px; flex: 0 0 min(100%, 13rem); }
+.w7-out.is-on[data-act=stream] { border-color: var(--w7-magenta); box-shadow: inset 0 0 0 1px var(--w7-magenta); }
+.w7-out.is-on[data-act=record] { border-color: var(--w7-rec); box-shadow: inset 0 0 0 1px var(--w7-rec); }
+.w7-studio .w7-sub { margin-top: 12px; }
+
+/* Studio Mode: Preview and Program line up at the top even when one has extra controls under it */
+.monitors.studio .monitor { justify-content: flex-start; }
+.monitors.studio .transition-col { align-self: center; }
+
+/* the Controls and Scene Transitions docks are narrow: compact rows, and they scroll from the top */
+.w7-controls .w7-stats { grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+.w7-controls .w7-stat { padding: 4px 8px; }
+.w7-controls .w7-lbl { font-size: 11px; }
+.w7-controls .w7-val { font-size: 14px; }
+.w7-controls .w7-buttons, .w7-transitions .w7-buttons { gap: 6px; margin: 6px 0; }
+.w7-transitions .w7-field { flex-wrap: nowrap; }
+.w7-transitions .w7-field select, .w7-transitions .w7-field input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.w7-transitions .w7-field .w7-lbl { min-width: 64px; }
+/* a dock whose content changes height (LIVE/REC chips) must not scroll itself away from the top */
+.dock-body:has(.w7-controls), .dock-body:has(.w7-transitions) { overflow-anchor: none; }
+
+/* Start and Stop labels (and the web font loading in) never change the top bar buttons' width */
+@media (min-width: 721px) {
+  .btn-output { min-width: 13rem; }
+}
