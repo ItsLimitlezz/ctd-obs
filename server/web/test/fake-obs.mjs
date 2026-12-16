@@ -15,6 +15,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 //   vendor:   { CtdVendorRequest: (requestData, api, next) => responseData }
 //   next(requestData) is the handler this one replaced: call it for objects the plugin doesn't own.
 //   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
+//   capabilities: { requests: ['CtdRequest', …], hooks: { name: true | () => bool } }: added to the CTD plugin's
+//             GetCapabilities answer (state.capabilities), so any lane can announce its vendor requests and hooks
 const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
 const plugins = [];
 for (const file of readdirSync(fakeDir).filter((f) => f.endsWith('.mjs')).sort()) {
@@ -258,6 +260,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
 
   // plugins (test/fake/*.mjs)
   const api = { state: st, emit, vendorEvent, calls };
+  st.capabilities = { requests: [], hooks: {} }; // plugin contributions to GetCapabilities
   const loaded = {};
   for (const { name, make } of plugins) {
     const p = (typeof make === 'function' ? make(api) : make) || {};
@@ -271,6 +274,10 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     for (const [type, fn] of Object.entries(p.vendor || {})) {
       const next = vendor[type] || (() => { throw [100, 'No such vendor request']; });
       vendor[type] = (d) => fn(d, api, next);
+    }
+    if (p.capabilities) {
+      st.capabilities.requests.push(...(p.capabilities.requests || []));
+      Object.assign(st.capabilities.hooks, p.capabilities.hooks || {});
     }
     loaded[name] = p.helpers || {};
   }
