@@ -316,16 +316,12 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
     for (const [type, fn] of Object.entries(p.requests || {})) {
       if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
-      const next = handlers[type]; // the handler this one replaces, so a plugin can answer for its own objects only
+      // next: the handler this one replaces (a plugin can answer for its own objects only), or OBS's own refusal
+      const next = handlers[type] || (() => { throw [204, 'Unknown request type']; });
       handlers[type] = (d) => fn(d, api, next);
     }
     for (const [type, fn] of Object.entries(p.vendor || {})) {
-      const prev = vendor[type];
-      const next = (d) => {
-        const f = prev || (st.w4vendor ? w4[type] : undefined);
-        if (!f) throw [100, 'No such vendor request'];
-        return f(d);
-      };
+      const next = vendor[type] || (() => { throw [100, 'No such vendor request']; });
       vendor[type] = (d) => fn(d, api, next);
     }
     loaded[name] = p.helpers || {};
