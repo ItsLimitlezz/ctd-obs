@@ -27,6 +27,7 @@ export const panel = {
   icon: 'settings',
   area: 'nav',
   order: 10,
+  drawerSize: 'wide',
   mount(el, ctx) {
     ensureCss();
     useShellUi(ctx.ui);

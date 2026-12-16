@@ -82,7 +82,10 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       stream: { encoderId: 'obs_x264', settings: { rate_control: 'CBR', bitrate: 6000, keyint_sec: 2, preset: 'veryfast', profile: 'high', tune: '' } },
       record: { encoderId: 'obs_x264', settings: { rate_control: 'CRF', crf: 20, keyint_sec: 0, preset: 'veryfast', profile: '', tune: '' } },
     },
-    globals: { 'BasicWindow/SwapScenesMode': true, 'BasicWindow/SceneDuplicationMode': true, 'BasicWindow/EditPropertiesMode': false },
+    globals: {
+      'BasicWindow/SwapScenesMode': true, 'BasicWindow/SceneDuplicationMode': true, 'BasicWindow/EditPropertiesMode': false,
+      'BasicWindow/RecordWhenStreaming': false, 'BasicWindow/KeepRecordingWhenStreamStops': false,
+    },
   };
   const outputsActive = () => st.streaming || st.recording || st.replay;
   const nameTaken = (list, n) => list.some((x) => x.toLowerCase() === String(n).toLowerCase());
@@ -123,7 +126,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   };
   const w4 = {
     GetCapabilities: () => ok({
-      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings'],
+      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs'].map((name) => ({ name })),
       hooks: { sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
     }),
     GetKinds: (d) => (d.target === 'encoder'
@@ -224,12 +227,19 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
       return ok({ sceneCollectionName: d.sceneCollectionName });
     },
-    // still proposed (W4 → W5), not in the plugin yet
+    // ctd-obs-plugin #82, "More of OBS"
     GetGlobalConfig: (d) => ok({
-      values: (d.items || []).map(({ section, name }) => ({ section, name, value: st.globals[`${section}/${name}`] ?? null })),
+      items: (d.items || Object.keys(st.globals).map((k) => ({ section: k.split('/')[0], name: k.split('/')[1] })))
+        .map(({ section, name }) => ({ section, name, value: st.globals[`${section}/${name}`] ?? null, restartNeeded: name === 'SceneDuplicationMode' })),
     }),
     SetGlobalConfig: (d) => {
       for (const { section, name, value } of d.items || []) st.globals[`${section}/${name}`] = value;
+      return ok({ items: (d.items || []).map((i) => ({ ...i, restartNeeded: false })) });
+    },
+    ResetOutputs: () => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's hooks)");
+      if (outputsActive()) return refuse(LIVE_ERR);
+      st.outputResets = (st.outputResets || 0) + 1;
       return ok();
     },
   };

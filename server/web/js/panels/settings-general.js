@@ -4,7 +4,7 @@
 // getPrefs() and hear changes as a window 'ctd:prefs' event. OBS's own global settings (user.ini) are reachable only
 // through the CTD plugin's GetGlobalConfig/SetGlobalConfig; without them those rows are not shown.
 
-import { Form, h, note, group, selectField, checkField, getParams, setParam, maybeVendor } from './settings-kit.js';
+import { Form, h, note, group, selectField, checkField, getParams, setParam, maybeVendor, ctdCall } from './settings-kit.js';
 
 const PREFS_KEY = 'ctd-obs-web.prefs';
 const DEFAULT_PREFS = { confirmStartStream: true, confirmStopStream: true, confirmStopRecord: true, studioDoubleClick: false };
@@ -27,16 +27,33 @@ function savePrefs(prefs) {
   window.dispatchEvent(new CustomEvent('ctd:prefs', { detail: next }));
 }
 
+// OBS's own user settings the plugin allows (Get/SetGlobalConfig, section BasicWindow): [name, default, group, label, help]
 const GLOBAL = [
-  ['BasicWindow', 'SwapScenesMode', true],
-  ['BasicWindow', 'SceneDuplicationMode', true],
-  ['BasicWindow', 'EditPropertiesMode', false],
+  ['RecordWhenStreaming', false, 'output', 'Automatically record when streaming',
+    'Recording starts with the stream, so there is always a copy of the show.'],
+  ['KeepRecordingWhenStreamStops', false, 'output', 'Keep recording when the stream stops', null],
+  ['SwapScenesMode', true, 'studio', 'Swap preview/program scenes after transitioning',
+    'After a transition, the old program scene goes back to preview.'],
+  ['SceneDuplicationMode', true, 'studio', 'Duplicate scene',
+    'Preview edits a copy of the scene, so changes don\'t show on program until the transition.'],
+  ['EditPropertiesMode', false, 'studio', 'Allow editing of duplicated sources',
+    'Changes to a source\'s properties show on program straight away.'],
 ];
 
 export async function buildGeneral(ctx, env) {
   const obs = ctx.obs;
   const prefs = getPrefs();
-  const globals = await maybeVendor(obs, 'GetGlobalConfig', { items: GLOBAL.map(([section, name]) => ({ section, name })) }).catch(() => null);
+  const globalsAnswer = await maybeVendor(obs, 'GetGlobalConfig', { items: GLOBAL.map(([name]) => ({ section: 'BasicWindow', name })) }).catch(() => null);
+  const globals = globalsAnswer && globalsAnswer.ok !== false && Array.isArray(globalsAnswer.items) ? globalsAnswer.items : null;
+  const globalFields = [];
+  const globalField = ([name, d, , label, help]) => {
+    const item = globals.find((x) => x.section === 'BasicWindow' && x.name === name);
+    const value = item && item.value !== null && item.value !== undefined ? item.value === true || item.value === 'true' : d;
+    const restart = item && item.restartNeeded ? 'Takes effect the next time CTD OBS starts.' : null;
+    const f = checkField(form, { key: `global:BasicWindow/${name}`, label, help: [help, restart].filter(Boolean).join(' ') || null, value, testid: `global-${name}` });
+    globalFields.push(f);
+    return f.el;
+  };
   const form = new Form(env.onChange);
   const body = h('div', { class: 'w4-section-body' });
 
@@ -54,31 +71,18 @@ export async function buildGeneral(ctx, env) {
   const stopRec = checkField(form, {
     key: 'confirmStopRecord', label: 'Ask before stopping a recording', value: prefs.confirmStopRecord, testid: 'pref-stoprec',
   });
-  body.append(group('Output', start.el, stop.el, stopRec.el));
+  const output = group('Output', start.el, stop.el, stopRec.el);
+  if (globals) output.append(...GLOBAL.filter((g) => g[2] === 'output').map(globalField));
+  body.append(output);
 
   const dbl = checkField(form, {
     key: 'studioDoubleClick', label: 'Transition when a scene is double-clicked', value: prefs.studioDoubleClick, testid: 'pref-dblclick',
     help: 'In Studio Mode, a double-click (or double-tap) on a scene sends it straight to program.',
   });
   const studio = group('Studio Mode', dbl.el);
-  const globalFields = [];
-  if (globals && globals.values) {
-    const val = (s, n, d) => {
-      const v = globals.values.find((x) => x.section === s && x.name === n);
-      return v && v.value !== null && v.value !== undefined ? v.value === true || v.value === 'true' : d;
-    };
-    const labels = {
-      SwapScenesMode: ['Swap preview/program scenes after transitioning', 'After a transition, the old program scene goes back to preview.'],
-      SceneDuplicationMode: ['Duplicate scene', 'Preview edits a copy of the scene, so changes don\'t show on program until the transition.'],
-      EditPropertiesMode: ['Allow editing of duplicated sources', 'Changes to a source\'s properties show on program straight away.'],
-    };
-    for (const [section, name, d] of GLOBAL) {
-      const f = checkField(form, { key: `global:${section}/${name}`, label: labels[name][0], help: labels[name][1], value: val(section, name, d), testid: `global-${name}` });
-      globalFields.push(f);
-      studio.append(f.el);
-    }
-  } else {
-    studio.append(note('OBS\'s other Studio Mode options (swap scenes, duplicate scene) need a CTD OBS update to change from here; they stay as set.', 'info'));
+  if (globals) studio.append(...GLOBAL.filter((g) => g[2] === 'studio').map(globalField));
+  else {
+    studio.append(note('OBS\'s other options (automatic recording, swap scenes, duplicate scene) need a CTD OBS update to change from here; they stay as set.', 'info'));
   }
   body.append(studio);
   form.refresh();
@@ -87,7 +91,7 @@ export async function buildGeneral(ctx, env) {
     savePrefs({ confirmStartStream: start.get(), confirmStopRecord: stopRec.get(), studioDoubleClick: dbl.get() });
     const changedGlobals = globalFields.filter((f) => f.get() !== f.initial);
     if (changedGlobals.length) {
-      await obs.vendor('SetGlobalConfig', {
+      await ctdCall(obs, 'SetGlobalConfig', {
         items: changedGlobals.map((f) => {
           const [section, name] = f.key.slice(7).split('/');
           return { section, name, value: f.get() };

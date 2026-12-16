@@ -58,7 +58,8 @@ export async function buildOutput(ctx, env) {
     ? encoders.kinds.filter((e) => e.type !== 'audio').map((e) => ({ id: e.kind, name: e.displayName }))
     : null;
   const hasEncoder = (id) => !videoEncoders || videoEncoders.some((e) => e.id === id);
-  ctx = { ...ctx, webRequests: !!videoEncoders };
+  const capsAnswer = videoEncoders ? await maybeVendor(obs, 'GetCapabilities').catch(() => null) : null;
+  ctx = { ...ctx, webRequests: !!videoEncoders, hooks: (capsAnswer && capsAnswer.ok !== false && capsAnswer.hooks) || {} };
 
   const form = new Form(env.onChange);
   const body = h('div', { class: 'w4-section-body' });
@@ -221,6 +222,8 @@ export async function buildOutput(ctx, env) {
       const mask = trackBoxes.reduce((m, t, i) => (t.get() ? m | (1 << i) : m), 0);
       await setParam(obs, 'AdvOut/RecTracks', String(mask));
     }
+    // a Simple <-> Advanced switch takes effect when OBS rebuilds its outputs (a CTD OBS hook, where it has one)
+    if (changed.includes('Output/Mode') && ctx.hooks && ctx.hooks.resetOutputs) await ctdCall(obs, 'ResetOutputs');
     if (changed.includes('recordDirectory')) await obs.call('SetRecordDirectory', { recordDirectory: path.get().trim() });
     await streamEncForm.apply(obs);
     await recordEncForm.apply(obs);
@@ -251,7 +254,9 @@ async function encoderFields(ctx, form, outputName, schema, visible) {
   const target = { target: 'encoder', outputName };
   if (!schema) {
     const n = note(ctx.webRequests
-      ? 'The encoder\'s own settings (rate control, keyframes, preset) show here once CTD OBS runs in Advanced mode: apply, then restart the server if they don\'t appear.'
+      ? ctx.hooks.resetOutputs
+        ? 'The encoder\'s own settings (rate control, keyframes, preset) show here once Advanced mode is applied.'
+        : 'The encoder\'s own settings (rate control, keyframes, preset) show here once CTD OBS runs in Advanced mode: apply, then restart the server if they don\'t appear.'
       : 'Rate control, keyframe interval, preset and profile for this encoder need a CTD OBS update; until then they stay as set.', 'info');
     el.append(n);
     form.add({ key: `${outputName}-note`, el: n, initial: 0, get: () => 0, set() {}, show: visible });

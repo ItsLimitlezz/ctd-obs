@@ -234,8 +234,12 @@ export async function settingsTests(browser, { check, until, shots }) {
     await page.waitForSelector(field('pref-start'));
     await page.uncheck(field('pref-start'));
     await page.uncheck(field('global-SwapScenesMode'));
+    await page.check(field('global-RecordWhenStreaming'));
+    check((await page.$eval(field('global-SceneDuplicationMode'), (e) => e.closest('.w4-field').textContent)).includes('next time CTD OBS starts'),
+      'general: options OBS reads only at start say so (restartNeeded)');
     await page.click('[data-action=ok]');
     check(await until(() => fake.state.globals['BasicWindow/SwapScenesMode'] === false), 'general: Studio Mode swap saved (SetGlobalConfig)');
+    check(fake.state.globals['BasicWindow/RecordWhenStreaming'] === true, 'general: automatic recording saved (SetGlobalConfig)');
     const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('ctd-obs-web.prefs')));
     check(prefs.confirmStartStream === false && prefs.confirmStopStream === true, 'general: page preferences kept; stop always confirms');
 
@@ -448,6 +452,15 @@ export async function settingsTests(browser, { check, until, shots }) {
     await hk.click('.modal [data-confirm]');
     check(await until(() => !fake.state.collections.includes('Renamed set')), 'collections: Remove (DeleteSceneCollection) after the yes');
     await hk.close();
+    const ro = await newPage({ width: 1280, height: 860 });
+    await open(ro, 'settings');
+    await ro.click('#w4-tab-output');
+    await ro.waitForSelector(field('output-mode'));
+    const resets = fake.state.outputResets || 0;
+    await ro.selectOption(field('output-mode'), (await ro.inputValue(field('output-mode'))) === 'Simple' ? 'Advanced' : 'Simple');
+    await ro.click('[data-action=apply]');
+    check(await until(() => (fake.state.outputResets || 0) === resets + 1), 'output: a mode switch resets the outputs where CTD OBS can (ResetOutputs)');
+    await ro.close();
     fake.state.hooks = false;
 
     // ------------------------------------------------------------ an older plugin without the new vendor requests
