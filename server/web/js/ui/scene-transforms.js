@@ -35,7 +35,8 @@ export async function askConfirm(ctx, text, { title = 'Edit the live picture?', 
 
 // css/transform.css, once (no build step: the modules bring their own stylesheet)
 export function ensureStyles() {
-  if (document.querySelector('link[data-ctd-transform]')) return;
+  // the page links css/lanes/w9.css, which imports it; this is for pages without the shell (tests, embeds)
+  if (document.querySelector('link[data-ctd-transform], link[href$="lanes/w9.css"]')) return;
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = new URL('../../css/transform.css', import.meta.url).href;

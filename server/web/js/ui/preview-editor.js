@@ -49,7 +49,14 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   editBtn.type = 'button';
   editBtn.className = 'btn btn-secondary pe-edit';
   editBtn.textContent = T('Edit transform…');
-  toolbar.append(status, snapBox.label, liveBox.label, editBtn);
+  // shown for as long as edits go straight to air, whatever is selected (W8: the confirm can't be the only cue)
+  const liveChip = ctx.ui && typeof ctx.ui.statusPill === 'function'
+    ? ctx.ui.statusPill('live', T('Editing Program (live)'))
+    : Object.assign(document.createElement('span'), { textContent: T('Editing Program (live)') });
+  liveChip.classList.add('pe-live-chip');
+  liveChip.setAttribute('role', 'status');
+  liveChip.hidden = true;
+  toolbar.append(liveChip, status, snapBox.label, liveBox.label, editBtn);
   (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
   function labelled(text, cls) {
     // W0's switch where there is one (44 px target); a plain checkbox otherwise
@@ -302,6 +309,9 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     const isLive = live.isLive(st.scene);
     const canEdit = editable();
     overlay.classList.toggle('pe-off', !canEdit);
+    const editingLive = isLive && st.editLive;
+    liveChip.hidden = !editingLive;
+    overlay.classList.toggle('pe-editing-live', editingLive);
     liveBox.label.hidden = !isLive;
     liveBox.input.checked = st.editLive;
     liveBox.label.classList.toggle('pe-live-on', st.editLive);
@@ -310,17 +320,25 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
     status.classList.toggle('pe-warn', isLive);
     overlay.dataset.editable = String(canEdit);
     overlay.dataset.selected = [...st.selected].join(',');
+    // prose in the body font; position and size in --font-num (.pe-num)
     let text;
+    let nums = '';
     if (!st.scene) text = '';
     else if (isLive && !st.editLive) text = T('On Program: read-only. Turn on Edit live to change the show.');
     else if (!sel.length) text = isLive ? T('Editing the live picture.') : T('Click a source to select it.');
     else if (sel.length === 1) {
       const t = sel[0].transform;
       const b = t ? g.aabb(t) : null;
-      text = `${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}` +
-        (b ? ` · ${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}` : '');
+      text = `${sel[0].sourceName}${sel[0].sceneItemLocked ? ` · ${T('locked')}` : ''}`;
+      if (b) nums = `${Math.round(b.left)}, ${Math.round(b.top)} · ${Math.round(b.w)}×${Math.round(b.h)}`;
     } else text = `${sel.length} ${T('sources selected')}`;
-    status.textContent = text;
+    status.replaceChildren(document.createTextNode(text));
+    if (nums) {
+      const n = document.createElement('span');
+      n.className = 'pe-num';
+      n.textContent = nums;
+      status.append(document.createTextNode(' · '), n);
+    }
     draw();
   }
 
