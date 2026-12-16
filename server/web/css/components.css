@@ -550,6 +550,9 @@
   box-shadow: var(--shadow-3);
   animation: slide-in var(--dur-slow) var(--ease);
 }
+.drawer-wide {
+  width: min(1040px, 100vw);
+}
 .drawer-body {
   flex: 1;
   overflow: auto;
@@ -651,8 +654,20 @@
   animation: pulse 1.6s ease-in-out infinite;
 }
 .pill-program {
-  --pill-fg: var(--on-air);
+  /* neutral until on air; magenta while streaming (body.on-air, set by the shell) */
+  --pill-fg: var(--text);
   --pill-bg: var(--bg); /* solid void, so it stays >= 4.5:1 on tinted rows */
+  border-color: var(--border-control);
+}
+.on-air .pill-program {
+  --pill-fg: var(--on-air);
+  border-color: var(--on-air);
+}
+/* status not known (connection lost): never show a stale LIVE/REC as current */
+.pill-unknown {
+  --pill-fg: var(--text-muted);
+  --pill-bg: var(--bg);
+  border-style: dashed;
 }
 .pill-rec {
   --pill-fg: var(--color-rec);

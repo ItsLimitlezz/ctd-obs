@@ -8,6 +8,8 @@ export { panel as mixer } from './mixer.js';
 export { panel as transitions } from './transitions.js';
 export { panel as controls } from './controls.js';
 export { panel as settings } from './settings.js';
+export { panel as profiles } from './profiles.js';
+export { panel as collections } from './collections.js';
 export { panel as relay } from './relay.js';
 export { panel as feeds } from './feeds.js';
 export { panel as vertical } from './vertical.js';

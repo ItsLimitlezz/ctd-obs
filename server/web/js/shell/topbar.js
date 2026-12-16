@@ -38,11 +38,21 @@ export function mountTopbar({ obs, store, auth, help }) {
   const renderOnair = () => {
     const s = store.get('stream') || {};
     const r = store.get('record') || {};
+    document.body.classList.toggle('on-air', !!s.active);
+    // connection lost: what we last knew may be stale, so say "unknown" instead of counting on
+    if (store.get('connection') !== 'connected' && store.get('signedIn')) {
+      onair.replaceChildren(...[
+        s.active ? ui.statusPill('unknown', `${t('LIVE')} ?`, { id: 'live-pill', 'data-tip': t('Status unknown: reconnecting') }) : null,
+        r.active ? ui.statusPill('unknown', `${t('REC')} ?`, { id: 'rec-pill', 'data-tip': t('Status unknown: reconnecting') }) : null,
+      ].filter(Boolean));
+      return;
+    }
     onair.replaceChildren(...[
       s.active ? ui.statusPill(s.reconnecting ? 'warn' : 'live', s.reconnecting ? t('RECONNECTING') : `${t('LIVE')} ${timecode(s.timecode)}`, { id: 'live-pill' }) : null,
       r.active ? ui.statusPill(r.paused ? 'paused' : 'rec', `${r.paused ? t('PAUSED') : t('REC')} ${timecode(r.timecode)}`, { id: 'rec-pill', 'data-tip': fmtBytes(r.bytes) }) : null,
     ].filter(Boolean));
   };
+  store.on('connection', () => renderOnair());
   store.on('stream', (s) => {
     stream.set(s.active ? t('Stop streaming') : t('Start streaming'), s.active);
     renderOnair();

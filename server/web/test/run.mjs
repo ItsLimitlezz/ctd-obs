@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
+import { settingsTests } from './settings.mjs';
 import { transformTests, TEST_PAGES } from './transform.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -177,6 +178,8 @@ async function fakeTests(browser) {
   await answer(page, true);
   check(await until(async () => (await page.textContent('#record-btn')) === 'Start recording'), 'recording stopped');
 
+  check((await page.$eval('#center .monitor-program .pill', (e) => getComputedStyle(e).color)) !== 'rgb(255, 0, 184)',
+    'PROGRAM is neutral while not streaming');
   // streaming: going live and stopping both ask first; Cancel has focus, so Enter can't confirm by accident
   await page.click('#stream-btn');
   await page.waitForSelector('.modal.confirm');
@@ -249,30 +252,36 @@ async function fakeTests(browser) {
   check(asked('GetSourceScreenshot').some((c) => c.requestData.sourceUuid === 'vuuid-0'), 'vertical picture by UUID');
   check(!fake.calls.some((c) => /switch/i.test(c.requestData.requestType || '')), 'no vertical switching');
 
-  // stream settings: key hidden until asked
+  // Settings (W4; test/settings.mjs covers it in full): Stream in the shell's drawer, key hidden until asked
   await openNav(page, 'settings');
-  await page.waitForSelector('#stream-key');
-  check(await page.getAttribute('#tab-settings-stream', 'aria-selected') === 'true', 'Settings opens on Stream');
-  check((await page.getAttribute('#stream-key', 'type')) === 'password', 'stream key masked');
-  await page.fill('#stream-server', 'rtmp://new.example.invalid/app');
-  await page.click('#stream-save');
+  await page.click('#w4-tab-stream');
+  const sk = '[data-key="stream-key"]';
+  await page.waitForSelector(sk);
+  check((await page.getAttribute(sk, 'type')) === 'password', 'stream key masked');
+  await page.fill('[data-key="stream-server"]', 'rtmp://new.example.invalid/app');
+  await page.click('[data-action=apply]');
   check(await until(() => fake.state.service.settings.server === 'rtmp://new.example.invalid/app'), 'stream server saved');
   check(fake.state.service.settings.key === 'secret-key', 'stream key kept');
-  await page.click('#stream-key + button');
-  check((await page.getAttribute('#stream-key', 'type')) === 'text', 'Show key reveals it on request');
-  await page.click('#stream-key + button');
-  check((await page.getAttribute('#stream-key', 'type')) === 'password', 'Hide key masks it again');
+  await page.click(`${sk} + button`);
+  check((await page.getAttribute(sk, 'type')) === 'text', 'Show key reveals it on request');
+  await page.click(`${sk} + button`);
+  check((await page.getAttribute(sk, 'type')) === 'password', 'Hide key masks it again');
   await page.keyboard.press('Escape');
   check(await until(async () => (await page.$('.drawer')) === null), 'Escape closes the drawer');
 
   await shellTests(page, fake, asked);
 
   // the connection drops: a banner, every control paused, then back by itself
+  fake.state.recording = true;
+  await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC 0'));
   fake.dropClients();
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')) === 'REC ?'), 'connection lost: REC shows "?" instead of a stale count');
   check(await until(() => page.isVisible('#conn-banner')), 'connection lost: a banner');
   check(await page.$eval('#app', (e) => e.inert), 'connection lost: controls are paused');
   check(await until(() => page.isHidden('#conn-banner'), 8000), 'reconnected: banner gone');
   check(!(await page.$eval('#app', (e) => e.inert)), 'reconnected: controls back');
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC 0')), 'reconnected: REC counts again');
+  fake.state.recording = false;
 
   // reload keeps the session; sign out forgets it
   await page.reload();
@@ -636,6 +645,7 @@ try {
   else {
     await fakeTests(browser);
     await supervisedTests(browser);
+    await settingsTests(browser, { check, until });
   }
 } catch (err) {
   failures++;
