@@ -28,6 +28,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
       { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true },
       { inputName: 'Lower third', inputKind: 'image_source', audio: false },
+      { inputName: 'CTD cam B', inputKind: 'ctd_live_source', audio: false },
     ],
     transitions: ['Cut', 'Fade'],
     transition: 'Fade',
@@ -41,6 +42,31 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       profileId: '', profileLocked: false, eventsLive: false, profiles: [],
     },
     sync: { pending: true },
+    // filters per source, in OBS's order (filterIndex)
+    filters: {
+      'CTD cam A': [
+        { filterName: 'Color Correction', filterKind: 'color_filter_v2', filterEnabled: true, filterSettings: { saturation: 0.2 } },
+        { filterName: 'Video Delay', filterKind: 'async_delay_filter', filterEnabled: true, filterSettings: { delay_ms: 120 } },
+        { filterName: 'Crop', filterKind: 'crop_filter', filterEnabled: false, filterSettings: { left: 10 } },
+      ],
+      Mic: [{ filterName: 'Noise Suppression', filterKind: 'noise_suppress_filter_v2', filterEnabled: true, filterSettings: { method: 'rnnoise' } }],
+      'Camera 2': [{ filterName: 'Old plug-in', filterKind: 'win_only_filter', filterEnabled: true, filterSettings: { a: 1 } }],
+    },
+    // what this server can make; nv_greenscreen_filter is listed but fails (no GPU), as on a real server
+    filterKinds: ['gain_filter', 'compressor_filter', 'noise_suppress_filter_v2', 'async_delay_filter', 'color_filter_v2',
+      'crop_filter', 'chroma_key_filter_v2', 'sharpness_filter_v2', 'color_filter', 'nv_greenscreen_filter'],
+    filterDefaults: {
+      gain_filter: { db: 0 },
+      compressor_filter: { ratio: 10, threshold: -18, attack_time: 6, release_time: 60, output_gain: 0, sidechain_source: 'none' },
+      noise_suppress_filter_v2: { method: 'rnnoise', suppress_level: -30 },
+      async_delay_filter: { delay_ms: 0 },
+      color_filter_v2: { gamma: 0, contrast: 0, brightness: 0, saturation: 0, hue_shift: 0, opacity: 1, color_multiply: 0xffffffff, color_add: 0xff000000 },
+      crop_filter: { relative: true, left: 0, top: 0, right: 0, bottom: 0, cx: 0, cy: 0 },
+      chroma_key_filter_v2: { key_color_type: 'green', key_color: 0xff00ff00, similarity: 400, smoothness: 80, spill: 100, opacity: 1, contrast: 0, brightness: 0, gamma: 0 },
+      sharpness_filter_v2: { sharpness: 0.08 },
+      color_filter: {},
+      nv_greenscreen_filter: { mode: 1 },
+    },
   };
   const calls = [];
   const batches = [];
@@ -58,6 +84,21 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
+
+  // filters: a source is an input or a scene
+  const sourceExists = (name) => !!input(name) || st.scenes.includes(name) || name === 'Vertical Cam';
+  const filterList = (name) => {
+    if (!sourceExists(name)) throw [600, 'No source was found by the name of `' + name + '`.'];
+    if (!st.filters[name]) st.filters[name] = [];
+    return st.filters[name];
+  };
+  const findFilter = (d) => {
+    const list = filterList(d.sourceName);
+    const f = list.find((x) => x.filterName === d.filterName);
+    if (!f) throw [600, 'No filter was found in the source `' + d.sourceName + '` with the name `' + d.filterName + '`.'];
+    return { list, f };
+  };
+  const filterOut = (f, list) => ({ ...f, filterIndex: list.indexOf(f), filterSettings: { ...f.filterSettings } });
 
   const vendor = {
     GetRelayStatus: () => st.relay,
@@ -171,7 +212,64 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     SetCurrentSceneTransitionDuration: (d) => {
       st.duration = d.transitionDuration;
     },
-    GetSourceScreenshot: () => ({ imageData: JPEG }),
+    GetSourceScreenshot: (d) => {
+      const i = d.sourceName && input(d.sourceName);
+      if (i && i.inputKind === 'pulse_input_capture') throw [602, 'The specified source is not a video source.'];
+      return { imageData: JPEG };
+    },
+    GetSourceFilterKindList: () => ({ sourceFilterKinds: [...st.filterKinds] }),
+    GetSourceFilterList: (d) => {
+      const list = filterList(d.sourceName);
+      return { filters: list.map((f) => filterOut(f, list)) };
+    },
+    GetSourceFilterDefaultSettings: (d) => {
+      if (!st.filterKinds.includes(d.filterKind)) throw [607, 'Your specified filter kind is not supported by OBS.'];
+      return { defaultFilterSettings: { ...st.filterDefaults[d.filterKind] } };
+    },
+    GetSourceFilter: (d) => {
+      const { list, f } = findFilter(d);
+      const { filterName, ...rest } = filterOut(f, list);
+      return rest;
+    },
+    CreateSourceFilter: (d) => {
+      const list = filterList(d.sourceName);
+      if (!d.filterName) throw [300, 'Your request is missing the `filterName` field.'];
+      if (list.some((x) => x.filterName === d.filterName)) throw [601, 'A filter already exists by that name.'];
+      if (!st.filterKinds.includes(d.filterKind)) throw [607, 'Your specified filter kind is not supported by OBS.'];
+      if (d.filterKind === 'nv_greenscreen_filter') throw [700, 'Creation of the filter failed.'];
+      const f = { filterName: d.filterName, filterKind: d.filterKind, filterEnabled: true, filterSettings: { ...(d.filterSettings || {}) } };
+      list.push(f);
+      emit('SourceFilterCreated', { sourceName: d.sourceName, filterName: f.filterName, filterKind: f.filterKind, filterIndex: list.length - 1,
+        filterSettings: f.filterSettings, defaultFilterSettings: { ...st.filterDefaults[d.filterKind] } });
+    },
+    RemoveSourceFilter: (d) => {
+      const { list, f } = findFilter(d);
+      list.splice(list.indexOf(f), 1);
+      emit('SourceFilterRemoved', { sourceName: d.sourceName, filterName: d.filterName });
+    },
+    SetSourceFilterName: (d) => {
+      const { list, f } = findFilter(d);
+      if (list.some((x) => x.filterName === d.newFilterName)) throw [601, 'A filter already exists by that new name.'];
+      f.filterName = d.newFilterName;
+      emit('SourceFilterNameChanged', { sourceName: d.sourceName, oldFilterName: d.filterName, filterName: d.newFilterName });
+    },
+    SetSourceFilterIndex: (d) => {
+      const { list, f } = findFilter(d);
+      if (!(d.filterIndex >= 0)) throw [402, 'The field value of `filterIndex` is below the minimum of `0`'];
+      list.splice(list.indexOf(f), 1);
+      list.splice(Math.min(d.filterIndex, list.length), 0, f);
+      emit('SourceFilterListReindexed', { sourceName: d.sourceName, filters: list.map((x) => filterOut(x, list)) });
+    },
+    SetSourceFilterSettings: (d) => {
+      const { f } = findFilter(d);
+      f.filterSettings = d.overlay === false ? { ...d.filterSettings } : { ...f.filterSettings, ...d.filterSettings };
+      emit('SourceFilterSettingsChanged', { sourceName: d.sourceName, filterName: d.filterName, filterSettings: { ...f.filterSettings } });
+    },
+    SetSourceFilterEnabled: (d) => {
+      const { f } = findFilter(d);
+      f.filterEnabled = !!d.filterEnabled;
+      emit('SourceFilterEnableStateChanged', { sourceName: d.sourceName, filterName: d.filterName, filterEnabled: f.filterEnabled });
+    },
     GetStreamStatus: () => ({
       outputActive: st.streaming, outputTimecode: '00:00:05.000', outputBytes: 1000, outputSkippedFrames: 0,
       outputTotalFrames: 150,

@@ -1,13 +1,16 @@
 // Scenes dock: OBS's scene list, top scene first. A click puts the scene on Program, or on Preview in
 // Studio Mode (as in OBS). Right-click / long-press for the scene's menu.
 
+import { filterMenuItems } from './filters.js';
+
 export const panel = {
   id: 'scenes',
   title: 'Scenes',
   icon: 'scenes',
   area: 'dock',
   order: 10,
-  mount(el, { obs, store, ui, t }) {
+  mount(el, ctx) {
+    const { obs, store, ui, t } = ctx;
     const { h } = ui;
     const pick = (name) => (store.get('studio')
       ? ui.attempt(() => obs.call('SetCurrentPreviewScene', { sceneName: name }), t('Preview'))
@@ -33,6 +36,8 @@ export const panel = {
         store.get('studio')
           ? { label: t('Send to Preview'), icon: 'eye', onselect: () => pick(s.sceneName) }
           : { label: t('Switch to this scene'), icon: 'program', onselect: () => pick(s.sceneName) },
+        '-',
+        ...filterMenuItems(ctx, { sourceName: s.sceneName, sourceType: 'scene' }),
       ],
     });
     // while live outside Studio Mode a click cuts straight to Program: say so (dismissible, remembered per browser)
