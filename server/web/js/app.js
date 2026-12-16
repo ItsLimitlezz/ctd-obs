@@ -2,6 +2,7 @@
 // Every bit of text from OBS goes in with textContent, never as HTML.
 
 import { ObsWs } from './obsws.js';
+import { panel as filtersPanel } from './panels/filters.js';
 
 const $ = (id) => document.getElementById(id);
 const PASSWORD_KEY = 'ctd-obs-web.password'; // this tab only (sessionStorage)
@@ -40,6 +41,19 @@ async function attempt(fn, what) {
     toast(`${what}: ${err.message}`, true);
     return undefined;
   }
+}
+
+// the Filters window (panels/filters.js); bridge until W0's shell: a Filters button on sources, scenes and mixer strips
+const panelCtx = { get obs() { return state.ws; }, store: null, ui: { toast }, t: (text) => text };
+function filtersButton(sourceName, sourceType) {
+  return h('button', {
+    class: 'small filters-btn', 'aria-label': `Filters for ${sourceName}`, title: 'Filters',
+    onclick: (e) => {
+      e.stopPropagation();
+      document.dispatchEvent(new CustomEvent('ctd:open-filters', { detail: { sourceName, sourceType, returnFocus: e.currentTarget } }));
+    },
+    onkeydown: (e) => e.stopPropagation(),
+  }, 'Filters');
 }
 
 const state = {
@@ -113,6 +127,7 @@ function signOut() {
 // ------------------------------------------------------------ the whole lot
 
 async function loadAll() {
+  filtersPanel.refresh?.();
   await Promise.all([
     loadStudio(),
     loadScenes(),
@@ -237,6 +252,7 @@ function renderScenes() {
         h('span', { class: 'name' }, s.sceneName),
         s.sceneName === state.program ? h('span', { class: 'dim' }, 'program') : null,
         s.sceneName === state.preview && state.studio ? h('span', { class: 'dim' }, 'preview') : null,
+        filtersButton(s.sceneName, 'scene'),
       ),
     ),
   );
@@ -308,6 +324,7 @@ async function loadSources() {
           },
           item.sceneItemLocked ? 'Locked' : 'Lock',
         ),
+        filtersButton(item.sourceName, item.isGroup ? 'scene' : 'input'),
       );
     }),
   );
@@ -502,7 +519,7 @@ async function loadMixer() {
       'Mute',
     );
     const strip = h('div', { class: 'strip', 'data-input': name }, h('span', { class: 'name', title: name }, name),
-      h('div', { class: 'meter' }, fill), mute, db, slider);
+      h('div', { class: 'meter' }, fill), mute, db, slider, filtersButton(name, 'input'));
     const api = {
       setVolume(v) {
         slider.value = String(Math.max(-60, Math.min(0, v)));
@@ -771,4 +788,5 @@ async function start() {
   const saved = sessionStorage.getItem(PASSWORD_KEY);
   if (saved !== null) signIn(saved);
 }
+filtersPanel.mount(document.getElementById('filters-dock'), panelCtx);
 start();
