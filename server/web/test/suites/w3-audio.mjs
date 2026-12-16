@@ -173,7 +173,7 @@ async function mixerTests(browser) {
   // ---- gear menu
   await page.click(`${strip('Mic')} .mx-gear`);
   const items = await page.$$eval('.menu-item', (els) => els.map((e) => e.textContent));
-  check(items.join('|').replace(/\s+/g, ' ') === 'Properties|Filters|Copy Filters|Paste Filters|Rename|Hide|Advanced Audio Properties', `menu has OBS's items, Properties and the Filters entries from their lanes (${items.join('|')})`);
+  check(items.join('|').replace(/\s+/g, ' ') === 'Properties|Filters|Copy Filters|Paste Filters|Rename|Lock volume|Hide|Advanced Audio Properties', `menu has OBS's items, Properties and the Filters entries from their lanes (${items.join('|')})`);
   await page.keyboard.press('Escape');
   check(await until(async () => (await page.$$('.menu')).length === 0), 'Escape closes the menu');
 
@@ -216,6 +216,37 @@ async function mixerTests(browser) {
   check(await until(async () => (await page.$$('.mx-strip')).length === 2) && (await page.isHidden(strip('Mic'))), 'hidden inputs stay hidden after a reload');
   await page.click('button:text("Show all")');
 
+  // ---- lock volume
+  await page.click(`${strip('Mic')} .mx-gear`);
+  await page.click('.menu-item:has-text("Lock volume")');
+  check(await page.isDisabled(`${strip('Mic')} .mx-fader`) && await page.isVisible(`${strip('Mic')} .mx-lock`), 'Lock volume: the fader is disabled and a lock shows');
+  check(await page.isDisabled(`${strip('Mic')} .mx-db`), 'Lock volume: the typed value is disabled too');
+  const locked = asked(fake, 'SetInputVolume').length;
+  const wasMuted = fake.state.inputs[0].muted;
+  await page.click(`${strip('Mic')} .mx-mute`);
+  check(await until(() => fake.state.inputs[0].muted === !wasMuted), 'Lock volume: mute still works');
+  await page.click(`${strip('Mic')} .mx-mute`);
+  await until(() => fake.state.inputs[0].muted === wasMuted);
+  fake.emit('InputVolumeChanged', { inputName: 'Mic', inputVolumeDb: -9 });
+  check(await until(async () => (await page.getAttribute(`${strip('Mic')} .mx-fader`, 'aria-valuenow')) === '-9'), 'Lock volume: a change from OBS still shows');
+  check(asked(fake, 'SetInputVolume').length === locked, 'Lock volume: nothing is sent while locked');
+  await page.reload();
+  await page.waitForFunction(() => window.__ready === true);
+  await page.evaluate(() => window.__mount('mixer'));
+  check(await until(() => page.isDisabled(`${strip('Mic')} .mx-fader`)), 'Lock volume is remembered');
+  await page.click(`${strip('Mic')} .mx-gear`);
+  check((await page.textContent('.menu')).includes('Unlock volume'), 'the menu offers Unlock volume');
+  await page.click('.menu-item:has-text("Unlock volume")');
+  check(await until(async () => !(await page.isDisabled(`${strip('Mic')} .mx-fader`))), 'Unlock volume frees the fader');
+
+  // ---- hide all, show all
+  await page.click('button:text("Hide all")');
+  check(await until(async () => (await page.$$('.mx-strip:not([hidden])')).length === 0), 'Hide all hides every strip');
+  check((await page.textContent('.mx-empty')).includes('Every audio source is hidden'), 'and says so');
+  check(await page.isHidden('button:text("Hide all")'), 'Hide all goes away when all are hidden');
+  await page.click('button:text("Show all")');
+  check(await until(async () => (await page.$$('.mx-strip:not([hidden])')).length === 2), 'Show all brings them back');
+
   // ---- layout toggle
   check((await page.getAttribute('.mx', 'data-layout')) === 'horizontal', 'horizontal layout by default');
   await page.click('.mx-seg[data-layout="vertical"]');
@@ -253,11 +284,21 @@ async function advancedTests(browser) {
   const row = (name) => `.aa-table tr[data-input="${name}"]`;
   check(await until(async () => (await page.$$('.aa-table tbody tr')).length === 2), 'a row per audio input (no row for the image)');
   check((await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-6.0', 'volume in dB');
+  check(await page.isHidden(`${row('Mic')} input[aria-label^="Volume in percent"]`), 'volume shows in dB first, % is hidden');
+  check((await page.getAttribute('.aa-unitbar [data-unit="db"]', 'aria-pressed')) === 'true', 'the dB / % switch says dB');
+  await page.click('.aa-unitbar [data-unit="pct"]');
+  check(await page.isVisible(`${row('Mic')} input[aria-label^="Volume in percent"]`) && await page.isHidden(`${row('Mic')} input[aria-label^="Volume in dB"]`), 'the % switch swaps the field');
   check((await page.inputValue(`${row('Mic')} input[aria-label^="Volume in percent"]`)) === '50.1', 'volume in %');
+  await page.reload();
+  await page.waitForFunction(() => window.__ready === true);
+  await page.evaluate(() => window.__mount('advanced'));
+  check(await until(() => page.isVisible(`${row('Mic')} input[aria-label^="Volume in percent"]`)), 'the unit choice is remembered');
+  await page.click('.aa-unitbar [data-unit="db"]');
 
   await page.fill(`${row('Mic')} input[aria-label^="Volume in dB"]`, '-20');
   await page.keyboard.press('Enter');
   check(await until(() => fake.state.inputs[0].volumeDb === -20), 'typing dB reaches OBS');
+  await page.click('.aa-unitbar [data-unit="pct"]');
   check(await until(async () => (await page.inputValue(`${row('Mic')} input[aria-label^="Volume in percent"]`)) === '10'), '% follows dB');
   await page.fill(`${row('Mic')} input[aria-label^="Volume in percent"]`, '100');
   await page.keyboard.press('Enter');
@@ -265,6 +306,7 @@ async function advancedTests(browser) {
   await page.fill(`${row('Mic')} input[aria-label^="Volume in percent"]`, '0');
   await page.keyboard.press('Enter');
   check(await until(() => fake.state.inputs[0].volumeDb === -100), '0% sets -inf');
+  await page.click('.aa-unitbar [data-unit="db"]');
   check(await until(async () => (await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-inf'), '-inf shown');
   fake.emit('InputVolumeChanged', { inputName: 'Mic', inputVolumeDb: -3 });
   check(await until(async () => (await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-3.0'), 'volume changes made elsewhere show');
@@ -273,6 +315,10 @@ async function advancedTests(browser) {
   check(await page.isVisible(`${row('Mic')} .aa-check`), 'Mono column shown when the plugin supports it');
   await page.check(`${row('Mic')} .aa-check`);
   check(await until(() => fake.state.inputs[0].mono === true), 'Mono sent');
+
+  const tiny = await page.evaluate(() => [...document.querySelectorAll('.aa input')].map((e) => [e, e.getBoundingClientRect()])
+    .filter(([e, r]) => r.width && getComputedStyle(e).display !== 'none' && (r.width < 24 || r.height < 24)).map(([e]) => e.getAttribute('aria-label')));
+  check(tiny.length === 0, `no control in Advanced Audio is under 24 px (${tiny.slice(0, 3).join(', ')})`);
 
   // balance
   await page.fill(`${row('Mic')} input[type=range]`, '0.25');

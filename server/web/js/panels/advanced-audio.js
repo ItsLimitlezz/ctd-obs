@@ -53,7 +53,19 @@ function mount(el, ctx) {
   const empty = h('p', { class: 'mx-empty', hidden: true }, tr('No audio sources yet. Add one in Sources and it appears here.'));
   const note = h('p', { class: 'aa-note' },
     tr('No speakers on a server: monitoring is off.'));
-  const root = h('div', { class: 'aa', 'data-mono': 'no' }, note, h('div', { class: 'aa-scroll' }, table), empty, status);
+  // volume in dB or in percent, one at a time (the choice is kept in this browser)
+  const unitBtns = [['db', 'dB'], ['pct', '%']].map(([unit, text]) =>
+    h('button', { type: 'button', class: 'mx-seg', 'data-unit': unit, onclick: () => setUnit(unit) }, text));
+  const unitBar = h('div', { class: 'aa-unitbar' },
+    h('span', { class: 'aa-unitlabel', id: 'aa-unit-label' }, tr('Volume in')),
+    h('div', { class: 'mx-seggroup', role: 'group', 'aria-labelledby': 'aa-unit-label' }, unitBtns));
+  const root = h('div', { class: 'aa', 'data-mono': 'no', 'data-unit': 'db' }, unitBar, note, h('div', { class: 'aa-scroll' }, table), empty, status);
+  function setUnit(unit) {
+    root.dataset.unit = unit;
+    prefs.set('volunit', unit);
+    for (const b of unitBtns) b.setAttribute('aria-pressed', String(b.dataset.unit === unit));
+  }
+  setUnit(prefs.get('volunit', 'db') === 'pct' ? 'pct' : 'db');
   el.replaceChildren(root);
 
   // ---- one row
@@ -91,8 +103,8 @@ function mount(el, ctx) {
       if (document.activeElement !== r.pct) r.pct.value = String(pctOf(db));
     };
     const volCell = h('td', { class: 'aa-c-vol', 'data-label': tr('Volume') },
-      h('span', { class: 'aa-pair' }, r.db, h('span', { class: 'aa-unit' }, 'dB')),
-      h('span', { class: 'aa-pair' }, r.pct, h('span', { class: 'aa-unit' }, '%')));
+      h('span', { class: 'aa-pair aa-pair-db' }, r.db, h('span', { class: 'aa-unit' }, 'dB')),
+      h('span', { class: 'aa-pair aa-pair-pct' }, r.pct, h('span', { class: 'aa-unit' }, '%')));
 
     // mono (a CTD plugin request: obs-websocket itself has none)
     r.mono = h('input', { type: 'checkbox', class: 'aa-check', 'aria-label': label(tr('Mono')) });

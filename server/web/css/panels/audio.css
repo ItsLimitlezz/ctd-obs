@@ -147,16 +147,19 @@
 .aa-table th, .aa-table td { padding: 6px 8px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--mx-line); }
 .aa-table thead th { color: var(--mx-dim); font-weight: 600; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
 .aa-name { display: block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.aa[data-unit='db'] .aa-pair-pct, .aa[data-unit='pct'] .aa-pair-db { display: none; }
+.aa-unitbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.aa-unitlabel { color: var(--mx-dim); }
 .aa-pair { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
 .aa-pair .aa-in { width: 84px; font-family: var(--mx-mono); text-align: right; }
 .aa-unit { color: var(--mx-dim); font-size: var(--text-xs); }
 .aa-box { display: inline-grid; place-items: center; width: var(--mx-target); height: var(--mx-target); cursor: pointer; }
-.aa-check { width: 22px; height: 22px; accent-color: var(--mx-accent); }
+.aa-check { width: 24px; height: 24px; accent-color: var(--mx-accent); }
 .aa-range { width: 140px; min-height: var(--mx-target); accent-color: var(--mx-accent); }
 .aa-bal-text { display: block; font-family: var(--mx-mono); font-size: var(--text-xs); color: var(--mx-dim); }
 .aa-tracks { display: inline-flex; gap: 4px; }
 .aa-chip { position: relative; display: inline-grid; place-items: center; width: var(--mx-target); height: var(--mx-target); cursor: pointer; }
-.aa-chip-in { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.aa-chip-in { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .aa-chip span { display: grid; place-items: center; width: 36px; height: 36px; font-family: var(--mx-mono); font-weight: 600; font-size: var(--text-sm); color: var(--mx-dim);
   background: var(--mx-bg); border: 1px solid var(--mx-control); border-radius: 6px; }
 .aa-chip-in:checked + span { color: var(--accent-fg); background: var(--mx-accent); border-color: var(--mx-accent); }
@@ -189,3 +192,7 @@
 .as-dl dd { margin: 0; color: var(--mx-dim); }
 
 @media (prefers-reduced-motion: reduce) { .mx *, .aa *, .as * { transition: none !important; animation: none !important; } }
+
+/* locked volume: the lock icon, a dimmer fader */
+.mx-lock { display: inline-grid; place-items: center; color: var(--mx-dim); }
+.mx-strip.is-locked .mx-fader { cursor: not-allowed; opacity: 0.6; }
