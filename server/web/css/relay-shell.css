@@ -44,11 +44,17 @@ html.relay-shell {
     --text-muted: #4f6470;
     --text-faint: #5d717c;
     --accent-soft: #d4f8ff;
-    --success: #12823e;
+    /* Relay keeps cyan fills bright on Paper and darkens cyan as text (its --accent-text). Our --accent is
+       text, focus rings and borders, so on Paper it takes the text value; the bright fill is --accent-fill. */
+    --accent: #00708a;
+    --accent-text: #00708a;
+    --accent-fill: #39e7ff;
+    --success: #0f7536; /* a shade under Relay's #12823e so green text on a green tint stays >= 4.5:1 */
     --warn: #9a5b00;
     --danger: #c8102e;
     --danger-soft: rgb(200 16 46 / 8%);
-    --on-air: #b8007f; /* Relay's --live on Paper */
+    /* on air: the fill stays Relay's magenta (dark text on it); as text it darkens (Relay's --live on Paper) */
+    --on-air-text: #b8007f;
     --rec: #c8102e;
     --color-surface-4: #cfe0e8;
     --color-overlay: rgb(4 7 12 / 40%);
@@ -204,8 +210,8 @@ html.relay-shell .banner {
   background: var(--bg-hover);
 }
 .pro-btn.pro-btn-primary {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
   color: var(--accent-fg);
   box-shadow: 4px 4px 0 0 var(--magenta);
 }
@@ -372,7 +378,7 @@ html.relay-shell .banner {
 }
 .pro-profile-menu-live {
   margin-top: 4px;
-  color: var(--on-air);
+  color: var(--on-air-text);
   font-size: 0.85rem;
   font-weight: var(--weight-bold);
 }
@@ -415,7 +421,7 @@ html.relay-shell .banner {
   --pro-tone: var(--warn);
 }
 .pro-tone-live {
-  --pro-tone: var(--on-air);
+  --pro-tone: var(--on-air-text);
 }
 .pro-dot {
   display: inline-block;
@@ -477,6 +483,9 @@ html.relay-shell .banner {
 }
 .pro-live-elapsed {
   font-variant-numeric: tabular-nums;
+}
+.pro-topbar .pro-live-pill.is-live .pro-live-elapsed {
+  color: var(--accent-fg);
 }
 
 /* the pairing banner and Relay's footer */

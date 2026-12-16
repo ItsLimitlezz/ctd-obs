@@ -676,6 +676,26 @@ async function supervisedTests(browser) {
   await sleep(800);
   await relayPhone.screenshot({ path: join(webRoot, 'test', 'out-relay-phone.png') }).catch(() => {});
   await relayPhone.close();
+  // W8's bar: 0 serious/critical axe issues under Relay's look, Night and Paper. axe injects its own style
+  // while it measures, so it runs in a context of its own (bypassCSP) and the page's CSP check stays honest.
+  const { createRequire } = await import('node:module');
+  const axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+  const axeContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, bypassCSP: true });
+  const axePage = await axeContext.newPage();
+  await axePage.goto(`${base}/obs/`);
+  await until(() => axePage.isVisible('#pro-topbar .pro-live-pill.is-live'), 8000);
+  await axePage.evaluate(axeSource);
+  for (const scheme of ['dark', 'light']) {
+    await axePage.emulateMedia({ colorScheme: scheme });
+    await sleep(300);
+    const serious = await axePage.evaluate(async () => {
+      const r = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] } });
+      return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+        .map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(', ')}`);
+    }).catch((e) => [`axe failed: ${e.message}`]);
+    check(serious.length === 0, `Relay shell: 0 serious axe issues (${scheme === 'dark' ? 'Night' : 'Paper'})${serious.length ? `: ${serious.join(' | ')}` : ''}`);
+  }
+  await axeContext.close();
   await page.click('#pro-topbar .pro-profile-button');
   check(await until(() => page.isVisible('.pro-profile-menu [data-pro-profile="p2"]')), 'Relay shell: the profile switcher lists profiles');
   check((await page.$eval('.pro-profile-menu [data-pro-profile="p2"] .pro-profile-dot', (e) => e.getAttribute('style') || '')) === '',
