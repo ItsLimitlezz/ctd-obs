@@ -230,6 +230,17 @@ on_signal() {
 }
 trap on_signal TERM INT
 
+# Children die with this launcher: Relay Pro kills this process (SIGKILL on a hung child), and a bash script's
+# children would otherwise live on, reparented, and keep sending; the next start would then meet a second OBS on
+# its ports. setpriv (util-linux, in Debian and Ubuntu) sets the kernel's parent-death signal, then execs the child.
+# KILL, not TERM: the ports must be free for Relay's restart a second later.
+pdeath=()
+if command -v setpriv >/dev/null 2>&1 && setpriv --help 2>&1 | grep -q -- '--pdeathsig'; then
+	pdeath=(setpriv --pdeathsig KILL)
+else
+	log_json warn pdeathsig "setpriv not found: CTD OBS may outlive this launcher if it is killed"
+fi
+
 # A screen in memory, on a display Xvfb picks itself (-displayfd). X servers keep their sockets in /tmp/.X11-unix,
 # which only root may create for them: make it (sticky, world-writable, as the X packages do) when it's missing.
 if [ ! -d /tmp/.X11-unix ]; then
@@ -237,7 +248,7 @@ if [ ! -d /tmp/.X11-unix ]; then
 fi
 display_file="${XDG_RUNTIME_DIR}/xvfb-display"
 rm -f "$display_file"
-"$xvfb_bin" -displayfd 3 -screen 0 "${CTD_OBS_SCREEN:-1920x1080x24}" -nolisten tcp -ac +extension GLX +render -noreset \
+"${pdeath[@]}" "$xvfb_bin" -displayfd 3 -screen 0 "${CTD_OBS_SCREEN:-1920x1080x24}" -nolisten tcp -ac +extension GLX +render -noreset \
 	"${xkb_args[@]}" 3>"$display_file" >/dev/null 2>&1 &
 xvfb_pid=$!
 for _ in $(seq 1 100); do
@@ -258,7 +269,7 @@ if [ "${CTD_OBS_NO_WEB:-}" != "1" ]; then
 	CTD_OBS_WEB_PORT="$web_port" CTD_OBS_WEB_HOST="$web_host" CTD_OBS_WEB_BASE_PATH="$base_path" \
 		CTD_OBS_IDENTITY_FILE="${CTD_OBS_IDENTITY_FILE:-}" CTD_OBS_WS_PORT="$ws_port" \
 		CTD_OBS_WS_PASSWORD_FILE="$password_file" CTD_OBS_WEB_ROOT="$web_root" \
-		"$node_bin" "$web_server" &
+		"${pdeath[@]}" "$node_bin" "$web_server" &
 	web_pid=$!
 	log web-started "web server started" host "$web_host" port "$web_port"
 else
@@ -269,10 +280,10 @@ obs_started=0
 start_obs() {
 	if [ "${CTD_OBS_LOG_STDOUT:-}" = "1" ]; then
 		# shellcheck disable=SC2086 # CTD_OBS_ARGS is a list of arguments
-		"$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} &
+		"${pdeath[@]}" "$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} &
 	else
 		# shellcheck disable=SC2086
-		"$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} >/dev/null 2>&1 &
+		"${pdeath[@]}" "$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} >/dev/null 2>&1 &
 	fi
 	obs_pid=$!
 	obs_started=$SECONDS

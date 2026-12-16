@@ -18,6 +18,7 @@
 #include <widgets/OBSBasic.hpp>
 
 #include <obs-frontend-api.h>
+#include <obs.h>
 #include <util/base.h>
 
 #include <QAbstractButton>
@@ -213,6 +214,11 @@ void CtdHeadlessQuit()
 
 	const bool active = OutputsActive();
 	blog(LOG_INFO, "[CTD] headless: quitting (SIGTERM)%s", active ? ", stopping the outputs first" : "");
+	/* Relay Pro Max: the CTD plugin keeps a person's "stop sending" across restarts; these stops are CTD OBS
+	 * quitting, not a person (ctd-obs-plugin docs/supervised.md). Before any output stops. No-op without the proc. */
+	calldata_t quitting_cd = {0};
+	proc_handler_call(obs_get_proc_handler(), "ctd_supervised_quitting", &quitting_cd);
+	calldata_free(&quitting_cd);
 	if (obs_frontend_streaming_active()) {
 		obs_frontend_streaming_stop();
 	}

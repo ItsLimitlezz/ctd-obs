@@ -3,7 +3,7 @@
 # its child (as a plain user, no capabilities, no-new-privileges, loopback ports, the files Relay Pro writes) and
 # checks: /healthz answers 200; obs-websocket with the password from the file (server/test/e2e.py); the page loads
 # with a signed identity header and is refused without one; stdout is JSON lines only and never shows the password;
-# SIGTERM stops it cleanly (exit 0); a configuration error exits 78.
+# SIGTERM stops it cleanly (exit 0); a configuration error exits 78; if the launcher is killed, its children die too.
 #
 #   server/test/supervised-test.sh <image>      (PYTHON: a python3 with `websockets`; default python3)
 #
@@ -162,4 +162,28 @@ code=$?
 set -e
 [ "$code" = 78 ] || die "a configuration error exited ${code}, not 78"
 say "configuration error: exit 78"
+
+# Killed launcher (Relay Pro SIGKILLs a hung child): OBS, Xvfb and the web server die with it, so the next start
+# doesn't meet a second OBS on its ports. A shell is PID 1 here (as tini is in Relay Pro's image) and reaps them.
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" "${run_args[@]}" --entrypoint sh \
+	-e CTD_OBS_DATA_DIR=/data/obs \
+	-e CTD_OBS_WS_PASSWORD_FILE=/data/obs-config/ws-password \
+	-e CTD_OBS_IDENTITY_FILE=/data/obs-config/relay-identity.key \
+	-e CTD_OBS_WS_PORT="$ws_port" -e CTD_OBS_WEB_PORT="$web_port" -e CTD_OBS_WEB_BASE_PATH=/obs \
+	"$image" -c '/opt/ctd-obs/bin/ctd-obs-server & echo $! >/tmp/launcher.pid; while :; do wait; sleep 1; done' >/dev/null
+deadline=$((SECONDS + 180))
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${web_port}/healthz" || true)" = 200 ]; do
+	[ $SECONDS -lt $deadline ] || die "after a restart, /healthz didn't answer 200 in 180 s"
+	sleep 2
+done
+children() { # names of the launcher's children still alive (no ps in the image: read /proc)
+	docker exec "$name" sh -c 'for d in /proc/[0-9]*; do c=$(cat "$d/comm" 2>/dev/null); case "$c" in obs|Xvfb|node|ld-linux*) echo "$c";; esac; done' | sort -u | tr '\n' ' '
+}
+[ -n "$(children)" ] || die "no OBS, Xvfb or node process found before the kill"
+docker exec "$name" sh -c 'kill -KILL "$(cat /tmp/launcher.pid)"'
+sleep 3
+left="$(children)"
+[ -z "$left" ] || die "still running 3 s after the launcher was killed: ${left}"
+say "SIGKILL of the launcher: OBS, Xvfb and the web server died with it"
 say "all checks passed"

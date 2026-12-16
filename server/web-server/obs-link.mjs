@@ -34,6 +34,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
     });
 
+  const SUPERVISED_STATES = new Set(['live', 'reconnecting', 'starting', 'stopped', 'unset', 'error']);
+
   // a canvas's stream state from the CTD plugin's GetProgramScenes entry
   const canvasState = (entry) => {
     if (!entry) return 'stopped';
@@ -52,7 +54,20 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         skippedFrames: (stats.renderSkippedFrames || 0) + (stats.outputSkippedFrames || 0),
         outputs: { ...health.outputs },
       };
+      // Relay Pro Max: the CTD plugin's own state per output when it reports one (GetSupervisedState, plugin #84):
+      // live | reconnecting | starting | stopped (by a person) | unset | error, as Relay's card reads them
+      let supervised = null;
       try {
+        const r = await call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetSupervisedState', requestData: {} });
+        const o = r.responseData && r.responseData.supervised && r.responseData.outputs;
+        if (o && SUPERVISED_STATES.has(o.landscape && o.landscape.state) && SUPERVISED_STATES.has(o.vertical && o.vertical.state))
+          supervised = { landscape: o.landscape.state, vertical: o.vertical.state };
+      } catch {
+        // an older plugin, or not supervised: read the outputs as before
+      }
+      if (supervised) {
+        next.outputs = supervised;
+      } else try {
         const r = await call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetProgramScenes', requestData: {} });
         const scenes = (r.responseData && r.responseData.scenes) || [];
         next.outputs.landscape = canvasState(scenes.find((s) => s.canvas === 'landscape'));

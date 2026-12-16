@@ -210,6 +210,38 @@ describe('supervised server with a wrong password file', () => {
   });
 });
 
+describe('health in Relay Pro Max (the plugin reports its outputs)', () => {
+  it("/healthz outputs are the plugin's six states when it reports them, else read as before", async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'starting', vertical: 'unset' });
+      let body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.landscape === 'starting' ? b : null;
+      });
+      assert.deepEqual(body.outputs, { landscape: 'starting', vertical: 'unset' });
+      sup.set({ landscape: 'live', vertical: 'stopped' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.landscape === 'live' ? b : null;
+      });
+      assert.deepEqual(body.outputs, { landscape: 'live', vertical: 'stopped' });
+      sup.set(null);
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return ['live', 'reconnecting', 'stopped'].includes(b.outputs.vertical) && b.outputs.vertical !== 'unset' && b.outputs.landscape !== 'starting' ? b : null;
+      });
+      assert.ok(['live', 'reconnecting', 'stopped'].includes(body.outputs.landscape));
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
 describe('health while CTD OBS is down', () => {
   it('starting during the grace time, then crashed; still 200 while the page can serve', async () => {
     const env = { CTD_OBS_WS_PORT: '1', CTD_OBS_WS_PASSWORD_FILE: passwordFile };
