@@ -1,16 +1,17 @@
-// The panel registry: one line per panel. The shell places each by its `area` and `order`
-// (docs/ctd/web-ui.md → "Adding a panel"). Export names must be unique; they're the panels' ids.
+// The panel registry. Each lane owns one file in ./lanes/ (w0.js … w10.js) and adds its panels there, one line per
+// panel, so lanes never edit the same file. The shell places each panel by its `area` and `order`
+// (docs/ctd/web-ui.md → "Adding a panel"). Panel ids must be unique across lanes.
 
-export { panel as program } from './program.js';
-export { panel as scenes } from './scenes.js';
-export { panel as sources } from './sources.js';
-export { panel as mixer } from './mixer.js';
-export { panel as transitions } from './transitions.js';
-export { panel as controls } from './controls.js';
-export { panel as settings } from './settings.js';
-export { panel as profiles } from './profiles.js';
-export { panel as collections } from './collections.js';
-export { panel as relay } from './relay.js';
-export { panel as feeds } from './feeds.js';
-export { panel as vertical } from './vertical.js';
-export { panel as transform } from './transform.js';
+import * as w0 from './lanes/w0.js';
+import * as w1 from './lanes/w1.js';
+import * as w2 from './lanes/w2.js';
+import * as w3 from './lanes/w3.js';
+import * as w4 from './lanes/w4.js';
+import * as w5 from './lanes/w5.js';
+import * as w6 from './lanes/w6.js';
+import * as w7 from './lanes/w7.js';
+import * as w8 from './lanes/w8.js';
+import * as w9 from './lanes/w9.js';
+import * as w10 from './lanes/w10.js';
+
+export const panels = [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10].flatMap((lane) => Object.values(lane));
