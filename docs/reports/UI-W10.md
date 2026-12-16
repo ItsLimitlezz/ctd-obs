@@ -38,7 +38,12 @@ Lane W10 (Mid dev, Lucia's team). Status: **first PR open and green**: ItsLimitl
 - Tests: `w10.mjs` 91/91 in the real shell (desktop and phone), `run.mjs` 114/114.
 - Contrast findings sent to W0: `.btn-primary` white on #0b8fb0 is 3.77:1, `.pill-error` is 4.36:1. `w10.mjs` warns on exactly these until W0 fixes them; any other miss fails.
 
+## After #71 merged
+- #68 is based on `ctd/f7-web` again and merges #71's final version; it's mergeable. `ctd.css` uses the shared Relay token names.
+- Plugin #80: there is no send-status request, so the `GetRelaySendStatus` stub is gone. Outputs to Relay reads obs-websocket's output status and never calls `SendStreamToRelay`.
+- W0 fixed the `.pill-error` contrast. `.btn-primary` (white on `--brand-from` #0b8fb0, 3.77:1) is still below AA and is still a warning in `w10.mjs`.
+- Tests: `w10.mjs` 91/91, `run.mjs` 122/122.
+
 ## Open points
-1. **W0:** the two token contrast fixes above. Lucia merges #71, then #68.
-2. **W6:** `ui.openProperties({kind: 'output', outputName: 'vertical_canvas_stream'})`.
-3. **Plugin:** the real name and shape of the supervised Send status request (`docs/supervised.md`); `GetRelaySendStatus` is a stub until then.
+1. **W0:** `.btn-primary` contrast (darken the gradient's start for buttons).
+2. **W6:** vertical encoder settings. The shell's `ui.propertiesForm` covers input, filter and transition; outputs (`vertical_canvas_stream`) need adding before the button appears.
