@@ -14,3 +14,9 @@ export { statusPill, setPill, badge } from './badge.js';
 export { meter } from './meter.js';
 export { empty, skeleton } from './empty.js';
 export * as shortcuts from './shortcuts.js';
+export { createPropertiesForm, propertiesApi } from './properties-form.js';
+export {
+  openPropertiesDialog, mountPropertiesForm, openSourceProperties, openFilterProperties, mountFilterProperties,
+  openTransitionProperties, openEncoderProperties, openServiceProperties, openOutputProperties,
+} from './properties-dialog.js';
+export { pickPath } from './file-picker.js';
