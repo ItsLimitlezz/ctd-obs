@@ -170,6 +170,8 @@ async function fakeTests(browser) {
   await answer(page, true);
   check(await until(async () => (await page.textContent('#record-btn')) === 'Start recording'), 'recording stopped');
 
+  check((await page.$eval('#center .monitor-program .pill', (e) => getComputedStyle(e).color)) !== 'rgb(255, 0, 184)',
+    'PROGRAM is neutral while not streaming');
   // streaming: going live and stopping both ask first; Cancel has focus, so Enter can't confirm by accident
   await page.click('#stream-btn');
   await page.waitForSelector('.modal.confirm');
@@ -261,11 +263,16 @@ async function fakeTests(browser) {
   await shellTests(page, fake, asked);
 
   // the connection drops: a banner, every control paused, then back by itself
+  fake.state.recording = true;
+  await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC 0'));
   fake.dropClients();
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')) === 'REC ?'), 'connection lost: REC shows "?" instead of a stale count');
   check(await until(() => page.isVisible('#conn-banner')), 'connection lost: a banner');
   check(await page.$eval('#app', (e) => e.inert), 'connection lost: controls are paused');
   check(await until(() => page.isHidden('#conn-banner'), 8000), 'reconnected: banner gone');
   check(!(await page.$eval('#app', (e) => e.inert)), 'reconnected: controls back');
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC 0')), 'reconnected: REC counts again');
+  fake.state.recording = false;
 
   // reload keeps the session; sign out forgets it
   await page.reload();

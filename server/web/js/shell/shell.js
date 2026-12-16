@@ -111,6 +111,7 @@ export function mountShell({ panels, obs, store }) {
       let unmount = null;
       const d = ui.drawer({
         id: `drawer-${p.id}`,
+        size: p.drawerSize,
         title: t(p.title),
         // panel.beforeLeave(): resolve false to keep the drawer open (e.g. Settings with unapplied changes)
         beforeClose: () => (p.beforeLeave ? p.beforeLeave() : true),

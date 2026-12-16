@@ -59,7 +59,10 @@
   visibility: hidden;
 }
 .monitor-program .screen {
-  border-color: var(--color-live);
+  border-color: var(--border-control);
+}
+.on-air .monitor-program .screen {
+  border-color: var(--on-air);
 }
 .monitor-preview .screen {
   border-color: var(--color-preview);
