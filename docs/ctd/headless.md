@@ -48,11 +48,12 @@ server, run remote". A step toward CTD Server.
 - **Run**: `docker run -d -v ctd-obs:/config -v ./recordings:/recordings -p 8080:8080 ctd-obs-server` (a compose
   file too). Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD Relay Feed sources pull
   from CTD Relay; nothing needs to reach into the container except the web page.
-- **Supervised mode (Relay Pro Max)**: `/opt/ctd-obs/ctd-obs-supervised.sh` (also `/opt/ctd-obs/bin/ctd-obs-server`)
+- **Supervised mode (Relay Pro Max)**: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
+  `/opt/ctd-obs/ctd-obs-supervised.sh` links to it)
   is what Relay Pro runs as a child: Xvfb on a free display, CTD OBS headless, and CTD OBS Web's Node server
   (`server/web-server`, `/healthz`, the page under `/obs/` behind Relay Pro's signed identity, the `/ws` proxy). No
   Caddy, no tini. Environment: `CTD_OBS_SUPERVISED=1` (implies headless), `CTD_OBS_DATA_DIR` (config root, 0700),
-  `CTD_OBS_WS_PORT` (4455), `CTD_OBS_WS_PASSWORD_FILE` (0600, written by Relay Pro, only read), `CTD_OBS_WEB_PORT`
+  `CTD_OBS_WS_PORT` (4455, on 127.0.0.1 only: CTD's obs-websocket patch, `CTD_OBS_WS_BIND`), `CTD_OBS_WS_PASSWORD_FILE` (0600, written by Relay Pro, only read), `CTD_OBS_WEB_PORT`
   (4860), `CTD_OBS_WEB_BASE_PATH` (`/obs`), `CTD_OBS_IDENTITY_FILE`; `CTD_OBS_RELAY_URL`, `CTD_OBS_RELAY_PROFILE` and
   `CTD_OBS_RELAY_TOKEN_FILE` pass through to CTD OBS. JSON log lines on stdout; SIGTERM quits cleanly (exit 0); a
   configuration error exits 78; if CTD OBS crashes it is restarted with a backoff while `/healthz` reports it.

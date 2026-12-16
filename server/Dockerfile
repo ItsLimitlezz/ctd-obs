@@ -71,6 +71,9 @@ COPY shared/ shared/
 COPY test/ test/
 COPY plugins/ plugins/
 COPY frontend/ frontend/
+# CTD's patches to submodules the server build needs (CTD-CHANGES.md): obs-websocket listens on CTD_OBS_WS_BIND only
+COPY server/patches/ /tmp/patches/
+RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-bind.patch
 
 # OBS's version normally comes from `git describe`; the build context has no .git, so CI passes the commit
 ARG OBS_BASE_VERSION=33.0.1
@@ -120,7 +123,7 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 
 # ---------------------------------------------------------------------------------------------------------------------
 # /opt/ctd-obs with the server's files:
-#   ctd-obs-supervised.sh             supervised mode (Relay Pro's child); also bin/ctd-obs-server
+#   bin/ctd-obs-server                supervised mode (Relay Pro's child); ctd-obs-supervised.sh links to it
 #   bin/ctd-obs-standalone            the CTD OBS Server image's entrypoint (Xvfb, CTD OBS, Caddy)
 #   share/ctd-obs-server/             web/, web-server/ (with node_modules), runtime-packages.sh, write-notices.sh,
 #                                     Caddyfile, notices/ (what write-notices.sh needs, with the pinned commits)
@@ -131,8 +134,8 @@ ARG CTD_OBS_CANVAS_REVISION=unknown
 COPY server/ /tmp/server/
 COPY --from=web-deps /web-server/node_modules /tmp/web-server-node_modules
 RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
-    install -m 0755 /tmp/server/ctd-obs-supervised.sh /opt/ctd-obs/ctd-obs-supervised.sh; \
-    ln -sf ../ctd-obs-supervised.sh /opt/ctd-obs/bin/ctd-obs-server; \
+    install -m 0755 /tmp/server/ctd-obs-supervised.sh /opt/ctd-obs/bin/ctd-obs-server; \
+    ln -sf bin/ctd-obs-server /opt/ctd-obs/ctd-obs-supervised.sh; \
     install -m 0755 /tmp/server/entrypoint.sh /opt/ctd-obs/bin/ctd-obs-standalone; \
     install -m 0755 /tmp/server/runtime-packages.sh "$dest/runtime-packages.sh"; \
     install -m 0755 /tmp/server/write-notices.sh "$dest/write-notices.sh"; \
@@ -200,7 +203,7 @@ COPY --from=assemble /opt/ctd-obs /opt/ctd-obs
 # The licence notices and source list (server/NOTICES.md) in /usr/share/doc/ctd-obs
 RUN ln -s /opt/ctd-obs/share/ctd-obs-server/web /srv/web \
     && ln -s /opt/ctd-obs/bin/ctd-obs-standalone /usr/local/bin/ctd-obs-server \
-    && ln -s /opt/ctd-obs/ctd-obs-supervised.sh /usr/local/bin/ctd-obs-supervised \
+    && ln -s /opt/ctd-obs/bin/ctd-obs-server /usr/local/bin/ctd-obs-supervised \
     && ln -s /opt/ctd-obs/share/ctd-obs-server/Caddyfile /etc/caddy/Caddyfile \
     && set -a && . /opt/ctd-obs/share/ctd-obs-server/notices/revisions.env && set +a \
     && sh /opt/ctd-obs/share/ctd-obs-server/write-notices.sh /opt/ctd-obs/share/ctd-obs-server/notices \

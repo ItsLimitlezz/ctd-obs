@@ -43,7 +43,7 @@ LIBRARIES='
 
 RUNTIME='
   xvfb xauth libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-va-drivers
-  qt6-qpa-plugins qt6-image-formats-plugins fonts-dejavu-core fonts-noto-core
+  qt6-qpa-plugins qt6-image-formats-plugins fonts-dejavu-core fonts-noto-core intel-media-va-driver
   ca-certificates openssl
   nodejs
 '

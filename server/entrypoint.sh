@@ -67,6 +67,8 @@ export CTD_OBS_RECORDINGS_DIR="$RECORDINGS_DIR"
 export CTD_OBS_HEADLESS=1
 export DISPLAY=":${DISPLAY_NUM}"
 export QT_QPA_PLATFORM=xcb
+# obs-websocket on loopback only: Caddy reaches it there (server/patches/obs-websocket-bind.patch)
+export CTD_OBS_WS_BIND=127.0.0.1
 # no session bus in the container (Qt would try one for desktop portals)
 export DBUS_SESSION_BUS_ADDRESS=disabled:
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "${CONFIG_DIR}/ctd-obs"

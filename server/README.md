@@ -77,8 +77,8 @@ Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the
 
 ## Supervised mode (Relay Pro Max)
 
-In Relay Pro Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/ctd-obs-supervised.sh` (also
-`/opt/ctd-obs/bin/ctd-obs-server`), source `server/ctd-obs-supervised.sh`. It starts a screen in memory on a free
+In Relay Pro Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
+`/opt/ctd-obs/ctd-obs-supervised.sh` links to it), source `server/ctd-obs-supervised.sh`. It starts a screen in memory on a free
 display, CTD OBS in headless mode and CTD OBS Web's server (`node web-server/server.mjs`: the page, `/healthz`, the
 signed identity check, the `/ws` proxy). No Caddy and no tini; it can be exec'd.
 
@@ -87,8 +87,8 @@ signed identity check, the `/ws` proxy). No Caddy and no tini; it can be exec'd.
 | `CTD_OBS_DATA_DIR` | required: CTD OBS's config root (settings, scene collections, profiles, plugin config, logs in `<dir>/ctd-obs`), created 0700 |
 | `CTD_OBS_WS_PASSWORD_FILE` | required: obs-websocket's password (0600, written by Relay Pro). Only read: never generated or printed |
 | `CTD_OBS_IDENTITY_FILE` | required by the web server: Relay Pro's signed-identity secret |
-| `CTD_OBS_WS_PORT` | obs-websocket's port, default `4455` |
-| `CTD_OBS_WEB_PORT`, `CTD_OBS_WEB_HOST`, `CTD_OBS_WEB_BASE_PATH` | the web server: `4860`, `127.0.0.1`, `/obs` |
+| `CTD_OBS_WS_PORT` | obs-websocket's port, default `4455`, on 127.0.0.1 only (`CTD_OBS_WS_BIND`, CTD's obs-websocket patch) |
+| `CTD_OBS_WEB_PORT`, `CTD_OBS_WEB_BASE_PATH` | the web server: `4860` (on 127.0.0.1 only), `/obs` |
 | `CTD_OBS_RELAY_URL`, `CTD_OBS_RELAY_PROFILE`, `CTD_OBS_RELAY_TOKEN_FILE` | passed through to CTD OBS (the CTD plugin's link to the local Relay) |
 | `CTD_OBS_RECORDINGS_DIR` | recording folder of new profiles, default `<data dir>/recordings` |
 | `CTD_OBS_SCREEN`, `CTD_OBS_ARGS` | the screen (`1920x1080x24`), extra CTD OBS arguments |
@@ -102,6 +102,12 @@ crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healt
 the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
 capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
 
+**GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
+VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
+logs the render node it found. Compositing stays on Mesa llvmpipe in this version: Xvfb has no DRI3, so EGL on its
+display renders in software whatever the GPU (open issue: render through an EGL device instead, a libobs-opengl
+change).
+
 Try it with this image: `server/test/supervised-test.sh ctd-obs-server` runs it the way Relay Pro does and checks
 all of the above.
 
@@ -110,7 +116,7 @@ all of the above.
 The Dockerfile's `ctd-obs` stage (`FROM scratch`) is CTD OBS as a **self-contained bundle** (`server/bundle.sh`):
 
 - `/out/opt/ctd-obs`: CTD OBS, the browser source with CEF, the vertical canvas, obs-websocket, the supervised-mode
-  launcher (`ctd-obs-supervised.sh`, also `bin/ctd-obs-server`), CTD OBS Web and its server (with `node_modules`),
+  launcher (`bin/ctd-obs-server`, `ctd-obs-supervised.sh` links to it), CTD OBS Web and its server (with `node_modules`),
   Xvfb and xkbcomp, Mesa's software OpenGL (llvmpipe), Qt's plugins, fonts, X keyboard data, and every shared
   library they use down to glibc and its loader. Every ELF file is patched to load from `/opt/ctd-obs` only
   (interpreter `/opt/ctd-obs/lib/ld-linux-x86-64.so.2`, RPATH into the bundle), so it runs on another distribution
@@ -136,7 +142,7 @@ docker build --build-context ctd-obs=docker-image://ctd-obs-bundle -t product .
 ```dockerfile
 FROM node:24.21.0-bookworm-slim
 COPY --from=ctd-obs /out/ /
-# Relay Pro runs CTD_OBS_BIN=/opt/ctd-obs/ctd-obs-supervised.sh; give the container 1 GB of /dev/shm
+# Relay Pro runs /opt/ctd-obs/bin/ctd-obs-server (RELAY_PRO_OBS_CMD); give the container 1 GB of /dev/shm
 ```
 
 Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION`, `CTD_OBS_PLUGIN_REVISION`,
@@ -160,9 +166,9 @@ The standalone image's own runtime stage uses the same tree without bundling (st
   password never appears in a URL, and obs-websocket's challenge means it isn't sent as is.
 - The web server sends `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, a Content-Security-Policy
   with `frame-ancestors 'none'` (and `X-Frame-Options: DENY`), and no `Server` header. Its admin API is off.
-- obs-websocket listens inside the container on port 4455 (all of the container's interfaces: it has no
-  bind-address setting). It isn't published, but other containers on the same Docker network could reach it, and it
-  still asks for the password there. Keep CTD OBS Server on its own network.
+- obs-websocket listens on 127.0.0.1:4455 only, inside the container (CTD's obs-websocket patch,
+  `server/patches/obs-websocket-bind.patch`, `CTD_OBS_WS_BIND`; CI checks the container's own address is closed).
+  Only the web server reaches it.
 - A desktop CTD OBS is unchanged: headless mode and the web server exist only in this image.
 
 ## Headless mode

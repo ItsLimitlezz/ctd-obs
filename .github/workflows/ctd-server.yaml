@@ -124,6 +124,16 @@ jobs:
             --log-command "docker logs $CONTAINER" \
             --cleanup
 
+      - name: obs-websocket listens on loopback only
+        run: |
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER")
+          if (exec 3<>"/dev/tcp/$ip/4455") 2>/dev/null; then
+            echo "::error::obs-websocket answers on the container's address $ip:4455"
+            exit 1
+          fi
+          (exec 3<>"/dev/tcp/$ip/8080") || { echo "::error::the web server doesn't answer on $ip:8080"; exit 1; }
+          echo "4455 closed on $ip, 8080 open: obs-websocket is loopback only"
+
       # The page's real-server checks include the CTD Relay panel, which needs the CTD plugin's new vendor requests
       # (GetRelayStatus, ...; docs/ctd/headless.md, W). Until the plugin submodule has them, a failure here is
       # reported as a warning but doesn't fail the job.

@@ -70,6 +70,17 @@ done
 say "/healthz 200: $(cat "$host_tmp/healthz.json")"
 [ "$(read_back 'stat -c %a /data/obs')" = 700 ] || die "CTD_OBS_DATA_DIR isn't 0700"
 
+# Loopback only: neither obs-websocket nor the web server answers on the machine's other addresses
+for ip in $(hostname -I); do
+	case "$ip" in 127.* | *:*) continue ;; esac
+	for port in "$ws_port" "$web_port"; do
+		if (exec 3<>"/dev/tcp/${ip}/${port}") 2>/dev/null; then
+			die "port ${port} answers on ${ip}: it must listen on loopback only"
+		fi
+	done
+	say "ports ${ws_port} and ${web_port} don't answer on ${ip} (loopback only)"
+done
+
 # obs-websocket with the password from the file
 {
 	echo '#!/bin/bash'

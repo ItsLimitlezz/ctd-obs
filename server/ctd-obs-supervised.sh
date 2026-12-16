@@ -1,7 +1,8 @@
 #!/bin/bash
 # CTD OBS supervised mode: what Relay Pro (Relay Pro Max) runs as a child process, the way it runs Overlay
 # (Relay-Pro docs/relay-pro/MAX-INTEGRATION.md; hub team/plans/RELAY-PRO-MAX.md, "Build contract"). Installed as
-# /opt/ctd-obs/ctd-obs-supervised.sh, also reachable as /opt/ctd-obs/bin/ctd-obs-server.
+# /opt/ctd-obs/bin/ctd-obs-server (Relay Pro's RELAY_PRO_OBS_CMD: run with no arguments), with
+# /opt/ctd-obs/ctd-obs-supervised.sh a link to it.
 #
 # One process tree: a screen in memory (Xvfb on a free display), CTD OBS in headless mode, and CTD OBS Web's server
 # (node web-server/server.mjs, which answers GET /healthz). No Caddy, no tini needed; it can be exec'd. SIGTERM or
@@ -17,10 +18,10 @@
 #   CTD_OBS_SUPERVISED=1         set here; implies --ctd-headless
 #   CTD_OBS_DATA_DIR             required: CTD OBS's config root (settings, scene collections, profiles, plugin
 #                                config, logs: <dir>/ctd-obs), created 0700
-#   CTD_OBS_WS_PORT              obs-websocket's port (default 4455)
+#   CTD_OBS_WS_PORT              obs-websocket's port (default 4455), on CTD_OBS_WS_BIND (default 127.0.0.1)
 #   CTD_OBS_WS_PASSWORD_FILE     required: obs-websocket's password, a file (0600) written by Relay Pro. Only read
 #                                here; never generated or printed.
-#   CTD_OBS_WEB_PORT             the web server's port (default 4860); CTD_OBS_WEB_HOST its address (127.0.0.1)
+#   CTD_OBS_WEB_PORT             the web server's port (default 4860), on 127.0.0.1 only
 #   CTD_OBS_WEB_BASE_PATH        the web server's base path (default /obs)
 #   CTD_OBS_IDENTITY_FILE        required by the web server in supervised mode: the signed-identity secret
 #   CTD_OBS_RELAY_URL, CTD_OBS_RELAY_PROFILE, CTD_OBS_RELAY_TOKEN_FILE
@@ -69,7 +70,7 @@ password_file="${CTD_OBS_WS_PASSWORD_FILE:-}"
 [ -n "$password_file" ] || fail "CTD_OBS_WS_PASSWORD_FILE isn't set"
 ws_port="${CTD_OBS_WS_PORT:-4455}"
 web_port="${CTD_OBS_WEB_PORT:-4860}"
-web_host="${CTD_OBS_WEB_HOST:-127.0.0.1}"
+web_host=127.0.0.1 # loopback only: Relay Pro proxies /obs/ to it
 base_path="${CTD_OBS_WEB_BASE_PATH:-/obs}"
 for port in "$ws_port" "$web_port"; do
 	if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
@@ -78,10 +79,16 @@ for port in "$ws_port" "$web_port"; do
 done
 [ "$ws_port" != "$web_port" ] || fail "CTD_OBS_WS_PORT and CTD_OBS_WEB_PORT are the same port"
 
-# Where things are: the installed tree (<prefix>/ctd-obs-supervised.sh, <prefix>/bin/obs,
+# Where things are: the installed tree (<prefix>/bin/ctd-obs-server, <prefix>/bin/obs,
 # <prefix>/share/ctd-obs-server/{web,web-server}) or the source tree (server/ctd-obs-supervised.sh, server/web*)
 self_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-share_dir="${self_dir}/share/ctd-obs-server"
+# installed: this script is <prefix>/bin/ctd-obs-server; in the source tree: server/ctd-obs-supervised.sh
+if [ "$(basename "$self_dir")" = bin ] && [ -d "${self_dir}/../share/ctd-obs-server" ]; then
+	prefix="$(cd "${self_dir}/.." && pwd)"
+else
+	prefix="$self_dir"
+fi
+share_dir="${prefix}/share/ctd-obs-server"
 first_existing() {
 	for candidate in "$@"; do
 		if [ -e "$candidate" ]; then
@@ -93,8 +100,8 @@ first_existing() {
 }
 if [ -n "${CTD_OBS_OBS_BIN:-}" ]; then
 	obs_bin="$CTD_OBS_OBS_BIN"
-elif [ -x "${self_dir}/bin/obs" ]; then
-	obs_bin="${self_dir}/bin/obs"
+elif [ -x "${prefix}/bin/obs" ]; then
+	obs_bin="${prefix}/bin/obs"
 else
 	obs_bin="$(command -v obs || true)"
 fi
@@ -102,17 +109,18 @@ fi
 # The self-contained bundle (server/bundle.sh, Relay Pro Max's image): its own loader, libraries, Xvfb and data
 xvfb_bin=Xvfb
 xkb_args=()
-if [ -x "${self_dir}/lib/ld-linux-x86-64.so.2" ] && [ -x "${self_dir}/bin/Xvfb" ]; then
-	export PATH="${self_dir}/bin:${PATH}"
-	export LIBGL_DRIVERS_PATH="${self_dir}/lib/dri"
-	export __EGL_VENDOR_LIBRARY_DIRS="${self_dir}/share/glvnd/egl_vendor.d"
+if [ -x "${prefix}/lib/ld-linux-x86-64.so.2" ] && [ -x "${prefix}/bin/Xvfb" ]; then
+	export PATH="${prefix}/bin:${PATH}"
+	export LIBGL_DRIVERS_PATH="${prefix}/lib/dri"
+	export __EGL_VENDOR_LIBRARY_DIRS="${prefix}/share/glvnd/egl_vendor.d"
 	export __GLX_VENDOR_LIBRARY_NAME=mesa
-	export QT_PLUGIN_PATH="${self_dir}/lib/qt6/plugins"
-	export FONTCONFIG_FILE="${self_dir}/etc/fonts/fonts.conf"
-	export XKB_CONFIG_ROOT="${self_dir}/share/X11/xkb"
-	export XLOCALEDIR="${self_dir}/share/X11/locale"
-	xvfb_bin="${self_dir}/bin/Xvfb"
-	xkb_args=(-xkbdir "${self_dir}/share/X11/xkb")
+	export QT_PLUGIN_PATH="${prefix}/lib/qt6/plugins"
+	export FONTCONFIG_FILE="${prefix}/etc/fonts/fonts.conf"
+	export XKB_CONFIG_ROOT="${prefix}/share/X11/xkb"
+	export XLOCALEDIR="${prefix}/share/X11/locale"
+	export LIBVA_DRIVERS_PATH="${prefix}/lib/dri"
+	xvfb_bin="${prefix}/bin/Xvfb"
+	xkb_args=(-xkbdir "${prefix}/share/X11/xkb")
 fi
 web_server="${CTD_OBS_WEB_SERVER:-$(first_existing "${share_dir}/web-server/server.mjs" "${self_dir}/web-server/server.mjs" || true)}"
 web_root="${CTD_OBS_WEB_ROOT:-$(first_existing "${share_dir}/web" "${self_dir}/web" || true)}"
@@ -149,6 +157,8 @@ export CTD_OBS_RECORDINGS_DIR="${CTD_OBS_RECORDINGS_DIR:-${data_dir}/recordings}
 export QT_QPA_PLATFORM=xcb
 export DBUS_SESSION_BUS_ADDRESS=disabled:
 export LANG="${LANG:-C.UTF-8}"
+# obs-websocket listens on loopback only (CTD's obs-websocket patch, server/patches/obs-websocket-bind.patch)
+export CTD_OBS_WS_BIND="${CTD_OBS_WS_BIND:-127.0.0.1}"
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$CTD_OBS_RECORDINGS_DIR" "${data_dir}/ctd-obs"
 chmod 0700 "$XDG_RUNTIME_DIR"
 
@@ -162,6 +172,16 @@ printf '{\n  "alerts_enabled": false,\n  "auth_required": true,\n  "first_load":
 	"$json_password" "$ws_port" >"${ws_dir}/config.json.tmp"
 mv -f "${ws_dir}/config.json.tmp" "${ws_dir}/config.json"
 unset password json_password
+# A GPU passed in (/dev/dri/renderD*, the render group): VAAPI encoders can use it. Compositing stays on Mesa llvmpipe
+# here: Xvfb has no DRI3, so EGL on its display renders in software (docs/ctd/headless.md, "Measured").
+gpu="none"
+for node in /dev/dri/renderD*; do
+	if [ -r "$node" ] && [ -w "$node" ]; then
+		gpu="$node"
+		break
+	fi
+done
+log gpu "renderer: Mesa llvmpipe (software compositing); VAAPI encoding: $([ "$gpu" = none ] && echo 'no GPU' || echo "$gpu")" renderNode "$gpu"
 log config "ready" dataDir "$data_dir" wsPort "$ws_port" webPort "$web_port" basePath "$base_path"
 
 # --- processes ---------------------------------------------------------------------------------------------------------
