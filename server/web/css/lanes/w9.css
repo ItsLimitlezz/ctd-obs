@@ -1,3 +1,10 @@
 /* Lane W9's styles. Only W9 edits this file; index.html links it.
    The Edit Transform dialog and the preview editor: css/panels/transform.css (tokens only). */
 @import url('../panels/transform.css');
+
+/* the vertical canvas switched off: a calm, readable line in place of the picture */
+#vertical-off {
+  position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--text); font-family: var(--font-display); letter-spacing: 0.02em;
+}
+#vertical-off[hidden] { display: none; }

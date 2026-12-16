@@ -8,6 +8,7 @@
 // the source. SendStreamToRelay (points the outputs at the profile's loopback SRT targets) is Relay Pro's job, not ours.
 
 import { fetchSupervisedState, supervisedView } from '../core/supervised-state.js';
+import { getVerticalEnabled, onVerticalEnabled } from '../core/vertical-canvas.js';
 
 export const VERTICAL_OUTPUT = 'vertical_canvas_stream'; // Aitum Vertical's stream output in CTD OBS
 
@@ -38,8 +39,15 @@ export function mountOutputsToRelay(ctx) {
   // s: {active, reconnecting, kbps (null while measuring), skipped, total}
   // the plugin's GetSupervisedState, when it has it (W0, js/core/supervised-state.js): its state wins over ours
   let supervised = null;
+  let vertOff = false; // the vertical canvas switched off (js/core/vertical-canvas.js): Relay makes it from the landscape
   function showState(r, sup, s) {
     const detail = r.querySelector('.ctd-out-detail');
+    if (r === vert && vertOff) {
+      r.querySelector('.ctd-out-state').replaceChildren(ui.statusPill('idle', t('Vertical is off'), { 'data-state': 'off' }));
+      detail.textContent = t('Relay makes the vertical from the landscape picture.');
+      detail.hidden = false;
+      return;
+    }
     if (sup) {
       const v = supervisedView(sup, t);
       r.querySelector('.ctd-out-state').replaceChildren(ui.statusPill(v.kind, v.word, { 'data-state': sup.state }));
@@ -96,13 +104,14 @@ export function mountOutputsToRelay(ctx) {
       } catch {
         // no plugin
       }
-      if (supervised && supervised.vertical) showState(vert, supervised.vertical, {});
+      if (vertOff || (supervised && supervised.vertical)) showState(vert, supervised && supervised.vertical, {});
       else vert.querySelector('.ctd-out-state').replaceChildren(ui.statusPill('idle', has ? t('Off air') : t('No vertical canvas')));
     }
   }
 
   let lastLandShown = { active: false, reconnecting: false, skipped: 0, total: 0, kbps: null };
   async function loadSupervised() {
+    vertOff = (await getVerticalEnabled(obs)) === false;
     supervised = await fetchSupervisedState(obs);
     const s = store.get('stream') || {};
     lastLandShown = { active: !!s.active, reconnecting: !!s.reconnecting, kbps: landKbps, skipped: s.skipped || 0, total: s.total || 0 };
@@ -115,6 +124,11 @@ export function mountOutputsToRelay(ctx) {
   obs.onConnect(loadSupervised);
   obs.every(2000, loadSupervised);
   obs.on('ctd:OutputStateChanged', (d) => d.canvas === 'vertical' && loadVertical());
+  onVerticalEnabled(obs, (on) => {
+    vertOff = !on;
+    showState(vert, supervised && supervised.vertical, {});
+    loadVertical();
+  });
   return { el };
 }
 

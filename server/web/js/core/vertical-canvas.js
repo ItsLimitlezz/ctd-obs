@@ -1,0 +1,61 @@
+// The vertical canvas's on/off switch (Relay Pro Max, the CTO's no-GPU decision). Aitum Vertical (ctd-vertical-canvas)
+// answers obs-websocket vendor requests under the vendor name "aitum-vertical-canvas":
+//   get_enabled            → { enabled }
+//   set_enabled {enabled}  → { success, error }
+//   vendor event enabled_changed { enabled }
+// An older canvas has no get_enabled: then there is no switch (enabled reads as null).
+// The CTD plugin's GetSupervisedState says how this server renders: renderer "software" | "gpu" (none on a desktop).
+
+export const VERTICAL_VENDOR = 'aitum-vertical-canvas';
+
+// asked before switching the vertical on without a graphics card (Lucia, exact words)
+export const SOFTWARE_WARNING =
+  'Without a graphics card, both formats need a 720p camera at 24 fps and use most of this server.';
+
+async function vendorCall(obs, requestType, requestData = {}) {
+  const r = await obs.call('CallVendorRequest', { vendorName: VERTICAL_VENDOR, requestType, requestData });
+  return (r && r.responseData) || {};
+}
+
+// true / false, or null when the canvas can't say (an older canvas, or no vertical canvas at all)
+export async function getVerticalEnabled(obs) {
+  try {
+    const r = await vendorCall(obs, 'get_enabled');
+    return typeof r.enabled === 'boolean' ? r.enabled : null;
+  } catch {
+    return null;
+  }
+}
+
+// { success, error }
+export async function setVerticalEnabled(obs, enabled) {
+  try {
+    const r = await vendorCall(obs, 'set_enabled', { enabled: !!enabled });
+    return { success: r.success !== false, error: typeof r.error === 'string' ? r.error : '' };
+  } catch (err) {
+    return { success: false, error: err.message || String(err) };
+  }
+}
+
+// fn(enabled) on the canvas's enabled_changed event; returns an unsubscribe function. obs.on() comes from W0's ctx.obs
+// (the event data) or a raw ObsWs (a CustomEvent).
+export function onVerticalEnabled(obs, fn) {
+  const handle = (d) => {
+    const e = d && d.detail !== undefined && d.vendorName === undefined ? d.detail : d;
+    if (!e || e.vendorName !== VERTICAL_VENDOR || e.eventType !== 'enabled_changed') return;
+    const enabled = e.eventData && e.eventData.enabled;
+    if (typeof enabled === 'boolean') fn(enabled);
+  };
+  const off = obs.on('VendorEvent', handle);
+  return typeof off === 'function' ? off : () => {};
+}
+
+// "software" | "gpu", or null (a desktop CTD OBS, an older plugin, or no plugin)
+export async function fetchRenderer(obs) {
+  try {
+    const r = await obs.vendor('GetSupervisedState');
+    return r && (r.renderer === 'software' || r.renderer === 'gpu') ? r.renderer : null;
+  } catch {
+    return null;
+  }
+}

@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 //   state:    defaults merged into the shared state (keys already there are kept)
 //   requests: { RequestType: (requestData, api, next) => responseData }   (throw [code, comment] to fail)
 //   vendor:   { CtdVendorRequest: (requestData, api, next) => responseData }
+//   vendors:  { 'other-vendor-name': { request: (requestData, api, next) => responseData } } (other plugins' vendors)
 //   next(requestData) is the handler this one replaced: call it for objects the plugin doesn't own.
 //   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
 //   capabilities: { requests: ['CtdRequest', …], hooks: { name: true | () => bool } }: added to the CTD plugin's
@@ -257,13 +258,15 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       st.service = { type: d.streamServiceType, settings: d.streamServiceSettings };
     },
     CallVendorRequest: (d) => {
-      const fn = vendor[d.requestType];
-      if (d.vendorName !== 'ctd' || !fn) throw [100, 'No such vendor request'];
-      return { vendorName: 'ctd', requestType: d.requestType, responseData: fn(d.requestData || {}) };
+      // other plugins' vendors (e.g. "aitum-vertical-canvas") come from test/fake plugins' `vendors`
+      const fn = d.vendorName === 'ctd' ? vendor[d.requestType] : (otherVendors[d.vendorName] || {})[d.requestType];
+      if (!fn) throw [d.vendorName === 'ctd' || otherVendors[d.vendorName] ? 100 : 702, 'No such vendor request'];
+      return { vendorName: d.vendorName, requestType: d.requestType, responseData: fn(d.requestData || {}) };
     },
   };
 
   // plugins (test/fake/*.mjs)
+  const otherVendors = {}; // vendorName -> { requestType: fn }, for vendors other than the CTD plugin's
   const api = { state: st, emit, vendorEvent, calls };
   st.capabilities = { requests: [], hooks: {} }; // plugin contributions to GetCapabilities
   const loaded = {};
@@ -279,6 +282,14 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     for (const [type, fn] of Object.entries(p.vendor || {})) {
       const next = vendor[type] || (() => { throw [100, 'No such vendor request']; });
       vendor[type] = (d) => fn(d, api, next);
+    }
+    for (const [vendorName, reqs] of Object.entries(p.vendors || {})) {
+      if (vendorName === 'ctd') throw new Error(`fake/${name}: add CTD vendor requests under vendor, not vendors.ctd`);
+      otherVendors[vendorName] ||= {};
+      for (const [type, fn] of Object.entries(reqs)) {
+        const next = otherVendors[vendorName][type] || (() => { throw [100, 'No such vendor request']; });
+        otherVendors[vendorName][type] = (d) => fn(d, api, next);
+      }
     }
     if (p.capabilities) {
       st.capabilities.requests.push(...(p.capabilities.requests || []));

@@ -4,8 +4,12 @@
 // Data: GetProgramScenes (the "vertical" entry: scene, sceneUuid, streaming, outputs); obs-websocket's
 // GetSourceScreenshot by sourceUuid (never by name: names are per canvas); events ProgramSceneChanged and
 // OutputStateChanged with canvas "vertical".
+// On/off (Relay Pro Max): the canvas's own switch (js/core/vertical-canvas.js). Off, the picture reads "Vertical is off"
+// (Relay makes the vertical from the landscape meanwhile); the scenes and sources stay editable. Switching it on
+// without a graphics card asks first. An older canvas without the switch shows none.
 
 import { VERTICAL_OUTPUT } from './outputs-relay.js';
+import { getVerticalEnabled, setVerticalEnabled, onVerticalEnabled, fetchRenderer, SOFTWARE_WARNING } from '../core/vertical-canvas.js';
 
 const OUTPUT_STATE = {
   live: ['live', 'On air'],
@@ -20,21 +24,29 @@ export const panel = {
   area: 'nav',
   order: 80,
   mount(el, { obs, ui, t }) {
+    const T = (s) => t(s);
     const { h } = ui;
     const name = h('span', { id: 'vertical-name', class: 'monitor-scene' });
     // no broken-image frame: the picture shows once the first screenshot arrives, "No picture yet" until then
     const img = h('img', { id: 'vertical-img', alt: t('Vertical canvas picture'), hidden: true });
     const waiting = h('p', { class: 'ctd-screen-empty dim', id: 'vertical-waiting' }, t('No picture yet'));
+    const offText = h('p', { class: 'ctd-screen-empty', id: 'vertical-off', hidden: true }, t('Vertical is off'));
     const monitor = h('figure', { class: 'monitor monitor-vertical', id: 'vertical-monitor', hidden: true },
-      h('figcaption', {}, ui.statusPill('program', t('VERTICAL')), name), h('div', { class: 'screen screen-vertical' }, img, waiting));
+      h('figcaption', {}, ui.statusPill('program', t('VERTICAL')), name), h('div', { class: 'screen screen-vertical' }, img, waiting, offText));
     const stateBox = h('div', { class: 'row', id: 'vertical-outputs' });
     // encoder settings open the shared properties form (W6); hidden until the shell has one (never a broken control)
     const encoder = typeof ui.openProperties === 'function'
       ? ui.button({ id: 'vertical-encoder', icon: 'settings', label: t('Encoder settings'),
         onclick: () => ui.openProperties({ kind: 'output', outputName, title: t('Vertical encoder settings') }) })
       : null;
+    // the canvas's on/off switch (hidden for an older canvas that can't say)
+    const sw = ui.toggle({ id: 'vertical-enabled', label: t('Vertical canvas') });
+    const swInput = sw.querySelector('input');
+    const swHint = h('p', { class: 'dim note', id: 'vertical-enabled-hint' });
+    const swBox = h('div', { class: 'field ctd-vertical-switch', id: 'vertical-switch', hidden: true }, sw, swHint);
     const side = h('div', { class: 'stack ctd-vertical-side', id: 'vertical-side', hidden: true },
-      h('p', { class: 'dim', id: 'vertical-help' }, t('The vertical canvas follows the landscape scene, so there is nothing to switch here.')),
+      swBox,
+      h('p', { class: 'dim', id: 'vertical-help' }, t('The vertical canvas follows the landscape scene, so there are no vertical scenes to pick here.')),
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('Vertical stream')), stateBox),
       encoder);
     const none = ui.empty({ icon: 'vertical', title: t('No vertical canvas'), text: t('This OBS has no vertical canvas set up, so there is no 9:16 picture to show.') });
@@ -65,12 +77,64 @@ export const panel = {
       }));
     }
 
+    // null: the canvas can't say (older canvas): behave as on, no switch
+    let enabled = null;
+    const isOff = () => enabled === false;
     const render = () => {
-      monitor.hidden = !vertical;
-      side.hidden = !vertical;
-      none.hidden = !!vertical;
-      name.textContent = vertical ? vertical.scene : '';
+      const shown = !!vertical || isOff();
+      monitor.hidden = !shown;
+      side.hidden = !shown;
+      none.hidden = shown;
+      name.textContent = vertical && !isOff() ? vertical.scene : '';
+      swBox.hidden = enabled === null;
+      swInput.checked = enabled === true;
+      swHint.textContent = isOff()
+        ? T('Off: Relay makes the vertical from the landscape picture. Scenes and sources stay editable.')
+        : T('On: this server makes the 9:16 picture itself.');
+      offText.hidden = !isOff();
+      if (isOff()) {
+        img.hidden = true;
+        waiting.hidden = true;
+      } else if (img.hidden) waiting.hidden = false;
+      monitor.classList.toggle('is-off', isOff());
+      stateBox.closest('.field').hidden = isOff();
     };
+
+    async function loadEnabled() {
+      enabled = await getVerticalEnabled(obs);
+      render();
+    }
+
+    let switching = false;
+    async function switchTo(on) {
+      if (switching) return;
+      swInput.checked = enabled === true; // stays as it is until the canvas says otherwise
+      if (on) {
+        const renderer = await fetchRenderer(obs);
+        if (renderer === 'software') {
+          const ok = await ui.confirm({ title: T('Turn the vertical on?'), text: SOFTWARE_WARNING, confirmLabel: T('Turn on') });
+          if (!ok) return;
+        }
+      }
+      switching = true;
+      swInput.disabled = true;
+      const r = await setVerticalEnabled(obs, on);
+      switching = false;
+      swInput.disabled = false;
+      if (!r.success) {
+        ui.toast(`${T('Vertical canvas')}: ${r.error || T("it didn't switch")}`, 'error');
+        return loadEnabled();
+      }
+      enabled = on;
+      render();
+      load();
+    }
+    swInput.addEventListener('change', () => switchTo(swInput.checked));
+    onVerticalEnabled(obs, (on) => {
+      enabled = on;
+      render();
+      load();
+    });
 
     async function load() {
       let r;
@@ -87,11 +151,11 @@ export const panel = {
 
     let busy = false;
     async function picture() {
-      if (!vertical || !vertical.sceneUuid || busy) return;
+      if (!vertical || !vertical.sceneUuid || busy || isOff()) return;
       busy = true;
       try {
         const r = await obs.call('GetSourceScreenshot', { sourceUuid: vertical.sceneUuid, imageFormat: 'jpg', imageCompressionQuality: 70, imageHeight: 640 });
-        if (r.imageData) {
+        if (r.imageData && !isOff()) {
           img.src = r.imageData;
           img.hidden = false;
           waiting.hidden = true;
@@ -112,6 +176,8 @@ export const panel = {
     });
     obs.on('ctd:OutputStateChanged', (d) => d.canvas === 'vertical' && load());
     obs.onConnect(load);
+    obs.onConnect(loadEnabled);
+    obs.every(5000, loadEnabled);
     obs.every(5000, load);
     obs.every(500, picture);
   },
