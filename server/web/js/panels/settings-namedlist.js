@@ -2,14 +2,16 @@
 // import, export. Each action shows only when obs-websocket or the CTD plugin can do it; switching is blocked while
 // live, with the reason.
 
-import { h, ensureCss, notify, confirmDialog, promptName, nameError, watchLive, liveWords, maybeVendor } from './settings-kit.js';
+import { h, ensureCss, notify, confirmDialog, promptName, nameError, watchLive, liveWords, hasWebRequests } from './settings-kit.js';
 
 // kind: {
 //   what: 'profile', title: 'Profiles', listEvent, currentEvent,
 //   list(obs) -> { current, names }, switchTo(obs, name), create(obs, name), remove?(obs, name),
-//   vendor: { rename, duplicate, remove, export, import } request names,
+//   extra: { rename?, duplicate?, remove?, export?, import? }: functions using the CTD plugin's requests, offered
+//          only when the plugin has them (hasWebRequests),
 //   switchHelp, liveBlock(live) -> bool
 // }
+// Anything that can switch profile or collection, even for a moment, is off while live (the plugin refuses it too).
 export function createNamedList(root, ctx, kind) {
   ensureCss();
   const obs = ctx.obs;
@@ -22,7 +24,7 @@ export function createNamedList(root, ctx, kind) {
   const gaps = h('p', { class: 'w4-help w4-gaps' });
   const newBtn = h('button', { type: 'button', class: 'w4-btn primary', 'data-action': 'new', onclick: () => create() }, `New ${kind.what}`);
   const importBtn = h('button', { type: 'button', class: 'w4-btn', 'data-action': 'import', hidden: true, onclick: () => importFile() }, 'Import…');
-  const fileInput = h('input', { type: 'file', accept: '.json,.zip,application/json,application/zip', hidden: true, 'aria-hidden': 'true' });
+  const fileInput = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-hidden': 'true' });
   fileInput.addEventListener('change', () => onFile());
   root.replaceChildren(h('div', { class: 'w4-named', 'data-kind': kind.what },
     h('header', { class: 'w4-named-head' }, h('h2', { class: 'w4-title' }, kind.title),
@@ -41,18 +43,16 @@ export function createNamedList(root, ctx, kind) {
   probe().then(refresh);
 
   async function probe() {
-    // never probe a request that changes something: the plugin lists what it can do (GetCapabilities)
-    const capsAnswer = await maybeVendor(obs, 'GetCapabilities').catch(() => null);
-    const requests = capsAnswer && Array.isArray(capsAnswer.requests) ? capsAnswer.requests : [];
+    const plugin = await hasWebRequests(obs);
     for (const cap of ['rename', 'duplicate', 'remove', 'export', 'import']) {
-      const req = kind.vendor[cap];
-      if (req && !caps[cap]) caps[cap] = requests.includes(req);
+      if (!caps[cap]) caps[cap] = plugin && typeof kind.extra[cap] === 'function';
     }
     importBtn.hidden = !caps.import;
     const missing = ['rename', 'duplicate', 'remove', 'export', 'import'].filter((c) => !caps[c]);
     gaps.textContent = missing.length
-      ? `${sentence(missing.map((m) => ({ rename: 'Renaming', duplicate: 'duplicating', remove: 'removing', export: 'exporting', import: 'importing' }[m])))} ${kind.what}s needs a CTD OBS update, so ${missing.length > 1 ? 'those buttons aren\'t' : 'that button isn\'t'} shown yet.`
+      ? `${sentence(missing.map((m) => ({ rename: 'renaming', duplicate: 'duplicating', remove: 'removing', export: 'exporting', import: 'importing' }[m])))} ${kind.what}s ${missing.length > 1 ? 'need' : 'needs'} a CTD OBS update, so ${missing.length > 1 ? 'those buttons aren\'t' : 'that button isn\'t'} shown yet.`
       : '';
+    if (caps.export && kind.exportNote) gaps.textContent = `${kind.exportNote} ${gaps.textContent}`.trim();
   }
 
   async function refresh() {
@@ -72,6 +72,8 @@ export function createNamedList(root, ctx, kind) {
   function render() {
     const b = blocked();
     banner.hidden = !b;
+    newBtn.disabled = b;
+    importBtn.disabled = b;
     banner.textContent = b ? `CTD OBS is ${liveWords(live)}. ${kind.switchHelp}` : '';
     listEl.replaceChildren(...state.names.map((name) => {
       const isCurrent = name === state.current;
@@ -82,13 +84,13 @@ export function createNamedList(root, ctx, kind) {
           title: b ? kind.switchHelp : null, onclick: () => switchTo(name),
         }, 'Switch'));
       }
-      if (caps.duplicate) actions.push(h('button', { type: 'button', class: 'w4-btn ghost', 'data-action': 'duplicate', onclick: () => duplicate(name) }, 'Duplicate'));
-      if (caps.rename) actions.push(h('button', { type: 'button', class: 'w4-btn ghost', 'data-action': 'rename', disabled: isCurrent && b, onclick: () => rename(name) }, 'Rename'));
+      if (caps.duplicate) actions.push(h('button', { type: 'button', class: 'w4-btn ghost', 'data-action': 'duplicate', disabled: b, onclick: () => duplicate(name) }, 'Duplicate'));
+      if (caps.rename) actions.push(h('button', { type: 'button', class: 'w4-btn ghost', 'data-action': 'rename', disabled: b, onclick: () => rename(name) }, 'Rename'));
       if (caps.export) actions.push(h('button', { type: 'button', class: 'w4-btn ghost', 'data-action': 'export', onclick: () => exportOne(name) }, 'Export'));
       if (caps.remove) {
         actions.push(h('button', {
           type: 'button', class: 'w4-btn ghost danger', 'data-action': 'remove',
-          disabled: state.names.length < 2 || (isCurrent && b),
+          disabled: state.names.length < 2 || b,
           title: state.names.length < 2 ? `OBS needs at least one ${kind.what}.` : null, onclick: () => remove(name),
         }, 'Remove'));
       }
@@ -135,7 +137,7 @@ export function createNamedList(root, ctx, kind) {
       validate: (n) => nameError(n, state.names, kind.what),
     });
     if (!newName) return;
-    if (await run(() => obs.vendor(kind.vendor.duplicate, { name, newName }), 'Duplicate')) notify(ctx, `Duplicated as "${newName}"`);
+    if (await run(() => kind.extra.duplicate(obs, name, newName), 'Duplicate')) notify(ctx, `Duplicated as "${newName}"`);
   }
 
   async function rename(name) {
@@ -144,7 +146,7 @@ export function createNamedList(root, ctx, kind) {
       validate: (n) => (n === name ? 'Type a different name.' : nameError(n, state.names.filter((x) => x !== name), kind.what)),
     });
     if (!newName) return;
-    if (await run(() => obs.vendor(kind.vendor.rename, { name, newName }), 'Rename')) notify(ctx, `Renamed to "${newName}"`);
+    if (await run(() => kind.extra.rename(obs, name, newName), 'Rename')) notify(ctx, `Renamed to "${newName}"`);
   }
 
   async function remove(name) {
@@ -155,16 +157,15 @@ export function createNamedList(root, ctx, kind) {
       ok: 'Remove', danger: true,
     });
     if (!ok) return;
-    const fn = kind.remove ? () => kind.remove(obs, name) : () => obs.vendor(kind.vendor.remove, { name });
+    const fn = kind.remove ? () => kind.remove(obs, name) : () => kind.extra.remove(obs, name);
     if (await run(fn, 'Remove')) notify(ctx, `Removed "${name}"`);
   }
 
   async function exportOne(name) {
     await run(async () => {
-      const r = await obs.vendor(kind.vendor.export, { name });
-      const bytes = Uint8Array.from(atob(r.data || ''), (c) => c.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: r.mimeType || 'application/octet-stream' }));
-      const a = h('a', { href: url, download: r.fileName || `${name}.${kind.what === 'profile' ? 'zip' : 'json'}`, hidden: true });
+      const { fileName, mimeType, text } = await kind.extra.export(obs, name);
+      const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
+      const a = h('a', { href: url, download: fileName, hidden: true });
       document.body.append(a);
       a.click();
       a.remove();
@@ -181,15 +182,14 @@ export function createNamedList(root, ctx, kind) {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
     if (file.size > 20 * 1024 * 1024) return notify(ctx, 'That file is too big to import (over 20 MB).', true);
-    const buf = new Uint8Array(await file.arrayBuffer());
-    let bin = '';
-    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-    const base = file.name.replace(/\.(json|zip)$/i, '');
+    const text = await file.text();
+    const base = file.name.replace(/\.(json|zip)$/i, '').replace(/\.ctd-profile$/i, '');
     const name = await promptName(ctx, {
       title: `Import ${kind.what}`, label: 'Name', value: base, ok: 'Import', validate: (n) => nameError(n, state.names, kind.what),
     });
     if (!name) return undefined;
-    if (await run(() => obs.vendor(kind.vendor.import, { name, fileName: file.name, data: btoa(bin) }), 'Import')) notify(ctx, `Imported "${name}"`);
+    if (blocked()) return notify(ctx, kind.switchHelp, true);
+    if (await run(() => kind.extra.import(obs, name, text), 'Import')) notify(ctx, `Imported "${name}"`);
     return undefined;
   }
 

@@ -90,78 +90,96 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
 
+  // the CTD plugin's requests for Settings, Profiles and Scene Collections (W5, ctd-obs-plugin docs/api.md)
+  const X264_SCHEMA = () => [
+    { name: 'rate_control', type: 'list', description: 'Rate Control', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+      items: ['CBR', 'ABR', 'VBR', 'CRF'].map((v) => ({ name: v, value: v, enabled: true })) },
+    { name: 'bitrate', type: 'int', description: 'Bitrate', longDescription: '', visible: true, enabled: true, min: 50, max: 10000000, step: 50, suffix: ' Kbps', numberType: 'scroller' },
+    { name: 'keyint_sec', type: 'int', description: 'Keyframe Interval (0=auto)', longDescription: '', visible: true, enabled: true, min: 0, max: 20, step: 1, suffix: ' s', numberType: 'scroller' },
+    { name: 'preset', type: 'list', description: 'CPU Usage Preset', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+      items: ['ultrafast', 'veryfast', 'fast', 'medium'].map((v) => ({ name: v, value: v, enabled: true })) },
+  ];
+  const ok = (extra = {}) => ({ ok: true, ...extra });
+  const refuse = (error) => ({ ok: false, error });
+  const LIVE_ERR = 'stop streaming, recording, the replay buffer and the virtual camera first';
+  const encoderFor = (d) => (d.outputName === 'adv_stream' ? 'stream' : d.outputName === 'adv_file_output' ? 'record' : null);
   const w4 = {
-    GetCapabilities: () => ({
-      requests: ['GetEncoderList', 'GetOutputEncoderSettings', 'SetOutputEncoderSettings', 'GetGlobalConfig', 'SetGlobalConfig',
-        'RenameProfile', 'DuplicateProfile', 'ExportProfile', 'ImportProfile', 'RemoveSceneCollection', 'RenameSceneCollection',
-        'DuplicateSceneCollection', 'ExportSceneCollection', 'ImportSceneCollection'],
-    }),
-    GetEncoderList: () => ({
-      encoders: [
-        { id: 'obs_x264', name: 'x264', codec: 'h264', type: 'video' },
-        { id: 'ffmpeg_aac', name: 'FFmpeg AAC', codec: 'aac', type: 'audio' },
-      ],
-    }),
-    GetOutputEncoderSettings: (d) => st.encoders[d.output] || { encoderId: '', settings: {} },
-    SetOutputEncoderSettings: (d) => {
-      if (outputsActive()) throw [500, 'Outputs are active'];
-      st.encoders[d.output] = { encoderId: d.encoderId, settings: d.settings };
-      return { ok: true };
+    GetKinds: (d) => (d.target === 'encoder'
+      ? ok({ kinds: [
+        { kind: 'obs_x264', displayName: 'x264', deprecated: false, codec: 'h264', type: 'video' },
+        { kind: 'ffmpeg_aac', displayName: 'FFmpeg AAC', deprecated: false, codec: 'aac', type: 'audio' },
+      ] })
+      : ok({ kinds: [] })),
+    GetPropertiesSchema: (d) => {
+      const which = d.target === 'encoder' && encoderFor(d);
+      if (!which) return refuse('no such object');
+      const e = st.encoders[which];
+      return ok({ target: 'encoder', kind: e.encoderId, name: which, deferUpdate: true, properties: X264_SCHEMA(), settings: { ...e.settings }, defaults: { rate_control: 'CBR', bitrate: 2500, keyint_sec: 0, preset: 'veryfast' }, maskedKeys: [] });
     },
-    GetGlobalConfig: (d) => ({
+    SetPropertiesSettings: (d) => {
+      const which = d.target === 'encoder' && encoderFor(d);
+      if (!which) return refuse('no such object');
+      if (outputsActive()) return refuse('the output is active');
+      Object.assign(st.encoders[which].settings, d.settings || {});
+      return w4.GetPropertiesSchema(d);
+    },
+    RenameProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (!st.profiles[d.profileName] || nameTaken(Object.keys(st.profiles), d.newProfileName)) return refuse('that name is taken');
+      st.profiles[d.newProfileName] = st.profiles[d.profileName];
+      delete st.profiles[d.profileName];
+      if (st.profile === d.profileName) st.profile = d.newProfileName;
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.newProfileName });
+    },
+    DuplicateProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      const from = d.profileName || st.profile;
+      if (!st.profiles[from] || nameTaken(Object.keys(st.profiles), d.newProfileName)) return refuse('that name is taken');
+      st.profiles[d.newProfileName] = { ...st.profiles[from] };
+      if (d.switchTo) st.profile = d.newProfileName;
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.newProfileName });
+    },
+    DeleteProfile: (d) => {
+      if (d.profileName === st.profile) return refuse('not the current profile');
+      delete st.profiles[d.profileName];
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.profileName });
+    },
+    ExportProfile: (d) => ok({ files: { 'basic.ini': `[General]\nName=${d.profileName}\n`, 'service.json': JSON.stringify({ type: 'rtmp_custom', settings: { server: 'rtmp://example.invalid/live', key: d.includeStreamKey ? 'secret-key' : '\u2022'.repeat(8) } }) } }),
+    ImportProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (!d.files || !d.files['basic.ini']) return refuse('basic.ini is missing');
+      if (nameTaken(Object.keys(st.profiles), d.profileName)) return refuse('that name is taken');
+      st.profiles[d.profileName] = profileDefaults();
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.profileName });
+    },
+    RenameSceneCollection: () => refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)"),
+    DeleteSceneCollection: () => refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)"),
+    DuplicateSceneCollection: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.newSceneCollectionName)) return refuse('that name is taken');
+      st.collections.push(d.newSceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.newSceneCollectionName });
+    },
+    ExportSceneCollection: (d) => ok({ json: JSON.stringify({ name: d.sceneCollectionName, sources: [] }) }),
+    ImportSceneCollection: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.sceneCollectionName)) return refuse('that name is taken');
+      st.collections.push(d.sceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.sceneCollectionName });
+    },
+    // still proposed (W4 → W5), not in the plugin yet
+    GetGlobalConfig: (d) => ok({
       values: (d.items || []).map(({ section, name }) => ({ section, name, value: st.globals[`${section}/${name}`] ?? null })),
     }),
     SetGlobalConfig: (d) => {
       for (const { section, name, value } of d.items || []) st.globals[`${section}/${name}`] = value;
-      return { ok: true };
-    },
-    RenameProfile: (d) => {
-      if (!st.profiles[d.name] || nameTaken(Object.keys(st.profiles), d.newName)) throw [600, 'Bad name'];
-      st.profiles[d.newName] = st.profiles[d.name];
-      delete st.profiles[d.name];
-      if (st.profile === d.name) st.profile = d.newName;
-      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
-      return { ok: true };
-    },
-    DuplicateProfile: (d) => {
-      if (!st.profiles[d.name] || nameTaken(Object.keys(st.profiles), d.newName)) throw [600, 'Bad name'];
-      st.profiles[d.newName] = { ...st.profiles[d.name] };
-      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
-      return { ok: true };
-    },
-    ExportProfile: (d) => ({ fileName: `${d.name}.zip`, mimeType: 'application/zip', data: Buffer.from('PK fake').toString('base64') }),
-    ImportProfile: (d) => {
-      if (nameTaken(Object.keys(st.profiles), d.name)) throw [600, 'Bad name'];
-      st.profiles[d.name] = profileDefaults();
-      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
-      return { ok: true };
-    },
-    RemoveSceneCollection: (d) => {
-      if (st.collections.length < 2) throw [600, 'Last collection'];
-      st.collections = st.collections.filter((c) => c !== d.name);
-      if (st.collection === d.name) st.collection = st.collections[0];
-      emit('SceneCollectionListChanged', { sceneCollections: st.collections });
-      return { ok: true };
-    },
-    RenameSceneCollection: (d) => {
-      if (nameTaken(st.collections, d.newName)) throw [600, 'Bad name'];
-      st.collections = st.collections.map((c) => (c === d.name ? d.newName : c));
-      if (st.collection === d.name) st.collection = d.newName;
-      emit('SceneCollectionListChanged', { sceneCollections: st.collections });
-      return { ok: true };
-    },
-    DuplicateSceneCollection: (d) => {
-      if (nameTaken(st.collections, d.newName)) throw [600, 'Bad name'];
-      st.collections.push(d.newName);
-      emit('SceneCollectionListChanged', { sceneCollections: st.collections });
-      return { ok: true };
-    },
-    ExportSceneCollection: (d) => ({ fileName: `${d.name}.json`, mimeType: 'application/json', data: Buffer.from('{}').toString('base64') }),
-    ImportSceneCollection: (d) => {
-      if (nameTaken(st.collections, d.name)) throw [600, 'Bad name'];
-      st.collections.push(d.name);
-      emit('SceneCollectionListChanged', { sceneCollections: st.collections });
-      return { ok: true };
+      return ok();
     },
   };
 

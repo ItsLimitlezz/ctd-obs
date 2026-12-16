@@ -195,6 +195,19 @@ export async function maybeVendor(obs, requestType, requestData = {}) {
   }
 }
 
+// A CTD plugin request that answers {ok, error}: resolves with the answer, throws the plugin's words when ok is false.
+export async function ctdCall(obs, requestType, requestData = {}) {
+  const r = await obs.vendor(requestType, requestData);
+  if (r && r.ok === false) throw new Error(r.error || `${requestType} failed`);
+  return r || {};
+}
+
+// Whether the CTD plugin has the CTD OBS Web requests (Properties schema, profiles, collections): GetKinds answers.
+export async function hasWebRequests(obs) {
+  const r = await maybeVendor(obs, 'GetKinds', { target: 'encoder' }).catch(() => null);
+  return !!(r && r.ok !== false && Array.isArray(r.kinds));
+}
+
 // ------------------------------------------------------------------ forms
 
 // A Form holds fields with an initial value; dirty() when any differs. Each field: { key, el, get(), set(v),

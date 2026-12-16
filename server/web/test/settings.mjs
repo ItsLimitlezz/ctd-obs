@@ -171,16 +171,16 @@ export async function settingsTests(browser, { check, until, shots }) {
     // Output: Advanced with the encoder's own settings
     await page.waitForSelector(field('output-mode'));
     await page.selectOption(field('output-mode'), 'Advanced');
-    check(await until(() => page.isVisible(field('stream-rc'))), 'output: Advanced shows rate control');
+    check(await until(() => page.isVisible(field('adv_stream-rate_control'))), 'output: Advanced shows the encoder\'s rate control (GetPropertiesSchema)');
     check(await page.isHidden(field('simple-vbitrate')), 'output: and hides Simple\'s fields');
-    await page.fill(field('stream-keyint'), '4');
-    await page.fill(field('stream-bitrate'), '8000');
+    await page.fill(field('adv_stream-keyint_sec'), '4');
+    await page.fill(field('adv_stream-bitrate'), '8000');
     await page.uncheck(field('adv-rectrack-1'));
     await page.click('[data-action=apply]');
     check(await until(async () => (await page.textContent('.w4-status')).includes('at least one audio track')), 'output: recording needs an audio track');
     await page.check(field('adv-rectrack-2'));
     await page.click('[data-action=apply]');
-    check(await until(() => fake.state.encoders.stream.settings.keyint_sec === 4 && prof()['AdvOut/RecTracks'] === '2'), 'output: keyframe interval saved (SetOutputEncoderSettings)');
+    check(await until(() => fake.state.encoders.stream.settings.keyint_sec === 4 && prof()['AdvOut/RecTracks'] === '2'), 'output: keyframe interval saved (SetPropertiesSettings)');
     check(fake.state.encoders.stream.settings.bitrate === 8000 && prof()['Output/Mode'] === 'Advanced', 'output: bitrate and mode saved');
     check(prof()['AdvOut/RecTracks'] === '2', 'output: recording tracks saved as OBS\'s bitmask');
 
@@ -340,7 +340,17 @@ export async function settingsTests(browser, { check, until, shots }) {
     await pp.click('dialog.w4-dialog [data-value=true]');
     check(await until(() => !fake.state.profiles['Main (copy)']), 'profiles: Remove deletes after the yes');
     const [download] = await Promise.all([pp.waitForEvent('download'), pp.click('[data-name="Main"] [data-action=export]')]);
-    check(download.suggestedFilename() === 'Main.zip', 'profiles: Export downloads the profile');
+    check(download.suggestedFilename() === 'Main.ctd-profile.json', 'profiles: Export downloads the profile');
+    const exported = JSON.parse(await (await import('node:fs/promises')).readFile(await download.path(), 'utf8'));
+    check(exported.files['basic.ini'] && !JSON.stringify(exported).includes('secret-key'), 'profiles: the exported file has no stream key');
+    const importFile = join(await (await import('node:fs/promises')).mkdtemp(join((await import('node:os')).tmpdir(), 'w4-')), 'Imported.ctd-profile.json');
+    await (await import('node:fs/promises')).writeFile(importFile, JSON.stringify(exported));
+    const [chooser] = await Promise.all([pp.waitForEvent('filechooser'), pp.click('[data-action=import]')]);
+    await chooser.setFiles(importFile);
+    await until(() => pp.isVisible('dialog.w4-dialog'));
+    check((await pp.inputValue('dialog.w4-dialog input')) === 'Imported', 'profiles: Import suggests the file\'s name');
+    await pp.click('dialog.w4-dialog .w4-btn.primary');
+    check(await until(() => !!fake.state.profiles.Imported), 'profiles: Import creates the profile (ImportProfile)');
     if (shots) await pp.screenshot({ path: join(shots, 'w4-profiles-desktop.png') });
     await pp.close();
 
@@ -355,10 +365,15 @@ export async function settingsTests(browser, { check, until, shots }) {
     await until(async () => !(await cp.isDisabled('[data-name=Rehearsal] [data-action=switch]')));
     await cp.click('[data-name=Rehearsal] [data-action=switch]');
     check(await until(() => fake.state.collection === 'Rehearsal'), 'collections: Switch');
-    await cp.click('[data-name=Sunday] [data-action=remove]');
-    await cp.click('dialog.w4-dialog [data-value=true]');
-    check(await until(() => !fake.state.collections.includes('Sunday')), 'collections: Remove (vendor request) after the yes');
-    check(await until(() => cp.isDisabled('[data-name=Rehearsal] [data-action=remove]')), 'collections: the last one can\'t be removed');
+    check((await cp.$$('[data-action=remove], [data-action=rename]')).length === 0, 'collections: no rename/remove until CTD OBS has the hooks');
+    check(/renaming and removing/i.test(await cp.textContent('.w4-gaps')), 'collections: says rename/remove need an update');
+    await cp.click('[data-name=Sunday] [data-action=duplicate]');
+    await cp.click('dialog.w4-dialog .w4-btn.primary');
+    check(await until(() => fake.state.collections.includes('Sunday (copy)')), 'collections: Duplicate (DuplicateSceneCollection)');
+    goLive('record', true);
+    check(await until(() => cp.isDisabled('[data-name=Sunday] [data-action=duplicate]')), 'collections: changing actions off while live');
+    goLive('record', false);
+    await until(async () => !(await cp.isDisabled('[data-name=Sunday] [data-action=duplicate]')));
     const cw = await cp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check(cw <= 0, `collections: no sideways scrolling on a phone (${cw}px)`);
     if (shots) await cp.screenshot({ path: join(shots, 'w4-collections-phone.png') });
@@ -370,14 +385,14 @@ export async function settingsTests(browser, { check, until, shots }) {
     await open(old, 'settings');
     await old.click('#w4-tab-output');
     await old.waitForSelector(field('output-mode'));
-    check(await old.isHidden(field('stream-rc')) || (await old.$$(field('stream-rc'))).length === 0, 'older plugin: no encoder controls it can\'t save');
+    check((await old.$$(field('adv_stream-rate_control'))).length === 0, 'older plugin: no encoder controls it can\'t save');
     check((await old.textContent('.w4-pane')).includes('need a CTD OBS update'), 'older plugin: says what needs an update');
     await old.click('#w4-tab-general');
     check(await until(async () => (await old.$$(field('global-SwapScenesMode'))).length === 0), 'older plugin: no global Studio Mode options');
     await open(old, 'profiles');
     await until(async () => (await old.$$('.w4-nameitem')).length > 0);
     check((await old.$$('[data-action=rename], [data-action=duplicate], [data-action=export]')).length === 0, 'older plugin: no rename/duplicate/export buttons');
-    check((await old.textContent('.w4-gaps')).includes('needs a CTD OBS update'), 'older plugin: the gap is explained');
+    check((await old.textContent('.w4-gaps')).includes('need a CTD OBS update'), 'older plugin: the gap is explained');
     check((await old.$$('[data-action=remove]')).length > 0, 'older plugin: Remove profile still works (obs-websocket)');
     await old.close();
     fake.state.w4vendor = true;

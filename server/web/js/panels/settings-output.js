@@ -1,10 +1,11 @@
 // Settings → Output: Simple/Advanced mode, streaming encoder, recording, replay buffer.
 // Profile values through Get/SetProfileParameter; the recording folder through Get/SetRecordDirectory; the
 // Advanced encoders' own settings (rate control, keyframes, preset, profile) through the CTD plugin's
-// GetOutputEncoderSettings / SetOutputEncoderSettings when it has them.
+// GetPropertiesSchema / SetPropertiesSettings ({target: "encoder", outputName}) when it has them, drawn by W6's
+// properties form when that is there.
 
 import {
-  Form, h, note, group, selectField, textField, numberField, checkField, getParams, setParam, bool, maybeVendor,
+  Form, h, note, group, selectField, textField, numberField, checkField, getParams, setParam, bool, maybeVendor, ctdCall,
 } from './settings-kit.js';
 
 const PARAMS = [
@@ -49,12 +50,15 @@ export async function buildOutput(ctx, env) {
   const [p, dir, encoders, streamEnc, recordEnc] = await Promise.all([
     getParams(obs, PARAMS),
     obs.call('GetRecordDirectory').then((r) => r.recordDirectory || '', () => null),
-    maybeVendor(obs, 'GetEncoderList').catch(() => null),
-    maybeVendor(obs, 'GetOutputEncoderSettings', { output: 'stream' }).catch(() => null),
-    maybeVendor(obs, 'GetOutputEncoderSettings', { output: 'record' }).catch(() => null),
+    maybeVendor(obs, 'GetKinds', { target: 'encoder' }).catch(() => null),
+    encoderSchema(obs, 'adv_stream'),
+    encoderSchema(obs, 'adv_file_output'),
   ]);
-  const videoEncoders = encoders && Array.isArray(encoders.encoders) ? encoders.encoders.filter((e) => e.type !== 'audio') : null;
+  const videoEncoders = encoders && encoders.ok !== false && Array.isArray(encoders.kinds)
+    ? encoders.kinds.filter((e) => e.type !== 'audio').map((e) => ({ id: e.kind, name: e.displayName }))
+    : null;
   const hasEncoder = (id) => !videoEncoders || videoEncoders.some((e) => e.id === id);
+  ctx = { ...ctx, webRequests: !!videoEncoders };
 
   const form = new Form(env.onChange);
   const body = h('div', { class: 'w4-section-body' });
@@ -120,7 +124,7 @@ export async function buildOutput(ctx, env) {
     value: p['AdvOut/ApplyServiceSettings'] === null ? true : bool(p['AdvOut/ApplyServiceSettings']), show: adv, testid: 'adv-enforce',
     help: 'Keeps bitrate and keyframes inside what the streaming service allows.',
   });
-  const streamEncForm = encoderFields(form, 'stream', streamEnc, () => adv() && aEnc.get() === aEnc.initial);
+  const streamEncForm = await encoderFields(ctx, form, 'adv_stream', streamEnc, () => adv() && aEnc.get() === aEnc.initial);
   const advStream = group('Streaming', aEnc.el, aTrack.el, aEnforce.el, streamEncForm.el);
   body.append(advStream);
 
@@ -160,7 +164,7 @@ export async function buildOutput(ctx, env) {
   trackBoxes[0].setError = (e) => (tracksErr.textContent = e);
   const tracksRow = h('div', { class: 'w4-field' }, h('span', { class: 'w4-label' }, 'Audio tracks'),
     h('div', { class: 'w4-tracks' }, trackBoxes.map((t) => t.el)), tracksErr);
-  const recordEncForm = encoderFields(form, 'record', recordEnc,
+  const recordEncForm = await encoderFields(ctx, form, 'adv_file_output', recordEnc,
     () => adv() && aRecEnc.get() !== 'none' && aRecEnc.get() === aRecEnc.initial);
   const recType = p['AdvOut/RecType'] && p['AdvOut/RecType'] !== 'Standard'
     ? note('This profile records with "Custom Output (FFmpeg)". Its settings aren\'t on the page yet; switch the type in a later update or keep using it as set.', 'warn')
@@ -222,78 +226,100 @@ export async function buildOutput(ctx, env) {
     await recordEncForm.apply(obs);
   }
 
-  return { form, el: body, apply, lockWhile: (live) => live.any };
+  return {
+    form, el: body, apply, lockWhile: (live) => live.any,
+    unmount: () => [streamEncForm, recordEncForm].forEach((f) => f.destroy?.()),
+  };
 }
 
 const FORMAT_HELP = 'MKV and Hybrid MP4 survive a crash or power cut; plain MP4 and MOV can be lost if recording is cut off.';
 
 // ------------------------------------------------------------------ an encoder's own settings
 
-const X264_RC = [['CBR', 'CBR'], ['ABR', 'ABR'], ['VBR', 'VBR'], ['CRF', 'CRF']];
-const X264_PROFILES = [['', '(None)'], ['baseline', 'baseline'], ['main', 'main'], ['high', 'high']];
-const X264_TUNES = ['', 'film', 'animation', 'grain', 'stillimage', 'psnr', 'ssim', 'fastdecode', 'zerolatency']
-  .map((t) => [t, t || '(None)']);
+// the encoder of OBS's Advanced-mode stream (adv_stream) or recording (adv_file_output); null when the plugin can't say
+async function encoderSchema(obs, outputName) {
+  const r = await maybeVendor(obs, 'GetPropertiesSchema', { target: 'encoder', outputName }).catch(() => null);
+  return r && r.ok !== false && Array.isArray(r.properties) ? r : null;
+}
 
-// Fields for the current stream or record encoder's settings. Hidden (with a plain note) when the CTD plugin can't
-// read them yet, and while another encoder is picked but not applied.
-function encoderFields(form, output, data, visible) {
-  const el = h('div', { class: 'w4-encoder' });
-  if (!data || !data.encoderId) {
-    const n = note('Rate control, keyframe interval, preset and profile for this encoder need a CTD OBS update; until then they stay as set.', 'info');
+// The current stream or record encoder's settings (rate control, bitrate, keyframes, preset, profile…), from the
+// plugin's schema. Drawn by W6's properties form when it is there (it sends changes as they are made, and Cancel
+// reverts them), else by plain fields for the schema's simple properties, sent on Apply. Hidden with a plain note
+// when the plugin can't read them, and while another encoder is picked but not applied.
+async function encoderFields(ctx, form, outputName, schema, visible) {
+  const el = h('div', { class: 'w4-encoder', 'data-encoder': outputName });
+  const target = { target: 'encoder', outputName };
+  if (!schema) {
+    const n = note(ctx.webRequests
+      ? 'The encoder\'s own settings (rate control, keyframes, preset) show here once CTD OBS runs in Advanced mode: apply, then restart the server if they don\'t appear.'
+      : 'Rate control, keyframe interval, preset and profile for this encoder need a CTD OBS update; until then they stay as set.', 'info');
     el.append(n);
-    form.add({ key: `${output}-enc-note`, el: n, initial: 0, get: () => 0, set() {}, show: visible });
+    form.add({ key: `${outputName}-note`, el: n, initial: 0, get: () => 0, set() {}, show: visible });
     return { el, apply: async () => {} };
   }
-  const s = data.settings || {};
-  const id = data.encoderId;
-  const x264 = id === 'obs_x264';
-  const prefix = `${output}.`;
+
+  let pf = null;
+  try {
+    pf = await import('../ui/properties-form.js');
+  } catch {
+    pf = null;
+  }
+  if (pf && typeof pf.createPropertiesForm === 'function') {
+    const ctl = pf.createPropertiesForm(ctx.obs, target, { t: ctx.t, onChange: () => form.refresh(), onError: (err) => el.dispatchEvent(new CustomEvent('w4-error', { detail: err, bubbles: true })) });
+    el.append(ctl.el);
+    await ctl.load?.();
+    // it applies as you go; Cancel puts the opening settings back
+    form.add({
+      key: `${outputName}-pf`, el, initial: false, get: () => !!ctl.dirty, set: (v) => { if (!v && ctl.dirty) ctl.revert?.(); },
+      show: visible, lock: (on) => el.toggleAttribute('inert', on),
+    });
+    return { el, apply: async () => { await ctl.settle?.(); }, destroy: () => ctl.destroy?.() };
+  }
+
+  // plain fields for the simple property types
   const fields = [];
-  const add = (f) => {
+  const values = { ...(schema.defaults || {}), ...(schema.settings || {}) };
+  for (const p of flatten(schema.properties)) {
+    if (!p.visible || !['bool', 'int', 'float', 'list', 'text'].includes(p.type) || (p.type === 'text' && p.textType !== 'default')) continue;
+    if (p.type === 'list' && p.listType === 'radio') continue;
+    const key = `${outputName}.${p.name}`;
+    const label = p.description || p.name;
+    const help = p.longDescription || null;
+    const testid = `${outputName}-${p.name}`;
+    let f;
+    if (p.type === 'bool') f = checkField(form, { key, label, help, value: !!values[p.name], show: visible, testid, lockedBy: () => !p.enabled });
+    else if (p.type === 'int' || p.type === 'float') {
+      f = numberField(form, {
+        key, label, help, value: values[p.name] ?? '', min: p.min, max: p.max, step: p.type === 'int' ? 1 : p.step || 'any',
+        unit: (p.suffix || '').trim() || undefined, show: visible, testid, lockedBy: () => !p.enabled,
+      });
+    } else if (p.type === 'list') {
+      f = selectField(form, {
+        key, label, help, value: values[p.name] ?? '', options: (p.items || []).filter((i) => i.enabled !== false).map((i) => [i.value, i.name]),
+        show: visible, testid, lockedBy: () => !p.enabled,
+      });
+    } else f = textField(form, { key, label, help, value: values[p.name] ?? '', show: visible, testid, lockedBy: () => !p.enabled });
+    f.prop = p;
     fields.push(f);
     el.append(f.el);
-    return f;
-  };
-  const rcOptions = x264 ? X264_RC : uniq([s.rate_control || 'CBR', 'CBR', 'VBR', 'CQP']).map((r) => [r, r]);
-  const rc = add(selectField(form, {
-    key: `${prefix}rate_control`, label: 'Rate control', value: s.rate_control || 'CBR', options: rcOptions, show: visible,
-    testid: `${output}-rc`, help: 'CBR keeps the bitrate steady, which is what streaming platforms want. CRF/CQP keep quality steady instead (for recordings).',
-  }));
-  const usesBitrate = () => !['CRF', 'CQP', 'ICQ', 'lossless'].includes(rc.get());
-  add(numberField(form, {
-    key: `${prefix}bitrate`, label: 'Bitrate', value: s.bitrate ?? 2500, min: 50, max: 1000000, unit: 'kbps',
-    show: () => visible() && usesBitrate(), testid: `${output}-bitrate`,
-  }));
-  add(numberField(form, {
-    key: `${prefix}${x264 ? 'crf' : 'cqp'}`, label: x264 ? 'CRF' : 'CQ level', value: s.crf ?? s.cqp ?? 23, min: 0, max: 51,
-    show: () => visible() && !usesBitrate(), testid: `${output}-crf`, help: 'Lower is better quality and bigger files. 18–23 is a good range.',
-  }));
-  add(numberField(form, {
-    key: `${prefix}keyint_sec`, label: 'Keyframe interval', value: s.keyint_sec ?? 0, min: 0, max: 20, unit: 's', show: visible,
-    testid: `${output}-keyint`, help: '0 picks it automatically. Most platforms ask for 2 seconds.',
-  }));
-  add(x264
-    ? selectField(form, { key: `${prefix}preset`, label: 'CPU usage preset', value: s.preset || 'veryfast', options: X264_PRESETS.map((x) => [x, x]), show: visible, testid: `${output}-preset` })
-    : textField(form, { key: `${prefix}preset`, label: 'Preset', value: s.preset ?? s.preset2 ?? '', show: visible, testid: `${output}-preset` }));
-  add(x264
-    ? selectField(form, { key: `${prefix}profile`, label: 'Profile', value: s.profile ?? '', options: X264_PROFILES, show: visible, testid: `${output}-profile` })
-    : textField(form, { key: `${prefix}profile`, label: 'Profile', value: s.profile ?? '', show: visible, testid: `${output}-profile` }));
-  if (x264) add(selectField(form, { key: `${prefix}tune`, label: 'Tune', value: s.tune ?? '', options: X264_TUNES, show: visible, testid: `${output}-tune` }));
-
+  }
   return {
     el,
     async apply(obs) {
       const changed = fields.filter((f) => JSON.stringify(f.get()) !== JSON.stringify(f.initial));
       if (!changed.length) return;
-      const next = { ...s };
-      for (const f of fields) {
-        const k = f.key.slice(prefix.length);
+      const settings = {};
+      for (const f of changed) {
         const v = f.get();
-        next[k] = f.el.querySelector('input[type=number]') ? Number(v) : v;
+        const p = f.prop;
+        settings[p.name] = p.type === 'int' || p.type === 'float' || (p.type === 'list' && (p.format === 'int' || p.format === 'float'))
+          ? Number(v) : p.type === 'list' && p.format === 'bool' ? v === 'true' : v;
       }
-      await obs.vendor('SetOutputEncoderSettings', { output, encoderId: id, settings: next });
+      await ctdCall(obs, 'SetPropertiesSettings', { ...target, settings });
     },
   };
 }
 
-const uniq = (a) => [...new Set(a)];
+function flatten(props) {
+  return (props || []).flatMap((p) => (p.type === 'group' ? flatten(p.properties) : [p]));
+}

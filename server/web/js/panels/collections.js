@@ -1,8 +1,10 @@
 // Scene Collections (lane W4): OBS's Scene Collection menu for a server. A collection holds the scenes and sources.
-// obs-websocket: GetSceneCollectionList, SetCurrentSceneCollection, CreateSceneCollection. Remove, rename,
-// duplicate, import and export come from the CTD plugin's vendor requests when it has them.
+// obs-websocket: GetSceneCollectionList, SetCurrentSceneCollection, CreateSceneCollection. Duplicate, import and
+// export come from the CTD plugin's requests when it has them. Rename and remove need CTD OBS's scene collection hooks,
+// which no CTD OBS has yet, so they aren't offered.
 
 import { createNamedList } from './settings-namedlist.js';
+import { ctdCall } from './settings-kit.js';
 
 let inst = null;
 
@@ -25,13 +27,25 @@ export const panel = {
       create: (obs, name) => obs.call('CreateSceneCollection', { sceneCollectionName: name }),
       createSwitches: true,
       removeWarning: 'Its scenes and sources are deleted from the server.',
-      vendor: {
-        remove: 'RemoveSceneCollection', rename: 'RenameSceneCollection', duplicate: 'DuplicateSceneCollection',
-        export: 'ExportSceneCollection', import: 'ImportSceneCollection',
+      extra: {
+        duplicate: (obs, sceneCollectionName, newSceneCollectionName) =>
+          ctdCall(obs, 'DuplicateSceneCollection', { sceneCollectionName, newSceneCollectionName }),
+        async export(obs, sceneCollectionName) {
+          const r = await ctdCall(obs, 'ExportSceneCollection', { sceneCollectionName });
+          return { fileName: `${sceneCollectionName}.json`, mimeType: 'application/json', text: r.json || '{}' };
+        },
+        async import(obs, sceneCollectionName, json) {
+          try {
+            JSON.parse(json);
+          } catch {
+            throw new Error('that file isn\'t an OBS scene collection');
+          }
+          return ctdCall(obs, 'ImportSceneCollection', { sceneCollectionName, json });
+        },
       },
-      // switching swaps every scene on program: never while the show is out
-      liveBlock: (live) => live.streaming || live.recording,
-      switchHelp: 'Stop streaming and recording before switching scene collections: switching replaces every scene on program.',
+      // switching swaps every scene on program: never while anything is out (the plugin refuses it then too)
+      liveBlock: (live) => live.any,
+      switchHelp: 'Stop streaming, recording and the replay buffer before switching scene collections: switching replaces every scene on program.',
     });
   },
   unmount() {
