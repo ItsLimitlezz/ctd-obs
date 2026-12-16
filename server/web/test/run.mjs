@@ -205,13 +205,13 @@ async function fakeTests(browser) {
   check(await until(async () => (await page.textContent('#mixer .strip[data-input="Mic"] .mute')) === 'Muted'), 'mute');
   check(fake.state.inputs[0].muted === true, 'OBS was told to mute');
   fake.meters();
-  check(await until(() => page.$eval('#mixer .strip[data-input="Mic"] .meter i', (e) => parseFloat(e.style.width) > 50)),
-    'meter moves with InputVolumeMeters');
-  await page.$eval('#mixer .strip[data-input="Mic"] input[type=range]', (e) => {
-    e.value = '-20';
-    e.dispatchEvent(new Event('input'));
-  });
-  check(await until(() => fake.state.inputs[0].volumeDb === -20), 'volume slider sets the volume');
+  check(await until(() => page.$eval('#mixer .strip[data-input="Mic"] canvas.mx-meter', (c) =>
+    c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 60))),
+  'meter moves with InputVolumeMeters');
+  await page.focus('#mixer .strip[data-input="Mic"] .mx-fader');
+  await page.keyboard.press('End');
+  await page.keyboard.press('PageDown');
+  check(await until(() => fake.state.inputs[0].volumeDb === -5), 'the fader sets the volume (full coverage: suites/w3-audio.mjs)');
 
   // CTD Relay pairing (a drawer from the rail)
   await openNav(page, 'relay');
