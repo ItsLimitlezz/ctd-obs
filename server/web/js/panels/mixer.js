@@ -219,6 +219,7 @@ function createStrip(mixer, name, vol, muted) {
   const vertical = () => mixer.layout === 'vertical';
 
   s.title = h('span', { class: 'mx-name', title: name }, name);
+  s.lockIcon = h('span', { class: 'mx-lock', hidden: true, role: 'img', 'aria-label': tr('Volume locked'), title: tr('Volume locked') }, ctx.ui.icon('lock', { size: 14 }));
   s.canvas = h('canvas', { class: 'mx-meter', 'aria-hidden': 'true' });
   s.clip = h('button', {
     type: 'button', class: 'mx-clip', hidden: true,
@@ -292,6 +293,14 @@ function createStrip(mixer, name, vol, muted) {
     s.paintReadout();
     s.setMuted(s.muted);
     s.gear.setAttribute('aria-label', `${tr('Settings for')} ${next}`);
+  };
+  // locked: the fader and the typed value can't be changed from here (OBS's own "Lock Volume"); what OBS sends still shows
+  s.setLocked = (locked) => {
+    s.locked = !!locked;
+    s.fader.input.disabled = s.locked;
+    s.readout.disabled = s.locked;
+    s.lockIcon.hidden = !s.locked;
+    s.el.classList.toggle('is-locked', s.locked);
   };
   s.setHidden = (hidden, showHidden) => {
     s.hidden = hidden;
@@ -384,10 +393,11 @@ function createStrip(mixer, name, vol, muted) {
   s.layout = () => {
     const fader = s.buildFader();
     s.title.className = 'mx-name';
-    const head = h('div', { class: 'mx-head' }, s.title, s.gear);
+    const head = h('div', { class: 'mx-head' }, s.title, s.lockIcon, s.gear);
     const meter = h('div', { class: 'mx-meter-wrap' }, s.canvas, s.clip);
     const controls = h('div', { class: 'mx-controls' }, s.readout, s.mute);
     s.el.replaceChildren(head, h('div', { class: 'mx-body' }, meter, fader), controls, s.live);
+    if (s.locked) s.setLocked(true);
     mixer.observe(s);
     s.dirty = true;
   };
@@ -457,6 +467,7 @@ function mount(el, ctx) {
     layout: prefs.get('layout', 'horizontal') === 'vertical' ? 'vertical' : 'horizontal',
     showHidden: false,
     hidden: new Set(prefs.get('hidden', [])),
+    locked: new Set(prefs.get('locked', [])),
     strips: new Map(),
     decay: DECAY[prefs.get('decay', 'medium')] || DECAY.medium,
     raf: 0,
@@ -491,10 +502,19 @@ function mount(el, ctx) {
       applyHidden();
     },
   }, tr('Show all'));
+  const hideAllBtn = h('button', {
+    type: 'button', class: 'mx-btn', hidden: true,
+    onclick: () => {
+      mixer.hidden = new Set(mixer.strips.keys());
+      prefs.set('hidden', [...mixer.hidden]);
+      mixer.showHidden = false;
+      applyHidden();
+    },
+  }, tr('Hide all'));
   const advBtn = h('button', { type: 'button', class: 'mx-btn', onclick: openAdvanced }, tr('Advanced Audio Properties'));
   const bar = h('div', { class: 'mx-bar' },
     h('div', { class: 'mx-seggroup', role: 'group', 'aria-label': tr('Layout') }, layoutBtns),
-    hiddenBtn, unhideBtn, advBtn);
+    hiddenBtn, hideAllBtn, unhideBtn, advBtn);
   const root = h('div', { id: 'mixer', class: 'mixer mx', 'data-layout': mixer.layout }, bar, list, empty, status);
   el.replaceChildren(root);
 
@@ -591,9 +611,11 @@ function mount(el, ctx) {
       const isHidden = mixer.hidden.has(s.name);
       if (isHidden) hiddenCount++;
       s.setHidden(isHidden, mixer.showHidden);
+      s.setLocked(mixer.locked.has(s.name));
     }
     const visible = [...mixer.strips.values()].filter((s) => !s.el.hidden).length;
     hiddenBtn.hidden = unhideBtn.hidden = hiddenCount === 0;
+    hideAllBtn.hidden = mixer.strips.size === 0 || hiddenCount === mixer.strips.size;
     hiddenBtn.textContent = mixer.showHidden ? tr('Hide hidden') : `${tr('Hidden')} (${hiddenCount})`;
     hiddenBtn.setAttribute('aria-pressed', String(mixer.showHidden));
     empty.hidden = visible > 0;
@@ -604,6 +626,14 @@ function mount(el, ctx) {
     }
     mixer.wake();
   }
+  mixer.setLockedFor = (name, lock) => {
+    if (lock) mixer.locked.add(name);
+    else mixer.locked.delete(name);
+    prefs.set('locked', [...mixer.locked]);
+    const s = mixer.strips.get(name);
+    if (s) s.setLocked(lock);
+    mixer.say(lock ? `${name}: ${tr('volume locked')}` : `${name}: ${tr('volume unlocked')}`);
+  };
   mixer.setHiddenFor = (name, hide) => {
     if (hide) mixer.hidden.add(name);
     else mixer.hidden.delete(name);
@@ -626,6 +656,7 @@ function mount(el, ctx) {
     }
     items.push(
       { label: tr('Rename'), onselect: () => rename(s) },
+      { label: mixer.locked.has(s.name) ? tr('Unlock volume') : tr('Lock volume'), icon: mixer.locked.has(s.name) ? 'unlock' : 'lock', onselect: () => mixer.setLockedFor(s.name, !mixer.locked.has(s.name)) },
       { label: mixer.hidden.has(s.name) ? tr('Unhide') : tr('Hide'), icon: 'eye-off', onselect: () => mixer.setHiddenFor(s.name, !mixer.hidden.has(s.name)) },
       { label: tr('Advanced Audio Properties'), icon: 'mixer', onselect: openAdvanced },
     );
@@ -689,6 +720,11 @@ function mount(el, ctx) {
     for (const [name, s] of mixer.strips) if (!next.has(name)) resizeObs.unobserve(s.canvas);
     mixer.strips = next;
     list.replaceChildren(...[...next.values()].map((s) => s.el));
+    const prunedLocks = [...mixer.locked].filter((n) => next.has(n));
+    if (prunedLocks.length !== mixer.locked.size && next.size) {
+      mixer.locked = new Set(prunedLocks);
+      prefs.set('locked', prunedLocks);
+    }
     // names that are gone no longer count as hidden
     const pruned = [...mixer.hidden].filter((n) => next.has(n));
     if (pruned.length !== mixer.hidden.size && next.size) {
@@ -713,6 +749,10 @@ function mount(el, ctx) {
       // same strip, new name: rebuild the map in the list's order
       const byEl = new Map([...mixer.strips.values()].map((x) => [x.el, x]));
       mixer.strips = new Map([...list.children].map((li) => byEl.get(li)).filter(Boolean).map((x) => [x.name, x]));
+      if (mixer.locked.delete(d.oldInputName)) {
+        mixer.locked.add(d.inputName);
+        prefs.set('locked', [...mixer.locked]);
+      }
       if (mixer.hidden.delete(d.oldInputName)) {
         mixer.hidden.add(d.inputName);
         prefs.set('hidden', [...mixer.hidden]);
