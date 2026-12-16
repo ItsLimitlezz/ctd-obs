@@ -1,0 +1,14 @@
+/* Sources dock editing (lane W1). Tokens only (css/tokens.css). */
+#sources .list-row.selected { box-shadow: inset 3px 0 0 var(--accent); background: var(--bg-hover); }
+#sources .list-row.in-group { margin-left: var(--space-5); }
+#sources .name-wrap { flex: 1 1 6ch; min-width: 6ch; display: flex; flex-direction: column; line-height: 1.15; }
+#sources .name-wrap .name { flex: none; }
+#sources .kind { font-size: var(--text-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sources .row-actions { display: inline-flex; align-items: center; gap: var(--space-1); }
+#sources .expander { margin-right: calc(var(--space-1) * -1); }
+.w1-add-source .w1-choice { display: flex; align-items: center; gap: var(--space-2); min-height: var(--touch); cursor: pointer; }
+.w1-add-source .w1-choice input { width: 18px; height: 18px; accent-color: var(--accent); }
+.w1-add-source .w1-indent { padding-left: var(--space-6); display: grid; }
+.w1-add-source select[size] { height: auto; }
+#sources .name-wrap .sub { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+#sources .name-wrap .sub .pill { flex: none; transform-origin: left center; }
