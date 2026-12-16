@@ -522,7 +522,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     CreateSceneItem: (d) => {
       const list = st.items[d.sceneName];
       const sceneItemId = list.length + 1;
-      list.push({ sceneItemId, sourceName: d.sourceName, sceneItemEnabled: d.sceneItemEnabled !== false, sceneItemLocked: false, sceneItemIndex: list.length });
+      list.push({ sceneItemId, sourceName: d.sourceName, sceneItemEnabled: d.sceneItemEnabled !== false, sceneItemLocked: false, sceneItemIndex: list.length, sceneItemTransform: makeTransform({}) });
       return { sceneItemId };
     },
     GetSourceScreenshot: () => ({ imageData: JPEG }),

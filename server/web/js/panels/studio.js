@@ -2,6 +2,11 @@
 // monitors are js/panels/program.js, the scene list is the Scenes dock, the transition and T-bar are Scene Transitions.
 import { h, ensureCss, attempt, savedSetting, saveSetting } from './_w7.js';
 
+const SETTABLE = [
+  'positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
+  'boundsWidth', 'boundsHeight', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'cropToBounds',
+];
+
 export const panel = {
   id: 'studio',
   title: 'Studio Mode',
@@ -44,7 +49,12 @@ export const panel = {
         await obs.call('CreateScene', { sceneName: name });
         for (const it of [...sceneItems].sort((a, b) => a.sceneItemIndex - b.sceneItemIndex)) {
           const { sceneItemId } = await obs.call('CreateSceneItem', { sceneName: name, sourceName: it.sourceName, sceneItemEnabled: !!it.sceneItemEnabled });
-          if (it.sceneItemTransform) await obs.call('SetSceneItemTransform', { sceneName: name, sceneItemId, sceneItemTransform: it.sceneItemTransform });
+          if (it.sceneItemTransform) {
+            // only what OBS lets you set; the rest (source size, width, height) is read-only
+            const t = {};
+            for (const k of SETTABLE) if (it.sceneItemTransform[k] !== undefined) t[k] = it.sceneItemTransform[k];
+            await obs.call('SetSceneItemTransform', { sceneName: name, sceneItemId, sceneItemTransform: t });
+          }
           if (it.sceneItemLocked) await obs.call('SetSceneItemLocked', { sceneName: name, sceneItemId, sceneItemLocked: true });
         }
         return true;
