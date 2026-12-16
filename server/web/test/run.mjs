@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import WebSocket from 'ws';
 import { createFakeObs } from './fake-obs.mjs';
+import { transformTests, TEST_PAGES } from './transform.mjs';
 import { filtersTests } from './filters.test.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -60,6 +61,7 @@ const TYPES = {
 function serve(fake) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    if (TEST_PAGES[path]) return res.writeHead(200, { 'content-type': 'text/html' }).end(TEST_PAGES[path]);
     const file = join(webRoot, path === '/' ? 'index.html' : path);
     if (!file.startsWith(webRoot) || file.includes(`${join(webRoot, 'test')}`)) {
       res.writeHead(404).end();
@@ -180,6 +182,8 @@ async function fakeTests(browser) {
   await answer(page, true);
   check(await until(async () => (await page.textContent('#stream-btn')).startsWith('Stop streaming')), 'streaming started');
   check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('LIVE')), 'LIVE pill while streaming');
+  check((await page.$eval('#live-pill', (e) => getComputedStyle(e).backgroundColor)) === 'rgb(255, 0, 184)', 'on air is magenta (LIVE pill)');
+  check((await page.$eval('#rec-pill', (e) => getComputedStyle(e).color).catch(() => 'none')) !== 'rgb(255, 0, 184)', 'REC is not magenta');
   check(await until(async () => (await page.textContent('#center .monitor-program figcaption')).includes('LIVE')), 'Program says LIVE');
   await page.click('#stream-btn');
   check(await page.isVisible('.modal.confirm-danger'), 'Stop streaming: a danger confirm');
@@ -205,17 +209,17 @@ async function fakeTests(browser) {
 
   // CTD Relay pairing (a drawer from the rail)
   await openNav(page, 'relay');
-  check(await until(async () => (await page.textContent('#relay-link')) === 'disconnected'), 'CTD Relay: not paired');
+  // (the full CTD Relay, Feeds, Vertical and Outputs to Relay checks are in w10.mjs)
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'disconnected'), 'CTD Relay: not paired');
   await page.click('#relay-pair');
   check(await until(async () => (await page.textContent('#toast')).includes('address first')), 'pairing needs an address first');
   await page.fill('#relay-server', 'relay.example.invalid:30080');
-  await page.click('#relay-save');
-  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'address saved');
   await page.click('#relay-pair');
+  check(await until(() => fake.state.relay.server === 'relay.example.invalid:30080'), 'Pair saves the address');
   check(await until(async () => (await page.textContent('#relay-code').catch(() => '')) === 'K7Q2-9XMA'), 'pairing code shown');
   check((await page.getAttribute('#relay-approve', 'rel')).includes('noopener'), 'approve link opens safely');
   fake.approvePairing();
-  check(await until(async () => (await page.textContent('#relay-link')) === 'connected', 4000), 'paired once approved');
+  check(await until(async () => (await page.getAttribute('#relay-link', 'data-link')) === 'connected', 4000), 'paired once approved');
   check(await until(() => page.isVisible('#relay-profile')), 'profile picker');
   await page.selectOption('#relay-profile', 'p1');
   check(await until(() => fake.state.relay.profileId === 'p1'), 'profile chosen');
@@ -223,9 +227,9 @@ async function fakeTests(browser) {
   // feeds and sync
   await openNav(page, 'feeds');
   check(await page.$('#relay') === null, 'closing a drawer unmounts its panel');
-  check(await until(async () => (await page.$$('#feeds tbody tr')).length === 2), 'feeds listed');
-  check((await page.textContent('#feeds tr[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
-  await page.click('#feeds tr[data-feed="CTD cam B"] button');
+  check(await until(async () => (await page.$$('#feeds li[data-feed]')).length === 2), 'feeds listed');
+  check((await page.textContent('#feeds li[data-feed="CTD cam A"]')).includes('1920×1080'), 'feed picture size');
+  await page.click('#feeds li[data-feed="CTD cam B"] button');
   check(await until(() => asked('ReconnectFeed').length === 1), 'reconnect a feed');
   const syncBtn = '#sync [data-group="stage"] button:has-text("Sync all")';
   check(await until(async () => (await page.textContent(syncBtn)) === 'Sync all (1)'), 'sync group with a waiting delay');
@@ -296,6 +300,9 @@ async function fakeTests(browser) {
   await shot.close();
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
+
+  // lane W9: transforms and the preview editor
+  await transformTests(browser, { base, fake, check, until, sleep, webRoot });
   fake.close();
   server.close();
 }
@@ -402,6 +409,21 @@ async function shellTests(page, fake, asked) {
   });
   check(JSON.stringify(results) === JSON.stringify([['GetVersion', true], ['NoSuchRequest', false], ['GetStats', true]]),
     `batch answers each request in order (${JSON.stringify(results)})`);
+
+  // a drawer whose panel has unapplied changes stays open (panel.beforeLeave → false)
+  const guarded = await page.evaluate(async () => {
+    const ui = await import('./js/ui/index.js');
+    let allow = false;
+    const d = ui.drawer({ id: 'guard-test', title: 'Guard', beforeClose: () => allow });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const stayed = !!document.getElementById('guard-test');
+    allow = true;
+    const closed = await d.request();
+    await new Promise((r) => setTimeout(r, 250));
+    return [stayed, closed, !document.getElementById('guard-test')];
+  });
+  check(JSON.stringify(guarded) === '[true,true,true]', `beforeLeave false keeps a drawer open; true closes it (${guarded})`);
 
   // reduced motion
   await page.emulateMedia({ reducedMotion: 'reduce' });

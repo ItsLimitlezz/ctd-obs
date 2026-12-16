@@ -285,10 +285,10 @@
   margin: 0;
   min-height: 1.2em;
   font-size: var(--text-sm);
-  color: var(--color-live);
+  color: var(--color-danger, var(--danger));
 }
 .input[aria-invalid='true'] {
-  border-color: var(--color-live);
+  border-color: var(--color-danger, var(--danger));
 }
 .flt-ask {
   display: grid;

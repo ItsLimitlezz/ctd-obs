@@ -47,6 +47,9 @@ CSP violation.
      grow: 1,                // dock only: its starting share of the dock row
      mount(el, { obs, store, ui, t, open }) { /* build into el */ },
      unmount() {},           // optional; ctx subscriptions are cleaned up for you
+     beforeLeave() {},       // nav only, optional: resolve false to keep the drawer open (unapplied changes)
+     when(store) {},         // nav only, optional: false hides the panel's rail/More entry (re-checked on
+                             // supervised/connection changes), e.g. store => store.get('supervised')
    };
    ```
 
@@ -83,14 +86,14 @@ Sources, Mixer, Go Live/Record) stays on the main screen.
   - `stats` (GetStats), `connection` (`connecting|connected|reconnecting|offline`), `supervised`.
 - **`ctx.ui`** is the component library (below).
 - **`ctx.t(text, vars)`**: every visible string goes through it. The key is the English text, and `{name}` placeholders are filled from `vars`.
-- **`ctx.open(panelId)`** opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
+- **`ctx.open(panelId)`** (alias `ctx.openPanel`) opens another panel: a nav panel opens its drawer, a dock gets focus (or its tab on phones).
 
 Everything subscribed through ctx is undone when the panel unmounts, so a panel normally needs no `unmount`.
 
 ### Properties forms
 
 Source, filter and transition property forms all render from one shared `js/ui/properties-form.js` (lane W6), driven
-by the plugin vendor request `GetPropertiesSchema` (lane W5). Don't hand-build property forms in a panel.
+by the plugin vendor request `GetPropertiesSchema` (lane W5). It is exported as `ctx.ui.propertiesForm`; until W6 lands it is a placeholder that shows an empty state. Don't hand-build property forms in a panel.
 
 ### Settings tabs
 
@@ -140,8 +143,8 @@ Pro Max (W8's `docs/ctd/web-ui-review.md` Part 3), so `/obs/` inside Relay looks
 | lines | `--border` (decorative only) · `--border-strong` · `--border-control` (input and button outlines, ≥ 3:1) |
 | text | `--text` (ink) · `--text-muted` · `--text-faint` (the floor for any text) |
 | accents | `--accent` (cyan: focus, selection) · `--accent-fg` (void: text on any bright fill) · `--accent-soft` · `--magenta` |
-| status | `--success` (PREVIEW, OK) · `--warn` · `--danger` (PROGRAM, destructive) · `--rec` (LIVE and REC fills) |
-| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: primary actions, the "OBS" in the wordmark) |
+| status | `--on-air` (= `--magenta`: LIVE, PROGRAM) · `--rec` (REC: red) · `--success` (PREVIEW, OK) · `--warn` · `--danger`, `--danger-soft` (destructive, errors, muted) |
+| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: the "OBS" in the wordmark, accents) · `--brand-gradient-strong` (button fills under white text: the start darkened to #087a96 for AA) |
 | type | `--font-display` (Chakra Petch, bundled) · `--font-body` · `--font-num` (numbers, timecode and stats only) |
 | shape | `--radius`, `--radius-2`, `--radius-3`, `--radius-pill` · space `--space-1…8` (4 px steps) · `--touch` (44 px) |
 | depth | `--shadow-1…3` · `--glow-accent` · `--glow-live` · `--focus-ring` |
@@ -158,9 +161,10 @@ new code.
   - the skewed **cyan / ink / magenta** stripe, drawn once at the top right of the page.
 - **Text on bright fills** (red, green, cyan) is `--accent-fg` (void). Ink on red is only 3.4:1.
 - **Status** is always shown three ways, as colour + icon + word (`ui.statusPill`):
-  - LIVE: solid red, with a pulsing icon.
-  - PROGRAM: red outline on void.
-  - REC: red.
+  - LIVE: solid **magenta** with void text and a pulsing icon. On air is magenta (hub CONVENTIONS: "live scene in magenta"; Lucia, 2026-12-16).
+  - PROGRAM: magenta outline on void.
+  - REC: red (the OBS mark's record dot).
+  - Errors and destructive actions: `--danger` red, never magenta.
   - PREVIEW: green.
   - Warnings: amber.
 - **Type:**
