@@ -137,3 +137,8 @@
 .w7-transitions .w7-field .w7-lbl { min-width: 64px; }
 /* a dock whose content changes height (LIVE/REC chips) must not scroll itself away from the top */
 .dock-body:has(.w7-controls), .dock-body:has(.w7-transitions) { overflow-anchor: none; }
+
+/* Start and Stop labels (and the web font loading in) never change the top bar buttons' width */
+@media (min-width: 721px) {
+  .btn-output { min-width: 13rem; }
+}

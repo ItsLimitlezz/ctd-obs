@@ -31,6 +31,7 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   await answer(page, false);
   await sleep(300);
   check(!fake.state.streaming && count('StartStream') === streamStarts, 'start streaming: Cancel starts nothing');
+  await page.evaluate(() => document.fonts.ready);
   const wBefore = await page.$eval('#stream-btn', (b) => b.getBoundingClientRect().width);
   await page.click('#stream-btn');
   await answer(page, true);

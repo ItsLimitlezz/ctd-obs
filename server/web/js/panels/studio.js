@@ -9,7 +9,7 @@ const SETTABLE = [
 
 export const panel = {
   id: 'studio',
-  title: 'Studio Mode',
+  title: 'Studio settings',
   icon: 'program',
   area: 'nav',
   order: 30,
