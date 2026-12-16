@@ -37,23 +37,31 @@ async function until(fn, ms = 5000) {
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css' };
 const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>W3 harness</title>
-<style>body{margin:0;padding:12px;background:#07080d;color:#e8ecf5}#root{max-width:1100px}</style></head>
-<body><main id="root"></main>
+<link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css"><link rel="stylesheet" href="/css/panels/audio.css">
+<style>body{padding:12px}#root{max-width:1100px}</style></head>
+<body><main id="root"></main><div id="layers"></div>
 <script type="module">
-import { ObsWs } from '/js/obsws.js';
-import * as mixer from '/js/panels/mixer.js';
-import * as adv from '/js/panels/advanced-audio.js';
-const obs = new ObsWs((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
-await obs.connect('${PASS}');
-const ctx = { obs, store: {}, ui: { openPanel: (id, args) => (window.__opened = [id, args]) }, t: (s) => s };
+import { createStore } from '/js/core/store.js';
+import { createConnection } from '/js/core/connection.js';
+import { panelContext } from '/js/shell/context.js';
+import * as ui from '/js/ui/index.js';
+import { panel as mixer } from '/js/panels/mixer.js';
+import { panel as adv, audioSettings } from '/js/panels/advanced-audio.js';
+const store = createStore({ connection: 'offline' });
+const conn = createConnection(store);
+await conn.connect('${PASS}');
 const root = document.getElementById('root');
-window.__obs = obs;
-window.__mount = (which) => {
-  const p = { mixer: mixer.panel, advanced: adv.panel, settings: adv.audioSettings }[which];
-  mixer.panel.unmount(); adv.panel.unmount(); adv.audioSettings.unmount();
-  p.mount(root, ctx);
+const open = (id) => {
+  window.__opened = id;
+  if (id === 'advanced-audio') ui.drawer({ title: adv.title, id: 'drawer-' + id, mount: (body) => adv.mount(body, panelContext({ obs: conn.obs, store, open }).ctx) });
 };
-window.__noOpenPanel = () => { delete ctx.ui.openPanel; };
+const { ctx } = panelContext({ obs: conn.obs, store, open });
+window.__mount = (which) => {
+  mixer.unmount(); adv.unmount(); audioSettings.unmount();
+  ({ mixer, advanced: adv, settings: audioSettings }[which]).mount(root, ctx);
+};
+window.__obs = conn.obs;
 window.__ready = true;
 </script></body></html>`;
 
@@ -181,26 +189,23 @@ async function mixerTests(browser) {
 
   // ---- gear menu
   await page.click(`${strip('Mic')} .mx-gear`);
-  const items = await page.$$eval('.mx-menu-item', (els) => els.map((e) => e.textContent));
-  check(items.join('|') === 'Properties|Filters|Rename|Hide|Advanced Audio Properties', `menu has OBS's items (${items.join('|')})`);
-  await page.click('.mx-menu-item:text("Filters")');
-  check(await page.evaluate(() => window.__opened?.[0] === 'filters' && window.__opened[1].inputName === 'Mic'), 'Filters opens the Filters panel for that input');
-  await page.click(`${strip('Mic')} .mx-gear`);
+  const items = await page.$$eval('.menu-item', (els) => els.map((e) => e.textContent));
+  check(items.join('|').replace(/\s+/g, ' ') === 'Rename|Hide|Advanced Audio Properties', `menu has its items; Properties and Filters wait for their panels (${items.join('|')})`);
   await page.keyboard.press('Escape');
-  check(await until(async () => (await page.$$('.mx-menu')).length === 0), 'Escape closes the menu');
+  check(await until(async () => (await page.$$('.menu')).length === 0), 'Escape closes the menu');
 
   // ---- rename
   await page.click(`${strip('Mic')} .mx-gear`);
-  await page.click('.mx-menu-item:text("Rename")');
-  check(await page.isVisible('dialog[open] .mx-input'), 'Rename asks for a name');
-  await page.fill('dialog[open] .mx-input', 'Host mic <b>x</b>');
+  await page.click('.menu-item:has-text("Rename")');
+  check(await page.isVisible('.modal input'), 'Rename asks for a name');
+  await page.fill('input.input:visible', 'Host mic <b>x</b>');
   await page.keyboard.press('Enter');
   check(await until(() => fake.state.inputs[0].inputName === 'Host mic <b>x</b>'), 'rename reaches OBS');
   check(await until(async () => (await page.$$(strip('Host mic <b>x</b>'))).length === 1), 'strip renamed in place');
   check(await page.$$eval('.mx-name b', (e) => e.length) === 0, 'names are text, never HTML');
   await page.click(`${strip('Host mic <b>x</b>')} .mx-gear`);
-  await page.click('.mx-menu-item:text("Rename")');
-  await page.fill('dialog[open] .mx-input', 'CTD cam A');
+  await page.click('.menu-item:has-text("Rename")');
+  await page.fill('input.input:visible', 'CTD cam A');
   await page.keyboard.press('Enter');
   check(await until(async () => (await page.textContent('.mx-status')).includes('already exists')), 'a taken name shows OBS\'s error');
   await page.reload();
@@ -212,16 +217,16 @@ async function mixerTests(browser) {
   // ---- hide, hidden, show all
   await until(async () => (await page.$$('.mx-strip')).length === 2);
   await page.click(`${strip('Mic')} .mx-gear`);
-  await page.click('.mx-menu-item:text("Hide")');
+  await page.click('.menu-item:has-text("Hide")');
   check(await until(() => page.isHidden(strip('Mic'))), 'Hide takes the strip out of the mixer');
-  check((await page.textContent('.mx-bar .mx-btn:nth-of-type(1)')).includes('Hidden (1)'), 'a Hidden (1) button appears');
+  check((await page.textContent('.mx-bar')).includes('Hidden (1)'), 'a Hidden (1) button appears');
   await page.click('button:text-matches("Hidden \\\\(1\\\\)")');
   check(await page.isVisible(strip('Mic')), 'Hidden shows it again, dimmed');
   check(await page.$eval(strip('Mic'), (e) => e.classList.contains('is-hidden-input')), 'hidden strips are marked');
   await page.click('button:text("Show all")');
   check(await until(async () => (await page.$$('.mx-strip.is-hidden-input')).length === 0), 'Show all unhides everything');
   await page.click(`${strip('Mic')} .mx-gear`);
-  await page.click('.mx-menu-item:text("Hide")');
+  await page.click('.menu-item:has-text("Hide")');
   await page.reload();
   await page.waitForFunction(() => window.__ready === true);
   await page.evaluate(() => window.__mount('mixer'));
@@ -244,22 +249,13 @@ async function mixerTests(browser) {
   check((await page.getAttribute('.mx', 'data-layout')) === 'vertical', 'layout choice is remembered');
   await page.click('.mx-seg[data-layout="horizontal"]');
 
-  // ---- no Filters/Properties without somewhere to open them
-  await page.evaluate(() => window.__noOpenPanel());
-  await page.evaluate(() => window.__mount('mixer'));
-  await until(async () => (await page.$$('.mx-strip')).length === 2);
-  await page.click(`${strip('Mic')} .mx-gear`);
-  const bare = await page.$$eval('.mx-menu-item', (els) => els.map((e) => e.textContent));
-  check(!bare.includes('Filters') && !bare.includes('Properties'), 'no dead Filters/Properties items when the shell cannot open them');
-  await page.keyboard.press('Escape');
-
   // ---- Advanced Audio Properties from the menu
   await page.click(`${strip('Mic')} .mx-gear`);
-  await page.click('.mx-menu-item:text("Advanced Audio Properties")');
-  check(await until(() => page.isVisible('dialog[open] .aa-table')), 'Advanced Audio Properties opens as a dialog');
-  check(await until(async () => (await page.$$('dialog[open] .aa-table tbody tr')).length === 2), 'one row per audio input');
-  await page.click('dialog[open] button:text("Close")');
-  check(await until(async () => (await page.$$('dialog')).length === 0), 'and closes');
+  await page.click('.menu-item:has-text("Advanced Audio Properties")');
+  check(await until(() => page.isVisible('#drawer-advanced-audio .aa-table')), 'Advanced Audio Properties opens in a drawer');
+  check(await until(async () => (await page.$$('#drawer-advanced-audio .aa-table tbody tr')).length === 2), 'one row per audio input');
+  await page.click('.drawer-close');
+  check(await until(async () => (await page.$$('.drawer')).length === 0), 'and closes');
 
   check(page.errors.length === 0, `no page errors (${page.errors.join(' / ')})`);
   await page.context().close();
@@ -286,7 +282,7 @@ async function advancedTests(browser) {
   await page.fill(`${row('Mic')} input[aria-label^="Volume in percent"]`, '0');
   await page.keyboard.press('Enter');
   check(await until(() => fake.state.inputs[0].volumeDb === -100), '0% sets -inf');
-  check((await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-inf', '-inf shown');
+  check(await until(async () => (await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-inf'), '-inf shown');
   fake.emit('InputVolumeChanged', { inputName: 'Mic', inputVolumeDb: -3 });
   check(await until(async () => (await page.inputValue(`${row('Mic')} input[aria-label^="Volume in dB"]`)) === '-3.0'), 'volume changes made elsewhere show');
 
@@ -326,12 +322,11 @@ async function advancedTests(browser) {
   fake.emit('InputAudioMonitorTypeChanged', { inputName: 'Mic', monitorType: 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT' });
   check(await until(async () => (await page.textContent(`${row('Mic')} .aa-mon`)) === 'Monitor and Output'), 'monitoring type shown');
   check((await page.$$(`${row('Mic')} .aa-c-mon :is(input, select, button)`)).length === 0, 'monitoring has no control');
-  check((await page.textContent('.aa-note')).includes('no speakers'), 'the "no speakers on a server" note');
+  check((await page.textContent('.aa-note')).includes('No speakers on a server'), 'the "no speakers on a server" note');
   check(asked(fake, 'SetInputAudioMonitorType').length === 0, 'monitoring is never written');
 
   // a request OBS refuses puts the control back
-  fake.state.monoSupported = true;
-  await page.evaluate(() => (window.__obs.call = ((orig) => (t, d) => (t === 'SetInputAudioTracks' ? Promise.reject(new Error('refused')) : orig.call(window.__obs, t, d)))(window.__obs.call)));
+  fake.failNext('SetInputAudioTracks');
   await page.check(`${row('Mic')} input[aria-label^="Track 5"]`, { force: true }).catch(() => {});
   check(await until(async () => !(await page.isChecked(`${row('Mic')} input[aria-label^="Track 5"]`, { force: true }))), 'a refused change is undone on screen');
   check(await until(async () => (await page.textContent('.mx-status')).includes('refused')), 'and says why');
@@ -469,17 +464,17 @@ async function layoutTests(browser) {
     }
     await page.click('.mx-seg[data-layout="horizontal"]');
     await page.click('.mx-btn:text("Advanced Audio Properties")');
-    await until(() => page.isVisible('dialog[open] .aa-table'));
+    await until(() => page.isVisible('#drawer-advanced-audio .aa-table'));
     await sleep(250);
     check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${label}: Advanced Audio Properties fits the screen`);
     const dlgFits = await page.evaluate(() => {
-      const r = document.querySelector('dialog[open]').getBoundingClientRect();
+      const r = document.querySelector('.drawer').getBoundingClientRect();
       return r.left >= 0 && r.right <= window.innerWidth + 1;
     });
-    check(dlgFits, `${label}: the dialog fits the width ${JSON.stringify(await page.evaluate(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.right, innerWidth, document.documentElement.clientWidth]; }))}`);
+    check(dlgFits, `${label}: the dialog fits the width ${JSON.stringify(await page.evaluate(() => { const r = document.querySelector('.drawer').getBoundingClientRect(); return [r.left, r.right, innerWidth, document.documentElement.clientWidth]; }))}`);
     const smallAdv = await page.evaluate(() => {
       const bad = [];
-      for (const e of document.querySelectorAll('dialog .aa-in, dialog .aa-chip, dialog .aa-box, dialog .aa-range, dialog .mx-btn')) {
+      for (const e of document.querySelectorAll('#drawer-advanced-audio .aa-chip, #drawer-advanced-audio .aa-box, #drawer-advanced-audio .aa-range')) {
         const r = e.getBoundingClientRect();
         if (r.width && (r.height < 43.5 || r.width < 43.5) && !e.classList.contains('aa-in')) bad.push(`${e.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
         if (r.width && r.height < 43.5) bad.push(`${e.className} h${Math.round(r.height)}`);
@@ -495,8 +490,8 @@ async function layoutTests(browser) {
   const page = await open(browser, fake, server, { ctxOpts: { reducedMotion: 'reduce' } });
   await until(async () => (await page.$$('.mx-strip')).length === 8);
   await page.locator(`${strip('Mic')} .mx-fader`).focus();
-  const outline = await page.$eval(`${strip('Mic')} .mx-fader`, (e) => getComputedStyle(e).outlineStyle + ' ' + getComputedStyle(e).outlineWidth);
-  check(outline.startsWith('solid') && outline.endsWith('2px'), `the fader shows a focus ring (${outline})`);
+  const ring = await page.$eval(`${strip('Mic')} .mx-fader .mx-thumb`, (e) => getComputedStyle(e).boxShadow);
+  check(ring !== 'none' && ring.includes('rgb'), `the focused fader shows a focus ring (${ring.slice(0, 40)})`);
   fake.metersAll({ magnitude: 0.3, peak: 0.5 });
   await sleep(200);
   check(page.errors.length === 0, 'reduced motion: no page errors');

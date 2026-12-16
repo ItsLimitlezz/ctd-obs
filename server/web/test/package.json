@@ -5,9 +5,11 @@
   "description": "CTD OBS Web end-to-end tests (CTD OBS F7)",
   "scripts": {
     "test": "node run.mjs && node audio.mjs",
-    "test:audio": "node audio.mjs"
+    "test:audio": "node audio.mjs",
+    "ux": "node ux-audit.mjs --strict"
   },
   "devDependencies": {
+    "axe-core": "4.10.3",
     "playwright": "1.63.0",
     "ws": "8.18.3"
   }

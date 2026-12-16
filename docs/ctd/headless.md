@@ -58,18 +58,32 @@ plugin's vendor requests) over `/ws`.
   is no vertical switching, Juan 2026-12-16).
 - **CTD Relay**: whether CTD OBS is paired; pair it from the page (CTD Relay's address, then the pairing code and
   approve link to approve in CTD Relay, exactly as in the dock); pick this OBS's profile. New plugin vendor requests:
-  `GetRelayStatus`, `SetRelayServer`, `StartRelayPairing`, `CancelRelayPairing`, `SetRelayProfile`, event
-  `RelayStatusChanged`. No token ever reaches the page.
+  `GetRelayStatus`, `SetRelayServer`, `StartRelayPairing`, `DisconnectRelay`, `SetRelayProfile` (plugin #76; the page
+  asks `GetRelayStatus` again every 2 s while pairing, every 5 s otherwise). A code nobody approves expires by itself
+  in CTD Relay; there's no separate cancel. No token ever reaches the page. In Relay Pro Max the link is managed
+  (`managed: true`, "Linked to this server's Relay") and the changing requests answer "managed by Relay Pro".
 - **Feeds and sync**: CTD Live / CTD Relay Feed sources with their state (`GetFeeds`), reconnect; sync groups with
   Sync all and nudges (`GetSyncGroups`, `SyncGroupNow`, `NudgeSyncSource`), as in the Feeds dock.
 - **Stream settings**: the stream service (server, stream key, shown masked) through `Get/SetStreamServiceSettings`.
 - Works on a phone (one column) and a laptop (preview/program on top, docks below).
 
-### Not in v1
+### Full OBS on the page (Juan, 2026-12-16)
 
-Editing sources and filters, adding sources, scene collection/profile management, the full Settings window, audio
-monitoring (a server has no speakers), the browser source, remote access through CTD Relay (Juan, 2026-12-16: the page is served from the
-server's own port, HTTPS when a domain is set).
+Juan, 2026-12-16: *"make sure the UI is clean, makes sense and is easy to use. It must have all the functionality of
+OBS too. Also must be on brand."* That replaces this section's old "not in v1" list. CTD OBS Web has **everything a
+person does in OBS on a server**:
+- adding, editing and arranging scenes, sources (properties, transform, order, groups) and filters;
+- scene collections and profiles;
+- the Settings window (output, video, audio, hotkeys where they mean something on a server, advanced);
+- transitions, Studio Mode, stats, logs and outputs;
+- the advanced audio properties;
+- the browser source.
+
+All of it sits in the CTD Night look, and it stays easy to use on a laptop and a phone. The work is split into lanes
+(hub `team/plans/RELAY-PRO-MAX-UI.md`).
+- **Still left out on purpose:** audio monitoring, since a server has no speakers.
+- **Serving:** the page is served from the server's own port (standalone F7, HTTPS when a domain is set), or under
+  `/obs/` behind Relay Pro's sign-in in Relay Pro Max (supervised mode, `server/web-server`).
 
 ## Rules this keeps
 

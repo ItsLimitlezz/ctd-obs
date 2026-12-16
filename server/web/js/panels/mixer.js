@@ -1,7 +1,9 @@
 // Audio Mixer panel (CTD OBS Web, lane W3). Parity with OBS's Audio Mixer dock:
 // per input a live meter (peak hold, clip), a dB fader (-inf … +26), mute, and a gear menu.
 // One requestAnimationFrame loop draws every meter; nothing is read from the layout while it runs.
-// Styles: css/audio.css (loaded by this module). Also exports the helpers advanced-audio.js shares.
+// Styles: css/panels/audio.css (linked from index.html; tokens only). Also exports the helpers advanced-audio.js shares.
+
+import * as registry from './index.js';
 
 export const DB_MIN = -100; // obs-websocket's floor: shown as -inf
 export const DB_MAX = 26;
@@ -12,15 +14,6 @@ const CLIP_RESET_MS = 8000;
 const DECAY = { fast: 20, medium: 11.76, slow: 8.57 }; // dB per second, OBS's three meter decay rates
 
 // ------------------------------------------------------------------ small shared helpers
-
-export function loadCss() {
-  if (document.querySelector('link[data-ctd-audio]')) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = new URL('../../css/audio.css', import.meta.url).href;
-  link.dataset.ctdAudio = '';
-  document.head.append(link);
-}
 
 export const prefs = {
   get(key, fallback) {
@@ -64,18 +57,10 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-// listen to an ObsWs event; returns the function that stops listening
+// ctx.obs.on(event, fn) returns its unsubscribe; the shell also drops it when the panel unmounts
 export function listen(obs, type, fn) {
-  if (typeof obs.addEventListener === 'function') {
-    const handler = (e) => fn(e.detail || {});
-    obs.addEventListener(type, handler);
-    return () => obs.removeEventListener(type, handler);
-  }
-  let alive = true;
-  obs.on(type, (d) => alive && fn(d || {}));
-  return () => {
-    alive = false;
-  };
+  const off = obs.on(type, (d) => fn(d || {}));
+  return typeof off === 'function' ? off : () => {};
 }
 
 export const isNoAudio = (err) => err && (err.code === 604 || err.code === 600);
@@ -119,87 +104,6 @@ export function posToDb(pos) {
     }
   }
   return DB_MAX;
-}
-
-// ------------------------------------------------------------------ menu and text dialog
-
-let openMenuClose = null;
-
-// A small popup menu under `anchor`. items: [{ label, onSelect, disabled }]
-export function openMenu(anchor, items, label = 'Menu') {
-  if (openMenuClose) openMenuClose();
-  const menu = h('div', { class: 'mx-menu', role: 'menu', 'aria-label': label });
-  const buttons = items.map((item) =>
-    h('button', {
-      type: 'button',
-      role: 'menuitem',
-      class: 'mx-menu-item',
-      disabled: item.disabled,
-      onclick: () => {
-        close();
-        item.onSelect();
-      },
-    }, item.label),
-  );
-  menu.append(...buttons);
-  document.body.append(menu);
-  const a = anchor.getBoundingClientRect();
-  const m = menu.getBoundingClientRect();
-  const left = Math.max(8, Math.min(a.right - m.width, window.innerWidth - m.width - 8));
-  const below = a.bottom + 4 + m.height <= window.innerHeight - 8;
-  menu.style.left = `${left}px`;
-  menu.style.top = `${below ? a.bottom + 4 : Math.max(8, a.top - m.height - 4)}px`;
-  const onDown = (e) => {
-    if (!menu.contains(e.target)) close();
-  };
-  const onKey = (e) => {
-    const live = buttons.filter((b) => !b.disabled);
-    const at = live.indexOf(document.activeElement);
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      live[(at + (e.key === 'ArrowDown' ? 1 : -1) + live.length) % live.length].focus();
-    } else if (e.key === 'Tab') {
-      close();
-    }
-  };
-  function close() {
-    document.removeEventListener('pointerdown', onDown, true);
-    document.removeEventListener('keydown', onKey, true);
-    menu.remove();
-    openMenuClose = null;
-    if (document.activeElement === document.body || !document.activeElement) anchor.focus();
-  }
-  document.addEventListener('pointerdown', onDown, true);
-  document.addEventListener('keydown', onKey, true);
-  openMenuClose = close;
-  (buttons.find((b) => !b.disabled) || menu).focus();
-  return close;
-}
-
-// Ask for one line of text. Resolves with the text, or null when cancelled.
-export function askText({ title, label, value = '', confirm = 'OK' }) {
-  return new Promise((resolve) => {
-    const input = h('input', { type: 'text', class: 'mx-input', value, autocomplete: 'off', spellcheck: 'false', required: true });
-    const form = h('form', { method: 'dialog', class: 'mx-dialog-form' },
-      h('h2', { class: 'mx-dialog-title' }, title),
-      h('label', { class: 'mx-field' }, h('span', {}, label), input),
-      h('div', { class: 'mx-dialog-actions' },
-        h('button', { type: 'button', class: 'mx-btn', onclick: () => dlg.close('cancel') }, 'Cancel'),
-        h('button', { type: 'submit', class: 'mx-btn mx-btn-primary' }, confirm)));
-    const dlg = h('dialog', { class: 'mx-dialog' }, form);
-    form.addEventListener('submit', () => (dlg.returnValue = 'ok'));
-    dlg.addEventListener('close', () => {
-      const text = input.value.trim();
-      dlg.remove();
-      resolve(dlg.returnValue === 'ok' && text ? text : null);
-    });
-    document.body.append(dlg);
-    dlg.showModal();
-    input.select();
-  });
 }
 
 // ------------------------------------------------------------------ the fader
@@ -305,7 +209,8 @@ function createFader({ vertical, label, onInput, onEdit }) {
 
 // ------------------------------------------------------------------ one strip
 
-const COLORS = { green: '#2fbf5b', yellow: '#f2c230', red: '#f0463c', off: '#2a3144', muted: '#6b7488', tick: '#8b93a8' };
+// the real colours come from the tokens (readColors); these are only for a page without them
+const COLORS = { green: 'rgb(35 209 97)', yellow: 'rgb(242 170 60)', red: 'rgb(255 90 110)', off: 'rgb(42 53 64)', muted: 'rgb(111 135 148)', tick: 'rgb(139 163 175)' };
 
 function createStrip(mixer, name, vol, muted) {
   const { ctx, tr } = mixer;
@@ -320,16 +225,18 @@ function createStrip(mixer, name, vol, muted) {
   }, 'CLIP');
   s.live = h('span', { class: 'mx-sr', role: 'status' });
   s.readout = h('button', { type: 'button', class: 'mx-db', onclick: () => s.editDb() });
+  s.muteIcon = h('span', { class: 'mx-mute-icon' });
+  s.muteLabel = h('span', { class: 'mx-mute-label' });
   s.mute = h('button', {
-    type: 'button', class: 'mx-mute', 'aria-pressed': 'false',
+    type: 'button', class: 'mx-mute mute', 'aria-pressed': 'false',
     onclick: () => mixer.act(() => ctx.obs.call('SetInputMute', { inputName: s.name, inputMuted: !s.muted }), tr('Mute')),
-  });
+  }, s.muteIcon, s.muteLabel);
   s.gear = h('button', {
     type: 'button', class: 'mx-gear', 'aria-haspopup': 'menu',
     onclick: () => mixer.menuFor(s, s.gear),
-  }, h('span', { 'aria-hidden': 'true' }, '⚙'));
+  }, ctx.ui.icon('settings', { size: 18 }));
   s.fader = null;
-  s.el = h('li', { class: 'mx-strip', 'data-input': name });
+  s.el = h('li', { class: 'strip mx-strip', 'data-input': name });
   s.el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     mixer.menuFor(s, s.gear);
@@ -368,7 +275,8 @@ function createStrip(mixer, name, vol, muted) {
   s.setMuted = (m) => {
     s.muted = !!m;
     s.mute.setAttribute('aria-pressed', String(s.muted));
-    s.mute.textContent = s.muted ? tr('Muted') : tr('Mute');
+    s.muteLabel.textContent = s.muted ? tr('Muted') : tr('Mute');
+    s.muteIcon.replaceChildren(ctx.ui.icon(s.muted ? 'volume-off' : 'volume', { size: 18 }));
     s.mute.setAttribute('aria-label', `${s.muted ? tr('Unmute') : tr('Mute')} ${s.name}`);
     s.el.classList.toggle('is-muted', s.muted);
     s.dirty = true;
@@ -541,7 +449,6 @@ let current = null;
 
 function mount(el, ctx) {
   if (current) current.destroy();
-  loadCss();
   const tr = translator(ctx);
   const obs = ctx.obs;
   const mixer = {
@@ -587,7 +494,7 @@ function mount(el, ctx) {
   const bar = h('div', { class: 'mx-bar' },
     h('div', { class: 'mx-seggroup', role: 'group', 'aria-label': tr('Layout') }, layoutBtns),
     hiddenBtn, unhideBtn, advBtn);
-  const root = h('div', { class: 'mx', 'data-layout': mixer.layout }, bar, list, empty, status);
+  const root = h('div', { id: 'mixer', class: 'mixer mx', 'data-layout': mixer.layout }, bar, list, empty, status);
   el.replaceChildren(root);
 
   mixer.say = (message, bad = false) => {
@@ -705,24 +612,40 @@ function mount(el, ctx) {
 
   // ---- the gear menu
   function openAdvanced() {
-    import('./advanced-audio.js').then((m) => m.openAdvancedDialog(ctx)).catch((err) => mixer.say(`${tr('Advanced Audio Properties')}: ${err.message}`, true));
+    ctx.open('advanced-audio');
   }
+  const has = (id) => Object.values(registry).some((p) => p && p.id === id);
   mixer.menuFor = (s, anchor) => {
-    const open = ctx.ui && typeof ctx.ui.openPanel === 'function' ? (id) => ctx.ui.openPanel(id, { inputName: s.name }) : null;
+    // Properties and Filters belong to other lanes' panels: offered only once those panels are registered
     const items = [];
-    if (open) items.push({ label: tr('Properties'), onSelect: () => open('properties') });
-    if (open) items.push({ label: tr('Filters'), onSelect: () => open('filters') });
+    if (has('properties')) items.push({ label: tr('Properties'), icon: 'settings', onselect: () => ctx.open('properties') });
+    if (has('filters')) items.push({ label: tr('Filters'), icon: 'filters', onselect: () => ctx.open('filters') });
     items.push(
-      { label: tr('Rename'), onSelect: () => rename(s) },
-      { label: mixer.hidden.has(s.name) ? tr('Unhide') : tr('Hide'), onSelect: () => mixer.setHiddenFor(s.name, !mixer.hidden.has(s.name)) },
-      { label: tr('Advanced Audio Properties'), onSelect: openAdvanced },
+      { label: tr('Rename'), onselect: () => rename(s) },
+      { label: mixer.hidden.has(s.name) ? tr('Unhide') : tr('Hide'), icon: 'eye-off', onselect: () => mixer.setHiddenFor(s.name, !mixer.hidden.has(s.name)) },
+      { label: tr('Advanced Audio Properties'), icon: 'mixer', onselect: openAdvanced },
     );
-    openMenu(anchor, items, `${tr('Settings for')} ${s.name}`);
+    const r = anchor.getBoundingClientRect();
+    ctx.ui.openMenu(items, { x: r.left, y: r.bottom + 4, back: anchor, label: `${tr('Settings for')} ${s.name}` });
   };
-  async function rename(s) {
-    const next = await askText({ title: tr('Rename source'), label: tr('Name'), value: s.name, confirm: tr('Rename') });
-    if (!next || next === s.name) return;
-    await mixer.act(() => obs.call('SetInputName', { inputName: s.name, newInputName: next }), tr('Rename'));
+  function rename(s) {
+    const input = ctx.ui.textInput({ label: tr('Name'), value: s.name });
+    input.setAttribute('data-autofocus', '');
+    const save = async () => {
+      const next = input.value.trim();
+      m.close(true);
+      if (!next || next === s.name) return;
+      await mixer.act(() => obs.call('SetInputName', { inputName: s.name, newInputName: next }), tr('Rename'));
+    };
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), save()));
+    const m = ctx.ui.modal({
+      title: tr('Rename source'), size: 'sm', body: ctx.ui.field({ label: tr('Name'), control: input }),
+      actions: [
+        ctx.ui.button({ label: tr('Cancel'), onclick: () => m.close(false) }),
+        ctx.ui.button({ label: tr('Rename'), variant: 'primary', onclick: save }),
+      ],
+    });
+    input.select();
   }
 
   // ---- loading
@@ -807,7 +730,7 @@ function mount(el, ctx) {
       }
       mixer.wake();
     }),
-    listen(obs, 'ConnectionClosed', () => mixer.say(tr('Connection lost. Meters are paused until CTD OBS Web reconnects.'), true)),
+    listen(obs, '@disconnected', () => mixer.say(tr('Connection lost. Meters are paused until CTD OBS Web reconnects.'), true)),
   ];
   const onDecay = () => (mixer.decay = DECAY[prefs.get('decay', 'medium')] || DECAY.medium);
   window.addEventListener('ctd-audio-prefs', onDecay);
@@ -821,7 +744,6 @@ function mount(el, ctx) {
     clearTimeout(mixer.sayTimer);
     for (const st of mixer.sendTimers.values()) clearTimeout(st.timer);
     resizeObs.disconnect();
-    if (openMenuClose) openMenuClose();
     root.remove();
     if (current === mixer) current = null;
   };
@@ -829,14 +751,18 @@ function mount(el, ctx) {
   readColors();
   setLayout(mixer.layout);
   current = mixer;
-  load();
+  obs.onConnect(load);
   return mixer;
 }
 
 export const panel = {
   id: 'mixer',
   title: 'Audio Mixer',
-  icon: 'volume',
+  shortTitle: 'Mixer',
+  icon: 'mixer',
+  area: 'dock',
+  order: 30,
+  grow: 1.6,
   mount,
   unmount() {
     if (current) current.destroy();

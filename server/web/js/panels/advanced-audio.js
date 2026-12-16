@@ -3,7 +3,7 @@
 // Also exports the Audio part of Settings for W4: mountAudioSettings(el, ctx) / audioSettings.
 
 import {
-  DB_MIN, DB_MAX, fmtDb, parseDb, dbToMul, mulToDb, h, listen, loadCss, prefs, translator, isNoAudio,
+  DB_MIN, DB_MAX, fmtDb, parseDb, dbToMul, mulToDb, h, listen, prefs, translator, isNoAudio,
 } from './mixer.js';
 
 const TRACKS = [1, 2, 3, 4, 5, 6];
@@ -23,7 +23,6 @@ const na = (label) => h('span', { class: 'aa-na', title: label }, 'n/a');
 
 function mount(el, ctx) {
   if (current) current.destroy();
-  loadCss();
   const tr = translator(ctx);
   const obs = ctx.obs;
   const rows = new Map(); // input name -> { el, set… }
@@ -53,7 +52,7 @@ function mount(el, ctx) {
   const table = h('table', { class: 'aa-table' }, h('thead', {}, head), body);
   const empty = h('p', { class: 'mx-empty', hidden: true }, tr('No audio sources yet. Add one in Sources and it appears here.'));
   const note = h('p', { class: 'aa-note' },
-    tr('Monitoring is shown, not changed: a server has no speakers to monitor on.'));
+    tr('No speakers on a server: monitoring is off.'));
   const root = h('div', { class: 'aa', 'data-mono': 'no' }, note, h('div', { class: 'aa-scroll' }, table), empty, status);
   el.replaceChildren(root);
 
@@ -285,44 +284,22 @@ function mount(el, ctx) {
     },
   };
   current = self;
-  load();
+  obs.onConnect(load);
   return self;
 }
 
 export const panel = {
   id: 'advanced-audio',
   title: 'Advanced Audio Properties',
-  icon: 'sliders',
+  shortTitle: 'Audio',
+  icon: 'mixer',
+  area: 'nav',
+  order: 35,
   mount,
   unmount() {
     if (current) current.destroy();
   },
 };
-
-// The table in a modal, for the mixer's "Advanced Audio Properties" menu item.
-export function openAdvancedDialog(ctx) {
-  loadCss();
-  const tr = translator(ctx);
-  const host = h('div', { class: 'aa-host' });
-  const dlg = h('dialog', { class: 'mx-dialog mx-dialog-wide', 'aria-label': tr('Advanced Audio Properties') },
-    h('div', { class: 'mx-dialog-head' },
-      h('h2', { class: 'mx-dialog-title' }, tr('Advanced Audio Properties')),
-      h('button', { type: 'button', class: 'mx-btn', onclick: () => dlg.close() }, tr('Close'))),
-    host);
-  let inst = null;
-  dlg.addEventListener('close', () => {
-    if (inst) inst.destroy();
-    dlg.remove();
-  });
-  document.body.append(dlg);
-  dlg.showModal();
-  // a second instance so the mixer's own panel (if open elsewhere) is left alone
-  const keep = current;
-  current = null;
-  inst = mount(host, ctx);
-  current = keep;
-  return dlg;
-}
 
 // ------------------------------------------------------------------ Audio settings (embedded by W4's Settings)
 
@@ -332,7 +309,6 @@ const CHANNEL_NAMES = { Mono: 'Mono', Stereo: 'Stereo', '2.1': '2.1', '4.0': '4.
 const DECAY_LABEL = { fast: 'Fast (20 dB/s)', medium: 'Medium (11.76 dB/s)', slow: 'Slow (8.57 dB/s)' };
 
 export function mountAudioSettings(el, ctx) {
-  loadCss();
   const tr = translator(ctx);
   const obs = ctx.obs;
   const status = h('p', { class: 'mx-status', role: 'status', 'aria-live': 'polite' });
