@@ -35,7 +35,8 @@ export async function askConfirm(ctx, text, { title = 'Edit the live picture?', 
 
 // css/transform.css, once (no build step: the modules bring their own stylesheet)
 export function ensureStyles() {
-  if (document.querySelector('link[data-ctd-transform]')) return;
+  // the page links css/lanes/w9.css, which imports it; this is for pages without the shell (tests, embeds)
+  if (document.querySelector('link[data-ctd-transform], link[href$="lanes/w9.css"]')) return;
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = new URL('../../css/transform.css', import.meta.url).href;
@@ -60,14 +61,23 @@ export async function getTransform(obs, sceneName, sceneItemId) {
 }
 
 // all items of a scene with their transforms: [{ sceneItemId, sourceName, sceneItemIndex, sceneItemEnabled,
-// sceneItemLocked, transform }]
-export async function loadSceneItems(obs, sceneName) {
-  const r = await obs.call('GetSceneItemList', { sceneName });
+// sceneItemLocked, isGroup, transform, children? }]. A group's children come from GetGroupSceneItemList, with
+// transforms in the group's own space (their sceneName is the group's name, as obs-websocket expects).
+async function itemsOf(obs, sceneName, listRequest) {
+  const r = await obs.call(listRequest, { sceneName });
   const items = r.sceneItems || [];
   const transforms = await Promise.all(
     items.map((i) => (i.sceneItemTransform ? normalise(i.sceneItemTransform) : getTransform(obs, sceneName, i.sceneItemId).catch(() => null))),
   );
   return items.map((i, n) => ({ ...i, transform: transforms[n] }));
+}
+
+export async function loadSceneItems(obs, sceneName) {
+  const items = await itemsOf(obs, sceneName, 'GetSceneItemList');
+  await Promise.all(items.filter((i) => i.isGroup).map(async (grp) => {
+    grp.children = await itemsOf(obs, grp.sourceName, 'GetGroupSceneItemList').catch(() => []);
+  }));
+  return items;
 }
 
 // ------------------------------------------------------------ throttled writes
