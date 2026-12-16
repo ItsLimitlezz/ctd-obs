@@ -172,10 +172,8 @@ async function contrastFailures(page) {
   });
 }
 
-// A contrast miss in the shared design system (W0's tokens), reported to W0 on 2026-12-16: white on the brand
-// gradient's start (--brand-from #0b8fb0) is 3.77:1 on every .btn-primary. It's app-wide, so it's fixed there, not
-// overridden here; this check lists it as a warning until then, and any other miss in the CTD panels fails.
-const UPSTREAM = [/^primary btn-label "/];
+// The CTD panels use no white-on-gradient text (W8 A-2), so every contrast miss fails.
+const UPSTREAM = [];
 function contrastCheck(low, what) {
   const upstream = low.filter((l) => UPSTREAM.some((re) => re.test(l)));
   const ours = low.filter((l) => !upstream.includes(l));
@@ -257,7 +255,7 @@ async function standalone(browser) {
   await openNav(page, 'feeds');
   check(await until(async () => (await page.$$('#feeds li[data-feed]')).length === 2), 'feeds: CTD sources listed');
   const camA = await text(page, '#feeds li[data-feed="CTD cam A"]');
-  check(camA.includes('Live') && camA.includes('1920×1080') && camA.includes('TC 10:00:00:00'), 'feeds: state, picture and timecode');
+  check(camA.includes('Receiving') && camA.includes('1920×1080') && camA.includes('TC 10:00:00:00'), 'feeds: state, picture and timecode');
   const camB = await pill(page, '#feeds li[data-feed="CTD cam B"] .pill');
   check(camB.word === 'No signal' && camB.icon && camB.kind === 'pill-error', 'feeds: no signal, colour + icon + word');
   await page.click('#feeds li[data-feed="CTD cam B"] button');
@@ -289,6 +287,7 @@ async function standalone(browser) {
   // ---- vertical
   await openNav(page, 'vertical');
   check(await until(async () => ((await page.getAttribute('#vertical-img', 'src')) || '').startsWith('data:image')), 'vertical: picture');
+  check(await page.isHidden('#vertical-waiting') && await page.isVisible('#vertical-img'), 'vertical: "No picture yet" gives way to the picture');
   check(asked('GetSourceScreenshot').some((c) => c.requestData.sourceUuid === 'vuuid-0'), 'vertical: picture by UUID, not name');
   check((await text(page, '#vertical-name')) === 'Vertical Cam', 'vertical: shows the vertical program scene');
   check((await text(page, '#vertical-help')).includes('follows the landscape scene'), 'vertical: one line of help says it follows landscape');
@@ -296,6 +295,7 @@ async function standalone(browser) {
   check(await until(async () => (await page.getAttribute('#vertical-state', 'data-state')) === 'stopped'), 'vertical: off air');
   fake.setVerticalStream('live');
   check(await until(async () => (await pill(page, '#vertical-state')).word === 'On air', 1500), 'vertical: on air from OutputStateChanged');
+  check((await pill(page, '#vertical-state')).kind === 'pill-live', 'vertical: On air uses the shared LIVE pill (not success green)');
   check((await page.$('#vertical-encoder')) === null, 'vertical: no Encoder settings button until the properties form exists (never a broken control)');
   check(!fake.calls.some((c) => /switch|SetCurrentProgramScene/i.test(c.requestData.requestType || '') && c.requestData.requestData?.canvas === 'vertical'), 'vertical: no vertical switching');
   await page.screenshot({ path: join(testDir, 'out-w10-vertical.png') }).catch(() => {});

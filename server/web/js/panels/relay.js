@@ -93,7 +93,7 @@ export const panel = {
       } },
       ui.field({ label: t('CTD Relay address'), control: input,
         hint: t('The address you open CTD Relay at, like relay.example.com or relay.example.com:30080. Pairing gives you a code to approve in CTD Relay.') }),
-      h('div', { class: 'row' }, ui.button({ id: 'relay-pair', type: 'submit', variant: 'primary', icon: 'link',
+      h('div', { class: 'row' }, ui.button({ id: 'relay-pair', type: 'submit', class: 'ctd-cta', icon: 'link',
         label: status.link === 'error' ? t('Try again') : t('Pair') })));
     }
 
@@ -104,7 +104,7 @@ export const panel = {
         h('p', { class: 'ctd-step' }, t('Approve this code in CTD Relay:')),
         h('output', { class: 'code ctd-code', id: 'relay-code', 'data-private': 'true', 'aria-label': t('Pairing code') }, s.pairingCode || '…'),
         s.approveUrl && /^https?:\/\//i.test(s.approveUrl)
-          ? h('a', { class: 'btn btn-primary ctd-approve', id: 'relay-approve', href: s.approveUrl, target: '_blank', rel: 'noopener noreferrer' },
+          ? h('a', { class: 'btn ctd-cta ctd-approve', id: 'relay-approve', href: s.approveUrl, target: '_blank', rel: 'noopener noreferrer' },
             ui.icon('link'), h('span', { class: 'btn-label' }, t('Open CTD Relay to approve')))
           : null,
         h('p', { class: 'note dim' }, repairing

@@ -67,6 +67,25 @@
   min-height: var(--touch);
 }
 
+/* The panels' main action (Pair, Open CTD Relay to approve, Sync all): void text on the cyan accent, 13:1 (W8 A-2).
+   White on the OBS gradient's cyan end is under AA, so the gradient isn't used behind text here. */
+.ctd-panel .btn.ctd-cta {
+  --btn-bg: var(--accent);
+  --btn-fg: var(--accent-fg);
+  --btn-border: transparent;
+  font-weight: var(--weight-bold);
+}
+.ctd-panel .btn.ctd-cta:hover {
+  box-shadow: var(--glow-accent);
+}
+
+/* Vertical: until the first picture */
+.ctd-screen-empty {
+  margin: auto;
+  padding: var(--space-4);
+  text-align: center;
+}
+
 /* CTD Relay */
 .ctd-step {
   margin: 0;
