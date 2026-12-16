@@ -5,6 +5,24 @@ Lane W8 (UX and brand quality), 2026-12-16. For the CTO, Lucia (merges ctd-obs) 
 Juan's bar: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of obs too.
 Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (merged, #64).
 
+## Update, 07:10 UTC
+
+**Merged since 06:35:** W2 Filters (#69), W6 Properties (#72), W9 live chip (#81) and groups (#85), W10 Outputs to Relay (#84), W4 lane move (#82), W0 Esc/danger alias (#83). All of them had W8 OK.
+
+**Gallery round 3** is on `report/ui-gallery-2026-12-16`: 33 screens and 56 images, including the Filters window with live preview and the properties form.
+
+| Open PR | Lane | W8 |
+|---|---|---|
+| #74 | W1 Scenes/Sources | **OK** at f6665e9: one transform editor (W9's), 0 serious, drill-down menus on phone. Should-fix: names truncate in the 1440 Sources dock; the PROGRAM and PREVIEW pills stack. |
+| #66 | W7 Controls/Transitions/Stats/Logs | **Blocked**: edits shared files (components, overlay, topbar, obs-state, fake-obs, run.mjs) and W4's fake. Studio Mode: Program 60px below Preview, Controls dock clipped at the top, duplicate Stream/Record/Studio Mode controls. |
+| #67 | W3 Audio | **Blocked**: red test `audio: section loads` (Settings › Audio ownership with W4); shared files. No new push since 06:38. |
+
+**Brand decisions settled:** Preview stays **green** (Lucia, per Juan's brief and the tally convention). The colour set is green Preview/OK, magenta on air, red REC/danger, cyan focus/selection. The shell's primary button (white on `#087a96 → #c2008c`) passes AA at ≥ 4.96:1.
+
+**One nit to raise with W0:** the shell's `btn-danger` is now a filled red button (the Filters window's Remove). Checklist U-5 asks for destructive actions as danger-coloured text or outline, never a filled red button next to a primary. This is low priority.
+
+**Verdict for Juan:** close. W1 is approved, so what remains is W7 and W3, plus the frontend-hook parity rows (scene reorder, transitions add/remove/rename, collection rename/remove), remux and the bandwidth test.
+
 ## Update, 06:35 UTC (supersedes the 05:50 status below where they differ)
 
 **Verdict: still "not yet", but much closer.** On brand is now **yes** for everything merged:
