@@ -11,6 +11,22 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
+// an obs-websocket SceneItemTransform; width/height are the scaled, cropped size, like OBS reports
+const WRITABLE_TRANSFORM = [
+  'positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
+  'boundsWidth', 'boundsHeight', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'cropToBounds',
+];
+export function makeTransform(o = {}) {
+  const t = {
+    positionX: 0, positionY: 0, rotation: 0, scaleX: 1, scaleY: 1, alignment: 5, boundsType: 'OBS_BOUNDS_NONE',
+    boundsAlignment: 0, boundsWidth: 1, boundsHeight: 1, cropLeft: 0, cropTop: 0, cropRight: 0, cropBottom: 0,
+    cropToBounds: false, sourceWidth: 1920, sourceHeight: 1080, ...o,
+  };
+  t.width = (t.sourceWidth - t.cropLeft - t.cropRight) * Math.abs(t.scaleX);
+  t.height = (t.sourceHeight - t.cropTop - t.cropBottom) * Math.abs(t.scaleY);
+  return t;
+}
+
 // auth: false is obs-websocket with authentication off (what the page sees through the supervised-mode server)
 export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   const st = {
@@ -21,10 +37,15 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     scenes: ['Camera 1', 'Camera 2', 'Wide <img src=x onerror=window.__xss=1>'],
     items: {
       'Camera 1': [
-        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 },
-        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1 },
+        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
+          sceneItemTransform: makeTransform() },
+        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1,
+          sceneItemTransform: makeTransform({ positionX: 100, positionY: 800, sourceWidth: 800, sourceHeight: 160 }) },
       ],
-      'Camera 2': [{ sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 }],
+      'Camera 2': [
+        { sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0,
+          sceneItemTransform: makeTransform() },
+      ],
     },
     inputs: [
       { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
@@ -43,6 +64,8 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       profileId: '', profileLocked: false, eventsLive: false, profiles: [],
       managed: false, // Relay Pro Max: Relay Pro manages the link; changing requests are refused
     },
+    canvas: { width: 1920, height: 1080 },
+    transformSets: 0,
     sync: { pending: true, nudgeMs: 0 },
     // fake values only: no real addresses, codes or tokens
     feeds: [
@@ -72,6 +95,11 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
+  const sceneItem = (d) => {
+    const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
+    if (!item) throw [600, 'No scene item'];
+    return item;
+  };
 
   const relayChanged = () => {}; // the plugin sends no relay event: the page polls GetRelayStatus (#76)
   const MANAGED = { ok: false, error: 'managed by Relay Pro' };
@@ -150,6 +178,15 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     GetVersion: () => ({ obsVersion: '33.0.1', obsWebSocketVersion: '5.5.4', rpcVersion: 1 }),
     GetStats: () => ({ cpuUsage: 12.5, memoryUsage: 812, activeFps: 30, renderSkippedFrames: 0, outputSkippedFrames: 0 }),
     GetStudioModeEnabled: () => ({ studioModeEnabled: st.studio }),
+    GetVideoSettings: () => ({
+      baseWidth: st.canvas.width, baseHeight: st.canvas.height, outputWidth: st.canvas.width, outputHeight: st.canvas.height,
+      fpsNumerator: 30, fpsDenominator: 1,
+    }),
+    GetCurrentProgramScene: () => ({ currentProgramSceneName: st.program, sceneName: st.program }),
+    GetCurrentPreviewScene: () => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
+      return { currentPreviewSceneName: st.preview, sceneName: st.preview };
+    },
     SetStudioModeEnabled: (d) => {
       st.studio = d.studioModeEnabled;
       st.preview = st.program;
@@ -173,12 +210,29 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       emit('CurrentProgramSceneChanged', { sceneName: st.program });
       emit('CurrentPreviewSceneChanged', { sceneName: st.preview });
     },
-    GetSceneItemList: (d) => ({ sceneItems: st.items[d.sceneName] || [] }),
+    GetSceneItemList: (d) => ({
+      sceneItems: (st.items[d.sceneName] || []).map((i) => ({ ...i, sceneItemTransform: { ...i.sceneItemTransform } })),
+    }),
     SetSceneItemEnabled: (d) => {
       const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
       if (!item) throw [600, 'No scene item'];
       item.sceneItemEnabled = d.sceneItemEnabled;
       emit('SceneItemEnableStateChanged', d);
+    },
+    GetSceneItemTransform: (d) => ({ sceneItemTransform: { ...sceneItem(d).sceneItemTransform } }),
+    SetSceneItemTransform: (d) => {
+      const item = sceneItem(d);
+      const t = d.sceneItemTransform || {};
+      for (const k of Object.keys(t)) {
+        if (!WRITABLE_TRANSFORM.includes(k)) throw [400, `${k} is not settable`];
+      }
+      if (t.boundsWidth !== undefined && t.boundsWidth < 1) throw [402, 'boundsWidth below 1'];
+      if (t.boundsHeight !== undefined && t.boundsHeight < 1) throw [402, 'boundsHeight below 1'];
+      item.sceneItemTransform = makeTransform({ ...item.sceneItemTransform, ...t });
+      st.transformSets++;
+      emit('SceneItemTransformChanged', {
+        sceneName: d.sceneName, sceneItemId: d.sceneItemId, sceneItemTransform: { ...item.sceneItemTransform },
+      });
     },
     SetSceneItemLocked: (d) => {
       const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
