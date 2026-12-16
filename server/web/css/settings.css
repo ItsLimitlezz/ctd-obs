@@ -1,0 +1,190 @@
+/* Settings window, Profiles, Scene Collections (lane W4). CTD Night Stage; tokens from css/tokens.css, with the
+   brand values as fallbacks until the shell's tokens load. Targets are 44 px; text meets WCAG AA on the void. */
+
+.w4-settings, .w4-named, .w4-dialog {
+  /* the shell's shared tokens only (css/tokens.css, docs/ctd/web-ui.md); no raw colours or font names here */
+  --w4-bg: var(--bg);
+  --w4-panel: var(--bg-elev);
+  --w4-panel-2: var(--bg-elev-2);
+  --w4-hover: var(--bg-hover);
+  --w4-line: var(--border-strong);
+  --w4-control: var(--border-control);
+  --w4-text: var(--text);
+  --w4-dim: var(--text-muted);
+  --w4-cyan: var(--accent);
+  --w4-cyan-fg: var(--accent-fg);
+  --w4-cyan-soft: var(--accent-soft);
+  --w4-live: var(--danger);
+  --w4-warn: var(--warn);
+  --w4-grad: var(--brand-gradient);
+  --w4-radius: var(--radius);
+  --w4-target: var(--touch);
+  --w4-display: var(--font-display);
+  --w4-body: var(--font-body);
+  --w4-num: var(--font-num);
+  --w4-scrim: color-mix(in srgb, var(--bg) 78%, transparent);
+  color: var(--w4-text);
+  font-family: var(--w4-body);
+}
+
+/* ------------------------------------------------------------ shared controls */
+
+.w4-settings [hidden], .w4-named [hidden], .w4-dialog [hidden] { display: none !important; }
+
+.w4-btn {
+  min-height: var(--w4-target); min-width: var(--w4-target); padding: 0 16px; border-radius: var(--w4-radius);
+  border: 1px solid var(--w4-control); background: var(--w4-panel-2); color: var(--w4-text); font: inherit; font-weight: 600;
+  cursor: pointer;
+}
+.w4-btn:hover:not(:disabled) { border-color: var(--w4-cyan); }
+.w4-btn:focus-visible, .w4-input:focus-visible, .w4-check:focus-visible, .w4-nav-item:focus-visible {
+  outline: 2px solid var(--w4-cyan); outline-offset: 2px;
+}
+.w4-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.w4-btn.primary { background: var(--w4-cyan); border-color: var(--w4-cyan); color: var(--w4-cyan-fg); }
+.w4-btn.ghost { background: transparent; }
+.w4-btn.danger { color: var(--w4-live); border-color: var(--w4-live); background: transparent; }
+
+.w4-input {
+  min-height: var(--w4-target); width: 100%; min-width: 0; padding: 0 12px; border-radius: var(--w4-radius);
+  border: 1px solid var(--w4-control); background: var(--w4-bg); color: var(--w4-text); font: inherit;
+}
+.w4-input[aria-invalid='true'] { border-color: var(--w4-live); }
+.w4-input:disabled { color: var(--w4-dim); cursor: not-allowed; }
+.w4-num { max-width: 12em; font-family: var(--w4-num); font-variant-numeric: tabular-nums; }
+.w4-check { width: 22px; height: 22px; accent-color: var(--w4-cyan); margin: 0; flex: none; }
+
+.w4-field { display: grid; gap: 6px; padding: 10px 0; }
+.w4-field.changed > .w4-label::after, .w4-field-check.changed .w4-checkrow span::after {
+  content: ' •'; color: var(--w4-cyan);
+}
+.w4-label { font-weight: 600; font-size: 14px; }
+.w4-control { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.w4-control > .w4-input { flex: 1 1 auto; }
+.w4-control > .w4-presets { flex: 0 1 11em; }
+.w4-unit { color: var(--w4-dim); font-size: 13px; white-space: nowrap; }
+.w4-checkrow { display: flex; gap: 12px; align-items: center; min-height: var(--w4-target); cursor: pointer; font-weight: 600; }
+.w4-help { margin: 0; color: var(--w4-dim); font-size: 13px; line-height: 1.45; max-width: 62ch; }
+.w4-error { margin: 0; color: var(--w4-live); font-size: 13px; }
+.w4-error:empty { display: none; }
+.w4-readonly { margin: 0; padding: 10px 12px; border-radius: var(--w4-radius); background: var(--w4-panel-2); }
+.w4-eye { flex: none; white-space: nowrap; touch-action: none; user-select: none; -webkit-user-select: none; }
+.w4-eye[aria-pressed='true'] { border-color: var(--w4-cyan); color: var(--w4-cyan); }
+.w4-tracks { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.w4-tracks .w4-field { padding: 0; }
+
+.w4-group { border: 1px solid var(--w4-line); border-radius: var(--w4-radius); margin: 14px 0 0; padding: 4px 16px 10px; min-width: 0; }
+.w4-group > legend {
+  padding: 0 8px; font-family: var(--w4-display); font-weight: 700; font-size: 13px; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--w4-cyan);
+}
+.w4-note { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--w4-radius); font-size: 13px; line-height: 1.45; max-width: 70ch; }
+.w4-note.info { background: var(--w4-panel-2); color: var(--w4-dim); border-left: 3px solid var(--w4-cyan); }
+.w4-note.warn { background: var(--w4-panel-2); color: var(--w4-text); border-left: 3px solid var(--w4-warn); }
+.w4-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.w4-title { margin: 0; font-family: var(--w4-display); font-weight: 700; font-size: 20px; letter-spacing: 0.02em; }
+.w4-settings kbd { font-family: var(--w4-num); border: 1px solid var(--w4-control); border-radius: var(--w4-radius); padding: 0 6px; }
+
+/* ------------------------------------------------------------ Settings window */
+
+.w4-settings {
+  container: w4settings / inline-size;
+  display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--w4-panel);
+  border: 1px solid var(--w4-line); border-radius: var(--w4-radius); overflow: hidden;
+}
+.w4-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; }
+.w4-nav { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--w4-line); background: var(--w4-bg); overflow: auto; }
+.w4-nav-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--w4-target);
+  padding: 0 14px; border: 1px solid transparent; border-radius: var(--w4-radius); background: transparent;
+  color: var(--w4-text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.w4-nav-item:hover { background: var(--w4-hover); }
+.w4-nav-item { position: relative; }
+.w4-nav-item[aria-selected='true'] { background: var(--w4-panel-2); border-color: var(--w4-line); }
+.w4-nav-item[aria-selected='true']::before {
+  content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px; background: var(--w4-grad);
+  border-radius: var(--w4-radius) 0 0 var(--w4-radius);
+}
+.w4-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; flex: none; }
+.w4-nav-item.dirty .w4-dot { background: var(--w4-cyan); }
+.w4-detail { min-width: 0; overflow: auto; padding: 16px 24px 24px; }
+.w4-detail-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.w4-back { display: none; }
+.w4-banner { margin: 6px 0 4px; }
+.w4-pane:focus { outline: none; }
+.w4-section-body { max-width: 760px; }
+.w4-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 16px; border-top: 1px solid var(--w4-line); background: var(--w4-bg); flex: none;
+}
+.w4-action-buttons { display: flex; gap: 8px; margin-left: auto; }
+.w4-status { margin: 0; color: var(--w4-dim); font-size: 13px; }
+.w4-status.dirty { color: var(--w4-cyan); }
+.w4-status.bad { color: var(--w4-live); }
+
+/* narrow (a phone, or a narrow drawer): a list of sections, then one section with a back button */
+@container w4settings (max-width: 720px) {
+  .w4-body { grid-template-columns: 1fr; }
+  .w4-nav { border-right: 0; padding: 8px; }
+  .w4-settings[data-view='detail'] .w4-nav { display: none; }
+  .w4-settings[data-view='list'] .w4-detail { display: none; }
+  .w4-nav-item { min-height: 52px; font-size: 16px; }
+  .w4-nav-item::after { content: '›'; color: var(--w4-dim); font-size: 20px; }
+  .w4-detail { padding: 12px 16px 20px; }
+  .w4-back { display: inline-flex; align-items: center; padding: 0 10px; }
+  .w4-group { padding: 2px 12px 8px; }
+  .w4-control:has(.w4-presets) { flex-wrap: wrap; }
+  .w4-control > .w4-presets { flex: 1 1 100%; }
+  .w4-actions { position: sticky; bottom: 0; }
+  .w4-action-buttons { width: 100%; }
+  .w4-action-buttons .w4-btn { flex: 1; }
+  .w4-input { font-size: 16px; } /* no zoom on focus in iOS Safari */
+}
+
+/* in the shell's wide drawer (drawerSize: 'wide'), Settings fills it */
+#drawer-settings .w4-settings { height: 100%; }
+
+/* ------------------------------------------------------------ Profiles, Scene Collections */
+
+.w4-named { background: var(--w4-panel); border: 1px solid var(--w4-line); border-radius: var(--w4-radius); padding: 16px; }
+.w4-named-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.w4-namelist { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.w4-nameitem {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; min-height: 56px;
+  border: 1px solid var(--w4-line); border-radius: var(--w4-radius); background: var(--w4-bg);
+}
+.w4-nameitem.current { border-color: var(--w4-cyan); box-shadow: inset 3px 0 0 var(--w4-cyan); }
+.w4-name { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.w4-badge {
+  font-family: var(--w4-display); font-weight: 700; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: var(--w4-radius); background: var(--w4-cyan-soft); color: var(--w4-cyan); border: 1px solid var(--w4-cyan);
+}
+.w4-name-actions { margin-left: auto; }
+.w4-gaps:empty { display: none; }
+.w4-gaps { margin-top: 12px; }
+
+@media (max-width: 720px) {
+  .w4-name-actions { width: 100%; margin-left: 0; }
+  .w4-name-actions .w4-btn { flex: 1 1 auto; padding: 0 10px; }
+}
+
+/* ------------------------------------------------------------ dialogs */
+
+.w4-dialog {
+  max-width: min(460px, calc(100vw - 32px)); width: 100%; padding: 20px; border-radius: var(--w4-radius);
+  border: 1px solid var(--w4-line); background: var(--w4-panel); color: var(--w4-text);
+}
+.w4-dialog::backdrop { background: var(--w4-scrim); }
+.w4-dialog h2 { margin: 0 0 8px; font-family: var(--w4-display); font-weight: 700; font-size: 18px; overflow-wrap: anywhere; }
+.w4-dialog p { color: var(--w4-dim); line-height: 1.45; }
+.w4-dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .w4-btn, .w4-nav-item { transition: border-color 0.12s, background-color 0.12s; }
+}
+
+/* the shell's Show/Hide key button, full touch size inside Settings */
+.w4-settings .input-secret { display: flex; flex: 1 1 auto; gap: var(--space-2); min-width: 0; }
+.w4-settings .input-secret .input { flex: 1 1 auto; min-width: 0; }
+.w4-settings .input-secret .btn { min-height: var(--touch); flex: none; }

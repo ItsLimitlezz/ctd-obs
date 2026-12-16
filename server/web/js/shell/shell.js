@@ -67,6 +67,20 @@ export function mountShell({ panels, obs, store }) {
     more.append(h('button', { type: 'button', class: 'more-item', 'data-nav': p.id, onclick: () => open(p.id) },
       ui.icon(p.icon), h('span', {}, t(p.title)), h('span', { class: 'spacer' }), ui.icon('chevron-right', { size: 16 })));
   }
+  // panel.when(store) → false hides its rail and More entries (re-checked when supervised/connection change)
+  const syncWhen = () => {
+    for (const p of navPanels) {
+      if (!p.when) continue;
+      let show = true;
+      try {
+        show = p.when(store) !== false;
+      } catch {
+        show = false;
+      }
+      for (const el of document.querySelectorAll(`[data-nav="${p.id}"]`)) el.hidden = !show;
+    }
+  };
+  for (const k of ['supervised', 'connection', 'signedIn']) store.on(k, syncWhen);
   rail.append(h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'rail-item', 'data-tip': t('Keyboard shortcuts (?)'),
     'aria-label': t('Keyboard shortcuts'), onclick: showHelp }, ui.icon('help'), h('span', { class: 'rail-label' }, t('Help'))));
 
@@ -87,17 +101,20 @@ export function mountShell({ panels, obs, store }) {
   }
   setView('scenes');
 
-  function open(id) {
+  async function open(id) {
     const p = byId.get(id);
     if (!p) return;
     const area = p.area || 'dock';
     if (area === 'nav') {
-      if (openDrawer) openDrawer.close();
+      if (openDrawer && !(await openDrawer.request())) return; // the open panel wants to stay (unapplied changes)
       for (const b of rail.querySelectorAll('[data-nav]')) b.classList.toggle('active', b.dataset.nav === id);
       let unmount = null;
       const d = ui.drawer({
         id: `drawer-${p.id}`,
+        size: p.drawerSize,
         title: t(p.title),
+        // panel.beforeLeave(): resolve false to keep the drawer open (e.g. Settings with unapplied changes)
+        beforeClose: () => (p.beforeLeave ? p.beforeLeave() : true),
         mount: (el) => {
           el.dataset.panel = p.id;
           unmount = mountPanel(p, el);

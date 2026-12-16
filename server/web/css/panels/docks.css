@@ -2,7 +2,11 @@
 
 /* scenes */
 #scenes .list-row.program {
-  border-color: var(--color-live);
+  border-color: var(--border-control);
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program {
+  border-color: var(--on-air);
   background: var(--color-live-soft);
 }
 #scenes .list-row.preview {
@@ -10,6 +14,9 @@
   background: var(--color-preview-soft);
 }
 #scenes .list-row.program.preview {
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program.preview {
   background: var(--color-live-soft);
 }
 
@@ -68,15 +75,15 @@
   min-width: 92px;
 }
 .strip .mute.on {
-  --btn-bg: var(--color-live-soft);
-  --btn-border: var(--color-live);
-  color: var(--color-live);
+  --btn-bg: var(--danger-soft);
+  --btn-border: var(--danger);
+  color: var(--danger);
 }
 .strip.muted .meter {
   opacity: 0.4;
 }
 .strip.muted {
-  border-color: var(--color-live-soft);
+  border-color: var(--danger-soft);
 }
 
 /* transitions + controls */

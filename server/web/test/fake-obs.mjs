@@ -3,6 +3,26 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Plugins: every test/fake/*.mjs is loaded, so each lane keeps its mock requests in its own file (no shared edits).
+// A plugin's default export is a function (api) → { state?, requests?, vendor?, helpers? }, or that object itself.
+//   api = { state, emit(eventType, data), vendorEvent(eventType, data), calls }
+//   state:    defaults merged into the shared state (keys already there are kept)
+//   requests: { RequestType: (requestData, api, next) => responseData }   (throw [code, comment] to fail)
+//   vendor:   { CtdVendorRequest: (requestData, api, next) => responseData }
+//   next(requestData) is the handler this one replaced: call it for objects the plugin doesn't own.
+//   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
+//   capabilities: { requests: ['CtdRequest', …], hooks: { name: true | () => bool } }: added to the CTD plugin's
+//             GetCapabilities answer (state.capabilities), so any lane can announce its vendor requests and hooks
+const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
+const plugins = [];
+for (const file of readdirSync(fakeDir).filter((f) => f.endsWith('.mjs')).sort()) {
+  const mod = await import(pathToFileURL(join(fakeDir, file)).href);
+  plugins.push({ name: file.replace(/\.mjs$/, ''), make: mod.default });
+}
 
 // a 2×2 grey JPEG
 const JPEG =
@@ -10,7 +30,8 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
-export function createFakeObs({ password = 'test-pass' } = {}) {
+// auth: false is obs-websocket with authentication off (what the page sees through the supervised-mode server)
+export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   const st = {
     studio: false,
     program: 'Camera 1',
@@ -19,10 +40,12 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     scenes: ['Camera 1', 'Camera 2', 'Wide <img src=x onerror=window.__xss=1>'],
     items: {
       'Camera 1': [
-        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 },
-        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1 },
+        { sceneItemId: 1, sourceName: 'CTD cam A', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0, },
+        { sceneItemId: 2, sourceName: 'Lower third', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 1, },
       ],
-      'Camera 2': [{ sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0 }],
+      'Camera 2': [
+        { sceneItemId: 1, sourceName: 'CTD cam B', sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 0, },
+      ],
     },
     inputs: [
       { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
@@ -229,21 +252,46 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       st.service = { type: d.streamServiceType, settings: d.streamServiceSettings };
     },
     CallVendorRequest: (d) => {
-      if (d.vendorName !== 'ctd' || !vendor[d.requestType]) throw [100, 'No such vendor request'];
-      return { vendorName: 'ctd', requestType: d.requestType, responseData: vendor[d.requestType](d.requestData || {}) };
+      const fn = vendor[d.requestType];
+      if (d.vendorName !== 'ctd' || !fn) throw [100, 'No such vendor request'];
+      return { vendorName: 'ctd', requestType: d.requestType, responseData: fn(d.requestData || {}) };
     },
   };
+
+  // plugins (test/fake/*.mjs)
+  const api = { state: st, emit, vendorEvent, calls };
+  st.capabilities = { requests: [], hooks: {} }; // plugin contributions to GetCapabilities
+  const loaded = {};
+  for (const { name, make } of plugins) {
+    const p = (typeof make === 'function' ? make(api) : make) || {};
+    for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
+    for (const [type, fn] of Object.entries(p.requests || {})) {
+      if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
+      // next: the handler this one replaces (a plugin can answer for its own objects only), or OBS's own refusal
+      const next = handlers[type] || (() => { throw [204, 'Unknown request type']; });
+      handlers[type] = (d) => fn(d, api, next);
+    }
+    for (const [type, fn] of Object.entries(p.vendor || {})) {
+      const next = vendor[type] || (() => { throw [100, 'No such vendor request']; });
+      vendor[type] = (d) => fn(d, api, next);
+    }
+    if (p.capabilities) {
+      st.capabilities.requests.push(...(p.capabilities.requests || []));
+      Object.assign(st.capabilities.hooks, p.capabilities.hooks || {});
+    }
+    loaded[name] = p.helpers || {};
+  }
 
   wss.on('connection', (ws) => {
     const salt = randomBytes(16).toString('base64');
     const challenge = randomBytes(16).toString('base64');
     let identified = false;
-    ws.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.5.4', rpcVersion: 1, authentication: { challenge, salt } } }));
+    ws.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.5.4', rpcVersion: 1, ...(auth ? { authentication: { challenge, salt } } : {}) } }));
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.op === 1) {
         const expected = b64sha(b64sha(password + salt) + challenge);
-        if (msg.d.authentication !== expected) return ws.close(4009, 'Authentication failed.');
+        if (auth && msg.d.authentication !== expected) return ws.close(4009, 'Authentication failed.');
         identified = true;
         clients.add(ws);
         ws.send(JSON.stringify({ op: 2, d: { negotiatedRpcVersion: 1 } }));
@@ -279,6 +327,7 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   });
 
   return {
+    plugins: loaded,
     state: st,
     calls,
     batches,

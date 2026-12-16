@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 
 const KIND_ICON = {
   live: 'live', rec: 'rec', paused: 'pause', preview: 'eye', program: 'program', ok: 'check', warn: 'warn',
-  error: 'error', idle: 'minus', info: 'info',
+  error: 'error', idle: 'minus', info: 'info', unknown: 'help',
 };
 
 export function statusPill(kind, text, attrs = {}) {

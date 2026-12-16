@@ -40,6 +40,9 @@ jobs:
       - name: Page tests (Playwright, fake obs-websocket, supervised through a signing proxy) 🧪
         run: cd server/web/test && node run.mjs
 
+      - name: CTD panels (W10) tests (CTD Relay + Outputs to Relay, Feeds and sync, Vertical) 🧪
+        run: cd server/web/test && node w10.mjs
+
       - name: Keep the screenshots 📸
         if: always()
         uses: actions/upload-artifact@v4

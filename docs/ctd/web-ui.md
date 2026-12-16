@@ -47,13 +47,26 @@ CSP violation.
      grow: 1,                // dock only: its starting share of the dock row
      mount(el, { obs, store, ui, t, open }) { /* build into el */ },
      unmount() {},           // optional; ctx subscriptions are cleaned up for you
+     beforeLeave() {},       // nav only, optional: resolve false to keep the drawer open (unapplied changes)
+     drawerSize: 'wide',     // nav only, optional: a wide drawer (min(1040px, 100vw)), e.g. Settings
+     when(store) {},         // nav only, optional: false hides the panel's rail/More entry (re-checked on
+                             // supervised/connection changes), e.g. store => store.get('supervised')
    };
    ```
 
-2. Add one line to `js/panels/index.js`: `export { panel as filters } from './filters.js';`
-3. Put its styles in `css/panels/<id>.css`, using tokens only, and link that file in `index.html`.
-4. Add tests to `test/run.mjs` against `test/fake-obs.mjs` (extend the fake with the requests you use), covering both
-   desktop (1440×900) and phone (390×844).
+2. **Register it in your lane's own file**, `js/panels/lanes/w<N>.js`, with one line:
+   `export { panel as filters } from '../filters.js';`. Never edit `js/panels/index.js`, which just collects the lane files.
+3. **Styles** go in `css/lanes/w<N>.css`, which is already linked in `index.html`. Write the rules there, or
+   `@import url('../panels/<id>.css');` from it. Tokens only. Don't add `<link>` tags to `index.html`.
+4. **New `ctx.ui` helpers** go in `js/ui/lanes/w<N>.js` (`export { thing } from '../thing.js';`); `js/ui/index.js` re-exports
+   every lane file.
+5. **Mock requests** go in your own `test/fake/w<N>-<topic>.mjs`, which is auto-loaded (see `test/fake/README.md`). Don't edit
+   `fake-obs.mjs`.
+6. **Tests** go in your own `test/suites/w<N>-<topic>.mjs`, which is auto-run with a fresh signed-in page (see
+   `test/suites/README.md`). Don't edit `run.mjs`. Cover desktop (1440×900) and `phone()` (390×844).
+
+**Rule: a lane edits only its own files plus its lane files. Shared files (`index.html`, `app.js`, `js/panels/index.js`,
+`js/ui/index.js`, `fake-obs.mjs`, `run.mjs`, tokens and components) change only through W0.** If you need a shared change, ask W0.
 
 ### Areas
 
@@ -140,8 +153,8 @@ Pro Max (W8's `docs/ctd/web-ui-review.md` Part 3), so `/obs/` inside Relay looks
 | lines | `--border` (decorative only) · `--border-strong` · `--border-control` (input and button outlines, ≥ 3:1) |
 | text | `--text` (ink) · `--text-muted` · `--text-faint` (the floor for any text) |
 | accents | `--accent` (cyan: focus, selection) · `--accent-fg` (void: text on any bright fill) · `--accent-soft` · `--magenta` |
-| status | `--success` (PREVIEW, OK) · `--warn` · `--danger` (PROGRAM, destructive) · `--rec` (LIVE and REC fills) |
-| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: primary actions, the "OBS" in the wordmark) |
+| status | `--on-air` (= `--magenta`: LIVE, PROGRAM) · `--rec` (REC: red) · `--success` (PREVIEW, OK) · `--warn` · `--danger`, `--danger-soft` (destructive, errors, muted) |
+| brand | `--brand-from` · `--brand-to` · `--brand-gradient` (OBS #0B8FB0 → #C2008C: the "OBS" in the wordmark, accents) · `--brand-gradient-strong` (button fills under white text: the start darkened to #087a96 for AA) |
 | type | `--font-display` (Chakra Petch, bundled) · `--font-body` · `--font-num` (numbers, timecode and stats only) |
 | shape | `--radius`, `--radius-2`, `--radius-3`, `--radius-pill` · space `--space-1…8` (4 px steps) · `--touch` (44 px) |
 | depth | `--shadow-1…3` · `--glow-accent` · `--glow-live` · `--focus-ring` |
@@ -158,9 +171,12 @@ new code.
   - the skewed **cyan / ink / magenta** stripe, drawn once at the top right of the page.
 - **Text on bright fills** (red, green, cyan) is `--accent-fg` (void). Ink on red is only 3.4:1.
 - **Status** is always shown three ways, as colour + icon + word (`ui.statusPill`):
-  - LIVE: solid red, with a pulsing icon.
-  - PROGRAM: red outline on void.
-  - REC: red.
+  - LIVE: solid **magenta** with void text and a pulsing icon. On air is magenta (hub CONVENTIONS: "live scene in magenta"; Lucia, 2026-12-16).
+  - PROGRAM: neutral (ink on void) while not streaming, magenta while on air (the shell sets `body.on-air`;
+    style on-air variants as `.on-air <selector>`). The Program monitor frame and Program scene row follow it.
+  - Connection lost: LIVE/REC turn into dashed "LIVE ?" / "REC ?" pills (`statusPill('unknown', …)`), never a stale count.
+  - REC: red (the OBS mark's record dot).
+  - Errors and destructive actions: `--danger` red, never magenta.
   - PREVIEW: green.
   - Warnings: amber.
 - **Type:**
