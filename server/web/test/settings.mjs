@@ -7,7 +7,15 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { createFakeObs } from './fake-obs.mjs';
+
+let axeSource = null;
+try {
+  axeSource = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+} catch {
+  // axe-core not installed: the accessibility checks are skipped (npm ci installs it)
+}
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
@@ -74,6 +82,16 @@ export async function settingsTests(browser, { check, until, shots }) {
     return page;
   };
   const field = (key) => `[data-key="${key}"]`;
+  // axe-core, WCAG 2.2 AA: no serious or critical violations (W8 A-1)
+  async function axe(page, what) {
+    if (!axeSource) return;
+    if (!(await page.evaluate(() => !!window.axe))) await page.addScriptTag({ content: axeSource });
+    const r = await page.evaluate(() => window.axe.run(document, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    }));
+    const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    check(bad.length === 0, `axe: ${what}${bad.length ? ` (${bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`).join('; ')})` : ''}`);
+  }
 
   try {
     // ------------------------------------------------------------ desktop: sections and Apply/OK/Cancel
@@ -84,6 +102,11 @@ export async function settingsTests(browser, { check, until, shots }) {
     check((await page.textContent('[data-key=theme]')) === 'CTD Night', 'general: the theme is CTD Night');
     check(await page.isDisabled(field('pref-stop')), 'general: "ask before stopping a stream" is always on');
     check(await page.isDisabled('[data-action=apply]'), 'settings: Apply waits for a change');
+    for (const id of ['general', 'stream', 'output', 'audio', 'video', 'hotkeys', 'advanced']) {
+      await page.click(`#w4-tab-${id}`);
+      await until(async () => !(await page.textContent('.w4-pane')).includes('Loading'));
+      await axe(page, `settings › ${id} (desktop)`);
+    }
 
     // Stream: masked key, hold to show
     await page.click('#w4-tab-stream');
@@ -228,6 +251,7 @@ export async function settingsTests(browser, { check, until, shots }) {
     await page.fill(field('video-output'), '1600x900');
     const leaving = page.evaluate(() => window.__panel.beforeLeave());
     check(await until(() => page.isVisible('dialog.w4-dialog')), 'leaving with changes: asks Apply / Discard / Keep editing');
+    await axe(page, 'unsaved-changes dialog');
     await page.click('dialog.w4-dialog [data-value=stay]');
     check((await leaving) === false && (await page.inputValue(field('video-output'))) === '1600x900', 'leaving: Keep editing stays with the changes');
     const leaving2 = page.evaluate(() => window.__panel.beforeLeave());
@@ -267,9 +291,11 @@ export async function settingsTests(browser, { check, until, shots }) {
     check(small === 0, `phone: every control is at least 44 px tall (${small} smaller)`);
     const sideways = await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check(sideways <= 0, `phone: no sideways scrolling (${sideways}px)`);
+    await axe(phone, 'settings › stream (phone)');
     if (shots) await phone.screenshot({ path: join(shots, 'w4-stream-phone.png') });
     await phone.click('.w4-back');
     check(await until(() => phone.isVisible('.w4-nav')), 'phone: back returns to the list');
+    await axe(phone, 'settings list (phone)');
     if (shots) await phone.screenshot({ path: join(shots, 'w4-settings-phone.png') });
     await phone.close();
 
@@ -278,6 +304,8 @@ export async function settingsTests(browser, { check, until, shots }) {
     await open(pp, 'profiles');
     check(await until(async () => (await pp.$$('.w4-nameitem')).length === 2), 'profiles: listed');
     check((await pp.textContent('.w4-nameitem.current .w4-name')) === 'Untitled', 'profiles: the current one is marked');
+    await until(async () => (await pp.$$('[data-action=rename]')).length > 0);
+    await axe(pp, 'profiles (desktop)');
     goLive('record', true);
     check(await until(() => pp.isVisible('.w4-named .w4-note.warn')), 'profiles: switching blocked while recording, with the reason');
     check(await pp.isDisabled('[data-name=Rehearsal] [data-action=switch]'), 'profiles: Switch is off while live');
@@ -305,6 +333,7 @@ export async function settingsTests(browser, { check, until, shots }) {
     check(await until(() => !!fake.state.profiles['Main (copy)']), 'profiles: Duplicate (vendor request)');
     await pp.click('[data-name="Main (copy)"] [data-action=remove]');
     check(await until(() => pp.isVisible('dialog.w4-dialog')), 'profiles: Remove asks first');
+    await axe(pp, 'remove-profile dialog');
     await pp.click('dialog.w4-dialog [data-value=false]');
     check(!!fake.state.profiles['Main (copy)'], 'profiles: Cancel keeps it');
     await pp.click('[data-name="Main (copy)"] [data-action=remove]');
@@ -319,6 +348,7 @@ export async function settingsTests(browser, { check, until, shots }) {
     const cp = await newPage({ width: 390, height: 844 });
     await open(cp, 'collections');
     check(await until(async () => (await cp.$$('.w4-nameitem')).length === 2), 'collections: listed');
+    await axe(cp, 'scene collections (phone)');
     goLive('stream', true);
     check(await until(() => cp.isDisabled('[data-name=Rehearsal] [data-action=switch]')), 'collections: no switching while streaming');
     goLive('stream', false);

@@ -17,7 +17,7 @@ export function createNamedList(root, ctx, kind) {
   let live = { any: false };
   const caps = { rename: false, duplicate: false, remove: !!kind.remove, export: false, import: false };
 
-  const listEl = h('ul', { class: 'w4-namelist', role: 'listbox', 'aria-label': kind.title });
+  const listEl = h('ul', { class: 'w4-namelist', 'aria-label': kind.title });
   const banner = h('p', { class: 'w4-note warn', role: 'status', hidden: true });
   const gaps = h('p', { class: 'w4-help w4-gaps' });
   const newBtn = h('button', { type: 'button', class: 'w4-btn primary', 'data-action': 'new', onclick: () => create() }, `New ${kind.what}`);
@@ -93,7 +93,7 @@ export function createNamedList(root, ctx, kind) {
         }, 'Remove'));
       }
       return h('li', {
-        class: `w4-nameitem${isCurrent ? ' current' : ''}`, role: 'option', 'aria-selected': isCurrent ? 'true' : 'false', 'data-name': name,
+        class: `w4-nameitem${isCurrent ? ' current' : ''}`, 'aria-current': isCurrent ? 'true' : null, 'data-name': name,
       },
       h('span', { class: 'w4-name' }, name),
       isCurrent ? h('span', { class: 'w4-badge' }, 'Current') : null,
