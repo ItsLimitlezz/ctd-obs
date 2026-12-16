@@ -33,6 +33,24 @@ Also must be on brand".* The checklist is `docs/ctd/web-ui-review.md` (#64).
 - **Relay Pro Max #6** (Lester): when the profile name is unknown, two sentences lose their object ("sends ’s landscape…"). Should-fix.
 - **W8 tooling:** `npm run ux` (axe + screenshots) exists but isn't a CI step yet.
 
+### One product with Relay Pro Max (decided by Lester, 08:41)
+
+Under Relay's `/obs/`, CTD OBS Web **follows Relay Pro**:
+- Relay's tokens and fonts: Space Mono body text, Chakra Petch headings.
+- **Relay Pro's header and menu**, read from `GET /api/pro/shell` (the Studio's `pro-shell.js` pattern; the answer is treated as untrusted, and the page falls back to its own header).
+
+Standalone CTD OBS Web keeps its own look. **This is not built yet.** It goes to W0, with Lucia's approval for ctd-obs.
+
+W8 acceptance for that PR:
+- one header only;
+- LIVE/REC and Stream/Record stay visible under the Relay header;
+- the "CTD OBS" menu item marked current;
+- relative URLs only;
+- no horizontal scroll at 390;
+- 0 serious axe issues.
+
+The gallery shows standalone CTD OBS Web today. I'll add `/obs/` with the Relay header when it lands. Relay #6's missing-name sentences now fall back to "this profile" (Lester, on `max`).
+
 ### What W8 did
 
 - Wrote the checklist (#64) and the axe/screenshot audit (#65).
