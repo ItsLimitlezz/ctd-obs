@@ -86,10 +86,10 @@ async function open(browser, fake, server, { viewport = { width: 1280, height: 9
   const context = await browser.newContext({ viewport, ...ctxOpts });
   const page = await context.newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack || e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(`http://127.0.0.1:${server.address().port}/__harness.html`);
-  await page.waitForFunction(() => window.__ready === true);
+  await page.waitForFunction(() => window.__ready === true, null, { timeout: 8000 }).catch((e) => { console.log('HARNESS', errors); throw e; });
   await page.evaluate((w) => window.__mount(w), which);
   page.errors = errors;
   return page;
@@ -119,13 +119,13 @@ async function mixerTests(browser) {
     return on;
   });
   const before = await lit('Mic');
-  fake.metersAll({ magnitude: 0.1, peak: 0.2 });
+  fake.plugins['w3-audio'].metersAll({ magnitude: 0.1, peak: 0.2 });
   check(await until(async () => (await lit('Mic')) > before), 'meter paints when InputVolumeMeters arrive');
   check(await page.$eval(`${strip('Mic')} .mx-clip`, (e) => e.hidden), 'no clip indicator below 0 dBFS');
-  fake.metersAll({ magnitude: 0.9, peak: 1 });
+  fake.plugins['w3-audio'].metersAll({ magnitude: 0.9, peak: 1 });
   check(await until(() => page.isVisible(`${strip('Mic')} .mx-clip`)), 'clip indicator appears at 0 dBFS');
   check((await page.textContent(`${strip('Mic')} .mx-clip`)) === 'CLIP', 'the clip indicator says CLIP in words');
-  fake.metersAll({ magnitude: 0.001, peak: 0.001 });
+  fake.plugins['w3-audio'].metersAll({ magnitude: 0.001, peak: 0.001 });
   check(await page.isVisible(`${strip('Mic')} .mx-clip`), 'clip stays latched after the signal drops');
   await page.click(`${strip('Mic')} .mx-clip`);
   check(await until(async () => !(await page.isVisible(`${strip('Mic')} .mx-clip`))), 'clicking CLIP clears it');
@@ -326,7 +326,7 @@ async function advancedTests(browser) {
   check(asked(fake, 'SetInputAudioMonitorType').length === 0, 'monitoring is never written');
 
   // a request OBS refuses puts the control back
-  fake.failNext('SetInputAudioTracks');
+  fake.plugins['w3-audio'].failNext('SetInputAudioTracks');
   await page.check(`${row('Mic')} input[aria-label^="Track 5"]`, { force: true }).catch(() => {});
   check(await until(async () => !(await page.isChecked(`${row('Mic')} input[aria-label^="Track 5"]`, { force: true }))), 'a refused change is undone on screen');
   check(await until(async () => (await page.textContent('.mx-status')).includes('refused')), 'and says why');
@@ -335,7 +335,7 @@ async function advancedTests(browser) {
   fake.emit('InputNameChanged', { oldInputName: 'Mic', inputName: 'Host' });
   fake.state.inputs[0].inputName = 'Host';
   check(await until(async () => (await page.$$(row('Host'))).length === 1), 'a renamed input keeps its row');
-  fake.addAudioInputs(1);
+  fake.plugins['w3-audio'].addAudioInputs(1);
   check(await until(async () => (await page.$$('.aa-table tbody tr')).length === 3), 'a new input gets a row');
   check(page.errors.length === 0, `no page errors (${page.errors.join(' / ')})`);
   await page.context().close();
@@ -358,9 +358,9 @@ async function settingsTests(browser) {
   check((await page.inputValue('select[aria-label="Sample rate"]')) === '48000', 'sample rate is 48 kHz');
   check((await page.inputValue('select[aria-label="Channels"]')) === 'Stereo', 'channels is Stereo');
   await page.selectOption('select[aria-label="Channels"]', '5.1');
-  check(await until(() => fake.state.profile.Audio.ChannelSetup === '5.1'), 'channels saved to the profile');
+  check(await until(() => fake.state.profiles.Untitled['Audio/ChannelSetup'] === '5.1'), 'channels saved to the profile');
   await page.selectOption('select[aria-label="Sample rate"]', '44100');
-  check(await until(() => fake.state.profile.Audio.SampleRate === '44100'), 'sample rate saved');
+  check(await until(() => fake.state.profiles.Untitled['Audio/SampleRate'] === '44100'), 'sample rate saved');
   check((await page.textContent('.as')).includes('next time CTD OBS starts'), 'says when it takes effect');
   const dev = await page.textContent('.as-devices');
   check(dev.includes('Not on a server') && dev.includes('Desktop Audio') && dev.includes('Mic/Auxiliary'), 'global audio devices: "Not on a server"');
@@ -378,7 +378,7 @@ async function loadTests(browser) {
   const fake = createFakeObs({ password: PASS });
   const server = await serve(fake);
   const page = await open(browser, fake, server);
-  fake.addAudioInputs(14);
+  fake.plugins['w3-audio'].addAudioInputs(14);
   check(await until(async () => (await page.$$('.mx-strip')).length === 16), '16 audio inputs in the mixer');
   await page.evaluate(() => {
     window.__rects = 0;
@@ -406,7 +406,7 @@ async function loadTests(browser) {
     window.__measureRaf = 1;
   });
   const t0 = Date.now();
-  const timer = setInterval(() => fake.metersAll({ magnitude: Math.random() * 0.5, peak: Math.random() * 0.9 }), 20);
+  const timer = setInterval(() => fake.plugins['w3-audio'].metersAll({ magnitude: Math.random() * 0.5, peak: Math.random() * 0.9 }), 20);
   await sleep(2500);
   clearInterval(timer);
   const secs = (Date.now() - t0) / 1000;
@@ -434,7 +434,7 @@ async function loadTests(browser) {
 
 async function layoutTests(browser) {
   const fake = createFakeObs({ password: PASS });
-  fake.addAudioInputs(6);
+  fake.plugins['w3-audio'].addAudioInputs(6);
   const server = await serve(fake);
   for (const [label, viewport, extra] of [
     ['phone', { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
@@ -442,7 +442,7 @@ async function layoutTests(browser) {
   ]) {
     const page = await open(browser, fake, server, { viewport, ctxOpts: extra });
     await until(async () => (await page.$$('.mx-strip')).length === 8);
-    fake.metersAll({ magnitude: 0.15, peak: 0.3 });
+    fake.plugins['w3-audio'].metersAll({ magnitude: 0.15, peak: 0.3 });
     await sleep(300);
     for (const mode of ['horizontal', 'vertical']) {
       await page.click(`.mx-seg[data-layout="${mode}"]`);
@@ -492,7 +492,7 @@ async function layoutTests(browser) {
   await page.locator(`${strip('Mic')} .mx-fader`).focus();
   const ring = await page.$eval(`${strip('Mic')} .mx-fader .mx-thumb`, (e) => getComputedStyle(e).boxShadow);
   check(ring !== 'none' && ring.includes('rgb'), `the focused fader shows a focus ring (${ring.slice(0, 40)})`);
-  fake.metersAll({ magnitude: 0.3, peak: 0.5 });
+  fake.plugins['w3-audio'].metersAll({ magnitude: 0.3, peak: 0.5 });
   await sleep(200);
   check(page.errors.length === 0, 'reduced motion: no page errors');
   await page.context().close();

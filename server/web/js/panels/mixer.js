@@ -3,8 +3,6 @@
 // One requestAnimationFrame loop draws every meter; nothing is read from the layout while it runs.
 // Styles: css/panels/audio.css (linked from index.html; tokens only). Also exports the helpers advanced-audio.js shares.
 
-import * as registry from './index.js';
-
 export const DB_MIN = -100; // obs-websocket's floor: shown as -inf
 export const DB_MAX = 26;
 const METER_FLOOR = -60;
@@ -614,6 +612,9 @@ function mount(el, ctx) {
   function openAdvanced() {
     ctx.open('advanced-audio');
   }
+  // the registry imports this file, so it is loaded lazily; Properties/Filters show once their panels exist
+  let registry = {};
+  import('./index.js').then((m) => (registry = m)).catch(() => {});
   const has = (id) => Object.values(registry).some((p) => p && p.id === id);
   mixer.menuFor = (s, anchor) => {
     // Properties and Filters belong to other lanes' panels: offered only once those panels are registered

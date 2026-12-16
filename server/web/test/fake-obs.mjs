@@ -3,6 +3,23 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Plugins: every test/fake/*.mjs is loaded, so each lane keeps its mock requests in its own file (no shared edits).
+// A plugin's default export is a function (api) → { state?, requests?, vendor?, helpers? }, or that object itself.
+//   api = { state, emit(eventType, data), vendorEvent(eventType, data), calls }
+//   state:    defaults merged into the shared state (keys already there are kept)
+//   requests: { RequestType: (requestData, api) => responseData }   (throw [code, comment] to fail)
+//   vendor:   { CtdVendorRequest: (requestData, api) => responseData }
+//   helpers:  test helpers, reachable as fake.plugins.<file name>.<helper>
+const fakeDir = join(dirname(fileURLToPath(import.meta.url)), 'fake');
+const plugins = [];
+for (const file of readdirSync(fakeDir).filter((f) => f.endsWith('.mjs')).sort()) {
+  const mod = await import(pathToFileURL(join(fakeDir, file)).href);
+  plugins.push({ name: file.replace(/\.mjs$/, ''), make: mod.default });
+}
 
 // a 2×2 grey JPEG
 const JPEG =
@@ -10,17 +27,20 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
-// the per-input audio properties OBS keeps (Advanced Audio Properties)
-function audioDefaults() {
-  return {
-    balance: 0.5,
-    syncOffset: 0,
-    monitor: 'OBS_MONITORING_TYPE_NONE',
-    tracks: { 1: true, 2: false, 3: false, 4: false, 5: false, 6: false },
-    mono: false,
-  };
-}
-
+// what a fresh profile's basic.ini answers (defaultParameterValue), like OBS's own defaults
+const PROFILE_DEFAULTS = {
+  'Output/Mode': 'Simple', 'SimpleOutput/VBitrate': '2500', 'SimpleOutput/StreamEncoder': 'x264', 'SimpleOutput/ABitrate': '160',
+  'SimpleOutput/Preset': 'veryfast', 'SimpleOutput/UseAdvanced': 'false', 'SimpleOutput/RecQuality': 'Stream',
+  'SimpleOutput/RecFormat2': 'mkv', 'SimpleOutput/RecEncoder': 'x264', 'SimpleOutput/RecRB': 'false', 'SimpleOutput/RecRBTime': '20',
+  'AdvOut/Encoder': 'obs_x264', 'AdvOut/TrackIndex': '1', 'AdvOut/ApplyServiceSettings': 'true', 'AdvOut/RecType': 'Standard',
+  'AdvOut/RecFormat2': 'mkv', 'AdvOut/RecEncoder': 'none', 'AdvOut/RecTracks': '1', 'AdvOut/RecRB': 'false',
+  'AdvOut/RecRBTime': '20', 'AdvOut/RecRBSize': '512', 'Video/ScaleType': 'bicubic', 'Video/ColorFormat': 'NV12',
+  'Video/ColorSpace': '709', 'Video/ColorRange': 'Partial', 'Video/SdrWhiteLevel': '300', 'Video/HdrNominalPeakLevel': '1000',
+  'Output/FilenameFormatting': '%CCYY-%MM-%DD %hh-%mm-%ss', 'Output/OverwriteIfExists': 'false', 'Output/DelayEnable': 'false',
+  'Output/DelaySec': '20', 'Output/DelayPreserve': 'true', 'Output/Reconnect': 'true', 'Output/RetryDelay': '2',
+  'Output/MaxRetries': '25', 'Audio/SampleRate': '48000', 'Audio/ChannelSetup': 'Stereo',
+};
+const profileDefaults = (extra = {}) => ({ ...extra });
 // an obs-websocket SceneItemTransform; width/height are the scaled, cropped size, like OBS reports
 const WRITABLE_TRANSFORM = [
   'positionX', 'positionY', 'rotation', 'scaleX', 'scaleY', 'alignment', 'boundsType', 'boundsAlignment',
@@ -58,8 +78,8 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       ],
     },
     inputs: [
-      { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true, ...audioDefaults() },
-      { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true, ...audioDefaults() },
+      { inputName: 'Mic', inputKind: 'pulse_input_capture', volumeDb: -6, muted: false, audio: true },
+      { inputName: 'CTD cam A', inputKind: 'ctd_live_source', volumeDb: 0, muted: false, audio: true },
       { inputName: 'Lower third', inputKind: 'image_source', audio: false },
     ],
     transitions: ['Cut', 'Fade'],
@@ -86,13 +106,29 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     vertical: true, // a vertical canvas exists
     verticalStream: null, // null: never ran since OBS started; else 'live' | 'reconnecting' | 'stopped'
     verticalBytes: 0,
-    // profile.ini; GetProfileParameter / SetProfileParameter
-    profile: { Audio: { SampleRate: '48000', ChannelSetup: 'Stereo' } },
-    // does the CTD plugin answer GetInputMono / SetInputMono? (obs-websocket itself has no mono request)
-    monoSupported: true,
+    // Settings, profiles, scene collections (lane W4)
+    profile: 'Untitled',
+    profiles: { Untitled: profileDefaults(), Rehearsal: profileDefaults({ 'SimpleOutput/VBitrate': '3500' }) },
+    recordDirectory: '/recordings',
+    video: { baseWidth: 1920, baseHeight: 1080, outputWidth: 1280, outputHeight: 720, fpsNumerator: 30, fpsDenominator: 1 },
+    collection: 'Sunday',
+    collections: ['Sunday', 'Rehearsal'],
+    replay: false,
+    // the CTD plugin's newer vendor requests (W5); false = an older plugin that hasn't got them
+    w4vendor: true,
+    hooks: false, // CTD OBS's scene collection hooks (GetCapabilities.hooks)
+    encoders: {
+      stream: { encoderId: 'obs_x264', settings: { rate_control: 'CBR', bitrate: 6000, keyint_sec: 2, preset: 'veryfast', profile: 'high', tune: '' } },
+      record: { encoderId: 'obs_x264', settings: { rate_control: 'CRF', crf: 20, keyint_sec: 0, preset: 'veryfast', profile: '', tune: '' } },
+    },
+    globals: {
+      'BasicWindow/SwapScenesMode': true, 'BasicWindow/SceneDuplicationMode': true, 'BasicWindow/EditPropertiesMode': false,
+      'BasicWindow/RecordWhenStreaming': false, 'BasicWindow/KeepRecordingWhenStreamStops': false,
+    },
   };
+  const outputsActive = () => st.streaming || st.recording || st.replay;
+  const nameTaken = (list, n) => list.some((x) => x.toLowerCase() === String(n).toLowerCase());
   const calls = [];
-  const failNext = new Set(); // request types to refuse once (tests)
   const started = Date.now();
   const batches = [];
   const clients = new Set();
@@ -109,17 +145,147 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     scenes: st.scenes.map((sceneName, sceneIndex) => ({ sceneName, sceneIndex, sceneUuid: `uuid-${sceneIndex}` })),
   });
   const input = (name) => st.inputs.find((i) => i.inputName === name);
-  // an input that has audio, or OBS's "doesn't support audio" / "not found" errors
-  const audioInput = (name) => {
-    const i = input(name);
-    if (!i) throw [600, 'No input was found'];
-    if (!i.audio) throw [604, 'The specified input does not support audio'];
-    return i;
-  };
   const sceneItem = (d) => {
     const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
     if (!item) throw [600, 'No scene item'];
     return item;
+  };
+
+  // the CTD plugin's requests for Settings, Profiles and Scene Collections (W5, ctd-obs-plugin docs/api.md)
+  const X264_SCHEMA = () => [
+    { name: 'rate_control', type: 'list', description: 'Rate Control', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+      items: ['CBR', 'ABR', 'VBR', 'CRF'].map((v) => ({ name: v, value: v, enabled: true })) },
+    { name: 'bitrate', type: 'int', description: 'Bitrate', longDescription: '', visible: true, enabled: true, min: 50, max: 10000000, step: 50, suffix: ' Kbps', numberType: 'scroller' },
+    { name: 'keyint_sec', type: 'int', description: 'Keyframe Interval (0=auto)', longDescription: '', visible: true, enabled: true, min: 0, max: 20, step: 1, suffix: ' s', numberType: 'scroller' },
+    { name: 'preset', type: 'list', description: 'CPU Usage Preset', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+      items: ['ultrafast', 'veryfast', 'fast', 'medium'].map((v) => ({ name: v, value: v, enabled: true })) },
+  ];
+  const ok = (extra = {}) => ({ ok: true, ...extra });
+  const refuse = (error) => ({ ok: false, error });
+  const LIVE_ERR = 'stop streaming, recording, the replay buffer and the virtual camera first';
+  const encoderFor = (d) => (d.outputName === 'adv_stream' ? 'stream' : d.outputName === 'adv_file_output' ? 'record' : null);
+  const SERVICES = {
+    Twitch: [['Auto (recommended)', 'auto'], ['US West: Seattle', 'rtmp://sea.contribute.live-video.net/app']],
+    'YouTube - RTMPS': [['Primary YouTube ingest server', 'rtmps://a.rtmps.youtube.com:443/live2'], ['Backup', 'rtmps://b.rtmps.youtube.com:443/live2?backup=1']],
+  };
+  const w4 = {
+    GetCapabilities: () => ok({
+      requests: ['GetKinds', 'GetPropertiesSchema', 'SetPropertiesSettings', 'GetGlobalConfig', 'SetGlobalConfig', 'ResetOutputs'].map((name) => ({ name })),
+      hooks: { sceneCollectionRename: !!st.hooks, sceneCollectionRemove: !!st.hooks, resetOutputs: !!st.hooks },
+    }),
+    GetKinds: (d) => (d.target === 'encoder'
+      ? ok({ kinds: [
+        { kind: 'obs_x264', displayName: 'x264', deprecated: false, codec: 'h264', type: 'video' },
+        { kind: 'ffmpeg_aac', displayName: 'FFmpeg AAC', deprecated: false, codec: 'aac', type: 'audio' },
+      ] })
+      : ok({ kinds: [] })),
+    GetPropertiesSchema: (d) => {
+      if (d.target === 'service' && d.kind === 'rtmp_common') {
+        const service = (d.settings && d.settings.service) || 'Twitch';
+        const servers = SERVICES[service] || [];
+        return ok({
+          target: 'service', kind: 'rtmp_common', deferUpdate: true, maskedKeys: [{ name: 'key' }],
+          properties: [
+            { name: 'service', type: 'list', description: 'Service', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+              items: Object.keys(SERVICES).map((n) => ({ name: n, value: n, enabled: true })) },
+            { name: 'server', type: 'list', description: 'Server', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
+              items: servers.map(([name, value]) => ({ name, value, enabled: true })) },
+            { name: 'key', type: 'text', textType: 'password', description: 'Stream Key', longDescription: '', visible: true, enabled: true },
+          ],
+          settings: { service, server: servers[0] ? servers[0][1] : '', key: '' }, defaults: {},
+        });
+      }
+      const which = d.target === 'encoder' && encoderFor(d);
+      if (!which) return refuse('no such object');
+      const e = st.encoders[which];
+      return ok({ target: 'encoder', kind: e.encoderId, name: which, deferUpdate: true, properties: X264_SCHEMA(), settings: { ...e.settings }, defaults: { rate_control: 'CBR', bitrate: 2500, keyint_sec: 0, preset: 'veryfast' }, maskedKeys: [] });
+    },
+    SetPropertiesSettings: (d) => {
+      const which = d.target === 'encoder' && encoderFor(d);
+      if (!which) return refuse('no such object');
+      if (outputsActive()) return refuse('the output is active');
+      Object.assign(st.encoders[which].settings, d.settings || {});
+      return w4.GetPropertiesSchema(d);
+    },
+    RenameProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (!st.profiles[d.profileName] || nameTaken(Object.keys(st.profiles), d.newProfileName)) return refuse('that name is taken');
+      st.profiles[d.newProfileName] = st.profiles[d.profileName];
+      delete st.profiles[d.profileName];
+      if (st.profile === d.profileName) st.profile = d.newProfileName;
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.newProfileName });
+    },
+    DuplicateProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      const from = d.profileName || st.profile;
+      if (!st.profiles[from] || nameTaken(Object.keys(st.profiles), d.newProfileName)) return refuse('that name is taken');
+      st.profiles[d.newProfileName] = { ...st.profiles[from] };
+      if (d.switchTo) st.profile = d.newProfileName;
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.newProfileName });
+    },
+    DeleteProfile: (d) => {
+      if (d.profileName === st.profile) return refuse('not the current profile');
+      delete st.profiles[d.profileName];
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.profileName });
+    },
+    ExportProfile: (d) => ok({ files: { 'basic.ini': `[General]\nName=${d.profileName}\n`, 'service.json': JSON.stringify({ type: 'rtmp_custom', settings: { server: 'rtmp://example.invalid/live', key: d.includeStreamKey ? 'secret-key' : '\u2022'.repeat(8) } }) } }),
+    ImportProfile: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (!d.files || !d.files['basic.ini']) return refuse('basic.ini is missing');
+      if (nameTaken(Object.keys(st.profiles), d.profileName)) return refuse('that name is taken');
+      st.profiles[d.profileName] = profileDefaults();
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      return ok({ profileName: d.profileName });
+    },
+    RenameSceneCollection: (d) => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)");
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.newSceneCollectionName)) return refuse('that name is taken');
+      st.collections = st.collections.map((c) => (c === d.sceneCollectionName ? d.newSceneCollectionName : c));
+      if (st.collection === d.sceneCollectionName) st.collection = d.newSceneCollectionName;
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.newSceneCollectionName });
+    },
+    DeleteSceneCollection: (d) => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's scene collection hooks)");
+      if (d.sceneCollectionName === st.collection) return refuse('not the current scene collection');
+      st.collections = st.collections.filter((c) => c !== d.sceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.sceneCollectionName });
+    },
+    DuplicateSceneCollection: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.newSceneCollectionName)) return refuse('that name is taken');
+      st.collections.push(d.newSceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.newSceneCollectionName });
+    },
+    ExportSceneCollection: (d) => ok({ json: JSON.stringify({ name: d.sceneCollectionName, sources: [] }) }),
+    ImportSceneCollection: (d) => {
+      if (outputsActive()) return refuse(LIVE_ERR);
+      if (nameTaken(st.collections, d.sceneCollectionName)) return refuse('that name is taken');
+      st.collections.push(d.sceneCollectionName);
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      return ok({ sceneCollectionName: d.sceneCollectionName });
+    },
+    // ctd-obs-plugin #82, "More of OBS"
+    GetGlobalConfig: (d) => ok({
+      items: (d.items || Object.keys(st.globals).map((k) => ({ section: k.split('/')[0], name: k.split('/')[1] })))
+        .map(({ section, name }) => ({ section, name, value: st.globals[`${section}/${name}`] ?? null, restartNeeded: name === 'SceneDuplicationMode' })),
+    }),
+    SetGlobalConfig: (d) => {
+      for (const { section, name, value } of d.items || []) st.globals[`${section}/${name}`] = value;
+      return ok({ items: (d.items || []).map((i) => ({ ...i, restartNeeded: false })) });
+    },
+    ResetOutputs: () => {
+      if (!st.hooks) return refuse("this CTD OBS can't do that yet (it needs CTD OBS's hooks)");
+      if (outputsActive()) return refuse(LIVE_ERR);
+      st.outputResets = (st.outputResets || 0) + 1;
+      return ok();
+    },
   };
 
   const relayChanged = () => {}; // the plugin sends no relay event: the page polls GetRelayStatus (#76)
@@ -179,17 +345,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     NudgeSyncSource: (d) => {
       if (typeof d.nudgeMs !== 'number' || Math.abs(d.nudgeMs) > 5000) return { ok: false, error: 'nudgeMs is -5000 to 5000' };
       st.sync.nudgeMs = d.nudgeMs;
-      return { ok: true };
-    },
-    GetInputMono: (d) => {
-      if (!st.monoSupported) throw [100, 'No such vendor request'];
-      return { ok: true, mono: audioInput(d.inputName).mono };
-    },
-    SetInputMono: (d) => {
-      if (!st.monoSupported) throw [100, 'No such vendor request'];
-      const i = audioInput(d.inputName);
-      i.mono = !!d.mono;
-      vendorEvent('InputMonoChanged', { inputName: i.inputName, mono: i.mono });
       return { ok: true };
     },
     GetProgramScenes: () => ({
@@ -342,7 +497,63 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     ResumeRecord: () => {
       st.paused = false;
     },
-    GetReplayBufferStatus: () => ({ outputActive: false }),
+    GetReplayBufferStatus: () => ({ outputActive: st.replay }),
+    GetProfileList: () => ({ currentProfileName: st.profile, profiles: Object.keys(st.profiles) }),
+    SetCurrentProfile: (d) => {
+      if (!st.profiles[d.profileName]) throw [600, 'No such profile'];
+      if (outputsActive()) throw [500, 'Cannot switch profiles while outputs are active'];
+      st.profile = d.profileName;
+      emit('CurrentProfileChanging', { profileName: st.profile });
+      emit('CurrentProfileChanged', { profileName: st.profile });
+    },
+    CreateProfile: (d) => {
+      if (nameTaken(Object.keys(st.profiles), d.profileName)) throw [601, 'A profile already exists by that name'];
+      st.profiles[d.profileName] = profileDefaults();
+      st.profile = d.profileName;
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+      emit('CurrentProfileChanged', { profileName: st.profile });
+    },
+    RemoveProfile: (d) => {
+      if (!st.profiles[d.profileName]) throw [600, 'No such profile'];
+      if (Object.keys(st.profiles).length < 2) throw [500, 'Cannot remove the last profile'];
+      delete st.profiles[d.profileName];
+      if (st.profile === d.profileName) {
+        st.profile = Object.keys(st.profiles)[0];
+        emit('CurrentProfileChanged', { profileName: st.profile });
+      }
+      emit('ProfileListChanged', { profiles: Object.keys(st.profiles) });
+    },
+    GetProfileParameter: (d) => {
+      const key = `${d.parameterCategory}/${d.parameterName}`;
+      const v = st.profiles[st.profile][key];
+      return { parameterValue: v ?? null, defaultParameterValue: PROFILE_DEFAULTS[key] ?? null };
+    },
+    SetProfileParameter: (d) => {
+      st.profiles[st.profile][`${d.parameterCategory}/${d.parameterName}`] = d.parameterValue;
+    },
+    GetRecordDirectory: () => ({ recordDirectory: st.recordDirectory }),
+    SetRecordDirectory: (d) => {
+      if (st.recording) throw [500, 'Recording is active'];
+      st.recordDirectory = d.recordDirectory;
+    },
+    GetVideoSettings: () => ({ ...st.video }),
+    SetVideoSettings: (d) => {
+      if (outputsActive()) throw [500, 'Video settings cannot be changed while an output is active.'];
+      for (const k of Object.keys(st.video)) if (d[k] !== undefined) st.video[k] = d[k];
+    },
+    GetSceneCollectionList: () => ({ currentSceneCollectionName: st.collection, sceneCollections: [...st.collections] }),
+    SetCurrentSceneCollection: (d) => {
+      if (!st.collections.includes(d.sceneCollectionName)) throw [600, 'No such scene collection'];
+      st.collection = d.sceneCollectionName;
+      emit('CurrentSceneCollectionChanged', { sceneCollectionName: st.collection });
+    },
+    CreateSceneCollection: (d) => {
+      if (nameTaken(st.collections, d.sceneCollectionName)) throw [601, 'A scene collection already exists by that name'];
+      st.collections.push(d.sceneCollectionName);
+      st.collection = d.sceneCollectionName;
+      emit('SceneCollectionListChanged', { sceneCollections: [...st.collections] });
+      emit('CurrentSceneCollectionChanged', { sceneCollectionName: st.collection });
+    },
     GetInputList: () => ({ inputs: st.inputs.map(({ inputName, inputKind }) => ({ inputName, inputKind })) }),
     GetInputVolume: (d) => {
       const i = input(d.inputName);
@@ -355,8 +566,7 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       return { inputMuted: i.muted };
     },
     SetInputVolume: (d) => {
-      const i = audioInput(d.inputName);
-      if (!(d.inputVolumeDb >= -100 && d.inputVolumeDb <= 26)) throw [402, 'inputVolumeDb is out of range'];
+      const i = input(d.inputName);
       i.volumeDb = d.inputVolumeDb;
       emit('InputVolumeChanged', { inputName: i.inputName, inputVolumeDb: i.volumeDb });
     },
@@ -366,63 +576,30 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       emit('InputMuteStateChanged', { inputName: i.inputName, inputMuted: i.muted });
       return { inputMuted: i.muted };
     },
-    SetInputMute: (d) => {
-      const i = audioInput(d.inputName);
-      i.muted = !!d.inputMuted;
-      emit('InputMuteStateChanged', { inputName: i.inputName, inputMuted: i.muted });
-    },
-    SetInputName: (d) => {
-      const i = input(d.inputName);
-      if (!i) throw [600, 'No input was found'];
-      if (input(d.newInputName)) throw [601, 'A source with that name already exists'];
-      i.inputName = d.newInputName;
-      emit('InputNameChanged', { oldInputName: d.inputName, inputName: d.newInputName });
-    },
-    GetInputAudioBalance: (d) => ({ inputAudioBalance: audioInput(d.inputName).balance }),
-    SetInputAudioBalance: (d) => {
-      const i = audioInput(d.inputName);
-      if (!(d.inputAudioBalance >= 0 && d.inputAudioBalance <= 1)) throw [402, 'inputAudioBalance is out of range'];
-      i.balance = d.inputAudioBalance;
-      emit('InputAudioBalanceChanged', { inputName: i.inputName, inputAudioBalance: i.balance });
-    },
-    GetInputAudioSyncOffset: (d) => ({ inputAudioSyncOffset: audioInput(d.inputName).syncOffset }),
-    SetInputAudioSyncOffset: (d) => {
-      const i = audioInput(d.inputName);
-      if (!(d.inputAudioSyncOffset >= -950 && d.inputAudioSyncOffset <= 20000)) throw [402, 'inputAudioSyncOffset is out of range'];
-      i.syncOffset = d.inputAudioSyncOffset;
-      emit('InputAudioSyncOffsetChanged', { inputName: i.inputName, inputAudioSyncOffset: i.syncOffset });
-    },
-    GetInputAudioMonitorType: (d) => ({ monitorType: audioInput(d.inputName).monitor }),
-    SetInputAudioMonitorType: (d) => {
-      const i = audioInput(d.inputName);
-      i.monitor = d.monitorType;
-      emit('InputAudioMonitorTypeChanged', { inputName: i.inputName, monitorType: i.monitor });
-    },
-    GetInputAudioTracks: (d) => ({ inputAudioTracks: { ...audioInput(d.inputName).tracks } }),
-    SetInputAudioTracks: (d) => {
-      const i = audioInput(d.inputName);
-      for (const [k, v] of Object.entries(d.inputAudioTracks || {})) {
-        if (!(k in i.tracks)) throw [402, 'No such track'];
-        i.tracks[k] = !!v;
-      }
-      emit('InputAudioTracksChanged', { inputName: i.inputName, inputAudioTracks: { ...i.tracks } });
-    },
-    GetProfileParameter: (d) => {
-      const v = (st.profile[d.parameterCategory] || {})[d.parameterName];
-      return { parameterValue: v ?? null, defaultParameterValue: null };
-    },
-    SetProfileParameter: (d) => {
-      (st.profile[d.parameterCategory] ||= {})[d.parameterName] = d.parameterValue;
-    },
     GetStreamServiceSettings: () => ({ streamServiceType: st.service.type, streamServiceSettings: st.service.settings }),
     SetStreamServiceSettings: (d) => {
       st.service = { type: d.streamServiceType, settings: d.streamServiceSettings };
     },
     CallVendorRequest: (d) => {
-      if (d.vendorName !== 'ctd' || !vendor[d.requestType]) throw [100, 'No such vendor request'];
-      return { vendorName: 'ctd', requestType: d.requestType, responseData: vendor[d.requestType](d.requestData || {}) };
+      const fn = vendor[d.requestType] || (st.w4vendor ? w4[d.requestType] : undefined);
+      if (d.vendorName !== 'ctd' || !fn) throw [100, 'No such vendor request'];
+      return { vendorName: 'ctd', requestType: d.requestType, responseData: fn(d.requestData || {}) };
     },
   };
+
+  // plugins (test/fake/*.mjs)
+  const api = { state: st, emit, vendorEvent, calls };
+  const loaded = {};
+  for (const { name, make } of plugins) {
+    const p = (typeof make === 'function' ? make(api) : make) || {};
+    for (const [k, v] of Object.entries(p.state || {})) if (!(k in st)) st[k] = v;
+    for (const [type, fn] of Object.entries(p.requests || {})) {
+      if (type === 'CallVendorRequest') throw new Error(`fake/${name}: add vendor requests under vendor, not CallVendorRequest`);
+      handlers[type] = (d) => fn(d, api);
+    }
+    for (const [type, fn] of Object.entries(p.vendor || {})) vendor[type] = (d) => fn(d, api);
+    loaded[name] = p.helpers || {};
+  }
 
   wss.on('connection', (ws) => {
     const salt = randomBytes(16).toString('base64');
@@ -443,7 +620,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       const run = (requestType, requestData) => {
         calls.push({ requestType, requestData: requestData || {} });
         try {
-          if (failNext.delete(requestType)) throw [500, 'refused'];
           if (!handlers[requestType]) throw [204, 'Unknown request type'];
           return { requestStatus: { result: true, code: 100 }, responseData: handlers[requestType](requestData || {}) };
         } catch (err) {
@@ -470,9 +646,9 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
   });
 
   return {
+    plugins: loaded,
     state: st,
     calls,
-    failNext: (type) => failNext.add(type),
     batches,
     emit,
     vendorEvent,
@@ -509,23 +685,6 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       const previous = st.verticalStream || 'stopped';
       st.verticalStream = state;
       vendorEvent('OutputStateChanged', { output: 'vertical_canvas_stream', canvas: 'vertical', state, previous });
-    },
-    // n more audio inputs ("Audio 1" …), announced the way OBS does
-    addAudioInputs(n, prefix = 'Audio') {
-      for (let k = 1; k <= n; k++) {
-        const inputName = `${prefix} ${k}`;
-        st.inputs.push({ inputName, inputKind: 'ffmpeg_source', volumeDb: -(k % 12), muted: false, audio: true, ...audioDefaults() });
-        emit('InputCreated', { inputName, inputKind: 'ffmpeg_source' });
-      }
-    },
-    // one InputVolumeMeters event for every audio input: peak / magnitude as multipliers (not dB)
-    metersAll({ magnitude = 0.2, peak = 0.4, channels = 2 } = {}) {
-      emit('InputVolumeMeters', {
-        inputs: st.inputs.filter((i) => i.audio).map((i) => ({
-          inputName: i.inputName,
-          inputLevelsMul: Array.from({ length: channels }, () => [magnitude, peak, peak]),
-        })),
-      });
     },
     meters() {
       emit('InputVolumeMeters', { inputs: [{ inputName: 'Mic', inputLevelsMul: [[0.3, 0.5, 0.5], [0.3, 0.4, 0.4]] }] });
