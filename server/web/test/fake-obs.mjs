@@ -156,11 +156,13 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
       emit('CurrentPreviewSceneChanged', { sceneName: d.sceneName });
     },
     TriggerStudioModeTransition: () => {
+      if (!st.studio) throw [506, 'Studio mode is not active'];
       const old = st.program;
       st.program = st.preview;
       st.preview = old;
       emit('CurrentProgramSceneChanged', { sceneName: st.program });
       emit('CurrentPreviewSceneChanged', { sceneName: st.preview });
+      emit('SceneTransitionEnded', { transitionName: st.transition });
     },
     GetSceneItemList: (d) => ({ sceneItems: st.items[d.sceneName] || [] }),
     SetSceneItemEnabled: (d) => {
@@ -189,10 +191,13 @@ export function createFakeObs({ password = 'test-pass', auth = true } = {}) {
     }),
     GetCurrentSceneTransition: () => ({ transitionName: st.transition, transitionDuration: st.duration }),
     SetCurrentSceneTransition: (d) => {
+      if (!st.transitions.includes(d.transitionName)) throw [600, 'No transition'];
       st.transition = d.transitionName;
+      emit('CurrentSceneTransitionChanged', { transitionName: d.transitionName });
     },
     SetCurrentSceneTransitionDuration: (d) => {
       st.duration = d.transitionDuration;
+      emit('CurrentSceneTransitionDurationChanged', { transitionDuration: d.transitionDuration });
     },
     GetSourceScreenshot: () => ({ imageData: JPEG }),
     GetStreamStatus: () => ({

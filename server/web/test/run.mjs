@@ -86,7 +86,14 @@ async function signIn(page, password) {
 // the page's own confirm dialog (js/ui/overlay.js): answer it
 async function answer(page, yes) {
   await page.waitForSelector('.modal.confirm', { timeout: 3000 });
-  await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
+  if (yes && (await page.$('.modal.confirm [data-confirm=hold]'))) {
+    // stopping a live stream: hold the button (a tap must not do it)
+    const box = await page.locator('.modal.confirm [data-confirm=hold]').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(1800);
+    await page.mouse.up();
+  } else await page.click(yes ? '.modal.confirm [data-confirm]' : '.modal.confirm [data-cancel]');
   await page.waitForSelector('.modal.confirm', { state: 'detached', timeout: 3000 });
 }
 
