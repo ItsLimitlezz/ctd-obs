@@ -590,6 +590,40 @@ static void ctd_vertical_reload_scenes(void *data, calldata_t *cd)
 	calldata_set_string(cd, "error", error.c_str());
 }
 
+/* CTD: void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, in int keyint_sec,
+ *                                   out bool success, out string error)
+ * Sets the vertical canvas's size, for Relay Pro Max's fresh supervised profile (ctd-obs-plugin docs/supervised.md),
+ * and saves config.json. The frame rate is OBS's own; fps, bitrate and keyint_sec are accepted and not applied: the
+ * vertical stream to CTD Relay follows the profile's stream encoder ("Use main OBS settings",
+ * ctd_vertical_use_profile_encoder), and the canvas's own encoder settings are never changed here. Runs on the UI
+ * thread. Refused while any vertical output runs. */
+static void ctd_vertical_set_video(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	const auto width = (uint32_t)calldata_int(cd, "width");
+	const auto height = (uint32_t)calldata_int(cd, "height");
+	bool success = false;
+	std::string error;
+	ctd_run_on_ui_thread([&] {
+		CanvasDock *dock = ctd_vertical_dock();
+		if (!dock) {
+			error = "no vertical canvas";
+			return;
+		}
+		if (!dock->CtdSetCanvasSize(width, height, error))
+			return;
+		success = true;
+		if (!save_canvas())
+			error = "set, but config.json couldn't be saved, so it won't survive a restart";
+	});
+	if (success)
+		blog(LOG_INFO, "[CTD] vertical: video set to %ux%u", width, height);
+	else
+		blog(LOG_WARNING, "[CTD] vertical: video not set: %s", error.c_str());
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
 static void add_chapter(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(data);
@@ -969,6 +1003,10 @@ bool obs_module_load(void)
 			 ctd_vertical_use_profile_encoder, nullptr);
 	proc_handler_add(ph, "void ctd_vertical_reload_scenes(out bool success, out string error)",
 			 ctd_vertical_reload_scenes, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, "
+			 "in int keyint_sec, out bool success, out string error)",
+			 ctd_vertical_set_video, nullptr);
 
 	return true;
 }
@@ -7262,6 +7300,44 @@ std::vector<QString> CanvasDock::GetScenes()
 		}
 	}
 	return scenes;
+}
+
+/* CTD: the canvas size, as the vertical Settings dialog sets it (config-dialog.cpp SaveSettings), for
+ * ctd_vertical_set_video. UI thread. Refused while the canvas streams, records, keeps a replay buffer or runs the
+ * virtual camera, so nothing live changes size. Saving config.json is the caller's. */
+bool CanvasDock::CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error)
+{
+	if (width < 64 || height < 64 || width > 8192 || height > 8192) {
+		error = "the size must be between 64 and 8192";
+		return false;
+	}
+	if (StreamingActive() || RecordingActive() || BacktrackActive() || VirtualCameraActive()) {
+		error = "busy: stop the vertical canvas's outputs first";
+		return false;
+	}
+	if (!canvas) {
+		error = "no vertical canvas";
+		return false;
+	}
+	if (width == canvas_width && height == canvas_height)
+		return true;
+	blog(LOG_INFO, "[CTD] vertical: resolution changed from %dx%d to %dx%d", canvas_width, canvas_height, width,
+	     height);
+	canvas_width = width;
+	canvas_height = height;
+	obs_video_info ovi;
+	obs_get_video_info(&ovi); /* the frame rate follows OBS's own */
+	ovi.base_width = width;
+	ovi.base_height = height;
+	ovi.output_width = width;
+	ovi.output_height = height;
+	obs_canvas_reset_video(canvas, &ovi);
+	OBSSourceAutoRelease t = obs_weak_source_get_source(source);
+	if (obs_source_get_type(t) == OBS_SOURCE_TYPE_TRANSITION)
+		obs_transition_set_size(t, width, height);
+	LoadScenes();
+	ProfileChanged();
+	return true;
 }
 
 bool CanvasDock::StreamingActive()
