@@ -3,7 +3,7 @@
 // Sections that OBS locks while live (Stream while streaming; Output, Video, Advanced while any output is on) are
 // read-only then, with the reason shown.
 
-import { h, ensureCss, notify, dialog, watchLive, liveWords, isSupervised, listen } from './settings-kit.js';
+import { h, ensureCss, useShellUi, notify, dialog, watchLive, liveWords, isSupervised, listen } from './settings-kit.js';
 import { buildStream } from './settings-stream.js';
 import { buildOutput } from './settings-output.js';
 import { buildVideo, buildAdvanced } from './settings-video.js';
@@ -29,6 +29,7 @@ export const panel = {
   order: 10,
   mount(el, ctx) {
     ensureCss();
+    useShellUi(ctx.ui);
     inst = createSettings(el, ctx);
   },
   unmount() {
@@ -101,8 +102,9 @@ function createSettings(root, ctx) {
     open(isPhone() ? null : 'general', false);
   });
 
+  // narrow (a phone, or a narrow drawer): one column, list then section
   function isPhone() {
-    return window.matchMedia('(max-width: 720px)').matches;
+    return wrap.getBoundingClientRect().width <= 720 || window.matchMedia('(max-width: 720px)').matches;
   }
 
   async function load(id) {

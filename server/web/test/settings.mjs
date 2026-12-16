@@ -18,149 +18,26 @@ try {
 }
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
-
-// Until the shell (W0) brings css/tokens.css, the harness serves a copy of its :root tokens so the panels draw as
-// they will in the shell. The real file wins as soon as it exists.
-const TOKENS_STUB = `:root {
-  /* --- brand --- */
-  --ctd-void: #04070c;
-  --ctd-grid: #0b1821;
-  --ctd-cyan: #39e7ff;
-  --ctd-ink: #f2fbff;
-  --ctd-magenta: #ff00b8;
-  --obs-start: #0b8fb0;
-  --obs-end: #c2008c;
-  --gradient-obs: linear-gradient(100deg, var(--obs-start), var(--obs-end));
-  --gradient-stripe: linear-gradient(90deg, var(--ctd-cyan) 0 42%, var(--ctd-ink) 42% 52%, var(--ctd-magenta) 52% 100%);
-
-  /* --- surfaces (each step a little lighter than the void) --- */
-  --color-bg: var(--ctd-void);
-  --color-surface-1: #0a1018; /* docks, top bar */
-  --color-surface-2: #101823; /* rows, inputs */
-  --color-surface-3: #172231; /* hover, raised */
-  --color-surface-4: #1f2d40; /* pressed, selected */
-  --color-overlay: rgb(2 4 8 / 72%);
-  --color-line: #1c2a3a;
-  --color-line-strong: #2c3f55;
-
-  /* --- text (AA on every surface above) --- */
-  --color-text: #e9f2fa; /* 16:1 on surface-1 */
-  --color-text-dim: #9fb0c3; /* 8:1 on surface-1 */
-  --color-text-faint: #73859a; /* 4.6:1 on surface-1: hints only, never alone for meaning */
-  --color-text-on-accent: #ffffff;
-  --color-text-on-bright: #04070c;
-
-  /* --- accents --- */
-  --color-accent: var(--ctd-cyan); /* focus, selection, links */
-  --color-accent-strong: #0b8fb0;
-  --color-accent-soft: rgb(57 231 255 / 14%);
-  --color-magenta: var(--ctd-magenta);
-
-  /* --- status (always with an icon and a word) --- */
-  --color-live: #ff3b4e; /* LIVE, PROGRAM, danger */
-  --color-live-strong: #d81f33;
-  --color-live-soft: rgb(255 59 78 / 16%);
-  --color-rec: #ff5a6b; /* REC */
-  --color-rec-soft: rgb(255 90 107 / 16%);
-  --color-preview: #2fd17a; /* PREVIEW, OK */
-  --color-preview-soft: rgb(47 209 122 / 16%);
-  --color-warn: #ffb020;
-  --color-warn-soft: rgb(255 176 32 / 16%);
-  --color-info: var(--ctd-cyan);
-  --color-info-soft: rgb(57 231 255 / 14%);
-  --color-idle: #8496aa;
-  --color-idle-soft: rgb(132 150 170 / 14%);
-
-  /* --- meters (OBS zones: green < -20 dB < yellow < -9 dB < red) --- */
-  --meter-ok: #2fd17a;
-  --meter-warn: #ffd23f;
-  --meter-hot: #ff3b4e;
-
-  /* --- space (4 px base) --- */
-  --space-0: 0;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
-  --space-8: 64px;
-
-  /* --- size --- */
-  --touch: 44px; /* minimum touch target */
-  --control-h: 44px;
-  --control-h-sm: 32px;
-  --topbar-h: 56px;
-  --rail-w: 76px;
-  --tabbar-h: 60px;
-  --dock-h: 300px;
-  --drawer-w: 480px;
-  --grid-size: 64px;
-
-  /* --- radius (the CTD mark is angular: keep radii small) --- */
-  --radius-1: 3px;
-  --radius-2: 6px;
-  --radius-3: 10px;
-  --radius-pill: 999px;
-
-  /* --- type --- */
-  --font-display: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
-  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Roboto Mono', monospace;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-md: 15px;
-  --text-lg: 18px;
-  --text-xl: 24px;
-  --text-2xl: 32px;
-  --weight-regular: 400;
-  --weight-medium: 600;
-  --weight-bold: 700;
-  --leading: 1.45;
-  --tracking-display: 0.04em;
-
-  /* --- elevation --- */
-  --shadow-1: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 1px 2px rgb(0 0 0 / 40%);
-  --shadow-2: 0 8px 24px rgb(0 0 0 / 45%);
-  --shadow-3: 0 20px 60px rgb(0 0 0 / 60%);
-  --glow-accent: 0 0 0 1px var(--ctd-cyan), 0 0 16px rgb(57 231 255 / 25%);
-  --glow-live: 0 0 0 1px var(--color-live), 0 0 18px rgb(255 59 78 / 35%);
-  --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--ctd-cyan);
-
-  /* --- motion --- */
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --dur-fast: 120ms;
-  --dur-med: 180ms;
-  --dur-slow: 280ms;
-
-  /* --- layers --- */
-  --z-splitter: 5;
-  --z-topbar: 20;
-  --z-drawer: 40;
-  --z-modal: 50;
-  --z-menu: 60;
-  --z-toast: 70;
-  --z-tooltip: 80;
-}
-
-`;
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+};
 
 const HARNESS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/components.css"><title>W4</title>
-<style>body{margin:0;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body)}#root{padding:12px;height:calc(100vh - 24px);box-sizing:border-box}</style></head>
-<body><main id="root"></main>
+<style>#root{padding:12px;height:100vh;box-sizing:border-box}</style></head>
+<body><main id="root"></main><div id="layers"></div><div id="toast" class="toast" role="status" hidden></div>
 <script type="module">
-import { ObsWs } from '/js/obsws.js';
+import { ObsWs } from '/js/core/obsws.js';
+import * as ui from '/js/ui/index.js';
 const q = new URLSearchParams(location.search);
 const obs = new ObsWs('ws://' + location.host + '/ws');
 await obs.connect('test-pass');
 const mod = await import('/js/panels/' + q.get('panel') + '.js');
 const store = { get: (k) => (k === 'supervised' ? q.get('supervised') === '1' : undefined) };
 window.__panel = mod.panel;
-mod.panel.mount(document.getElementById('root'), { obs, store, ui: {}, t: (s) => s });
+mod.panel.mount(document.getElementById('root'), { obs, store, ui, t: (s) => s, open: () => {}, openPanel: () => {} });
 window.__ready = true;
 </script></body></html>`;
 
@@ -168,12 +45,8 @@ function serve(fake) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/__w4.html') return res.writeHead(200, { 'content-type': 'text/html' }).end(HARNESS);
-    if (url.pathname === '/css/tokens.css') {
-      const real = await readFile(join(webRoot, 'css/tokens.css')).catch(() => null);
-      return res.writeHead(200, { 'content-type': 'text/css' }).end(real || TOKENS_STUB);
-    }
     const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
-    const file = join(webRoot, path);
+    const file = join(webRoot, path.endsWith('/') ? join(path, 'index.html') : path);
     if (!file.startsWith(webRoot) || file.includes(join(webRoot, 'test'))) return res.writeHead(404).end();
     try {
       const body = await readFile(file);
@@ -245,18 +118,13 @@ export async function settingsTests(browser, { check, until, shots }) {
     await page.click('#w4-tab-stream');
     await page.waitForSelector(field('stream-key'));
     check((await page.getAttribute(field('stream-key'), 'type')) === 'password', 'stream: the key is masked');
-    const eye = await page.$('.w4-eye');
-    const box = await eye.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    check((await page.getAttribute(field('stream-key'), 'type')) === 'text', 'stream: the key shows while "Hold to show" is held');
-    await page.mouse.up();
-    check((await page.getAttribute(field('stream-key'), 'type')) === 'password', 'stream: masked again on release');
-    await eye.focus();
-    await page.keyboard.down('Space');
-    check((await page.getAttribute(field('stream-key'), 'type')) === 'text', 'stream: hold Space to show the key');
-    await page.keyboard.up('Space');
-    check((await page.getAttribute(field('stream-key'), 'type')) === 'password', 'stream: masked again on key up');
+    const eye = `${field('stream-key')} + button`;
+    await page.click(eye);
+    check((await page.getAttribute(field('stream-key'), 'type')) === 'text', 'stream: Show key reveals it on request (the shell\'s secretInput)');
+    await page.click(eye);
+    check((await page.getAttribute(field('stream-key'), 'type')) === 'password', 'stream: Hide key masks it again');
+    check(!(await page.$$eval('[title], [aria-label], [data-tip]', (els) => els.map((e) => [e.title, e.getAttribute('aria-label'), e.dataset.tip].join(' ')).join(' '))).includes('secret-key'),
+      'stream: the key is in no title, label or tooltip');
 
     // validation keeps a bad server from being saved
     await page.fill(field('stream-server'), 'ftp://nope');
@@ -383,13 +251,13 @@ export async function settingsTests(browser, { check, until, shots }) {
     await page.fill(field('video-output'), '1280x720');
     await page.fill(field('video-output'), '1600x900');
     const leaving = page.evaluate(() => window.__panel.beforeLeave());
-    check(await until(() => page.isVisible('dialog.w4-dialog')), 'leaving with changes: asks Apply / Discard / Keep editing');
+    check(await until(() => page.isVisible('[role=dialog].modal')), 'leaving with changes: asks Apply / Discard / Keep editing');
     await axe(page, 'unsaved-changes dialog');
-    await page.click('dialog.w4-dialog [data-value=stay]');
+    await page.click('[role=dialog].modal [data-value=stay]');
     check((await leaving) === false && (await page.inputValue(field('video-output'))) === '1600x900', 'leaving: Keep editing stays with the changes');
     const leaving2 = page.evaluate(() => window.__panel.beforeLeave());
-    await until(() => page.isVisible('dialog.w4-dialog'));
-    await page.click('dialog.w4-dialog [data-value=discard]');
+    await until(() => page.isVisible('[role=dialog].modal'));
+    await page.click('[role=dialog].modal [data-value=discard]');
     check((await leaving2) === true && (await page.inputValue(field('video-output'))) !== '1600x900', 'leaving: Discard drops them');
     if (shots) {
       await page.click('#w4-tab-output');
@@ -400,6 +268,31 @@ export async function settingsTests(browser, { check, until, shots }) {
       await page.screenshot({ path: join(shots, 'w4-stream-desktop.png') });
     }
     await page.close();
+
+    // ------------------------------------------------------------ in the shell: Settings, Profiles, Collections in nav drawers
+    const shell = await newPage({ width: 1440, height: 900 });
+    const root = base.replace('__w4.html', '');
+    await shell.goto(root);
+    await shell.fill('#password', 'test-pass');
+    await shell.click('#signin-btn');
+    await until(() => shell.isVisible('#rail [data-nav="settings"]'));
+    for (const id of ['settings', 'profiles', 'collections']) {
+      check(await shell.isVisible(`#rail [data-nav="${id}"]`), `shell: ${id} is in the side rail`);
+    }
+    await shell.click('#rail [data-nav="settings"]');
+    check(await until(() => shell.isVisible('#drawer-settings .w4-settings')), 'shell: Settings opens in its drawer');
+    const dw = await shell.$eval('#drawer-settings', (d) => d.getBoundingClientRect().width);
+    check(dw >= 900, `shell: the Settings drawer is wide enough for two columns (${Math.round(dw)}px)`);
+    await shell.click('#w4-tab-output');
+    await shell.waitForSelector(field('output-mode'));
+    await axe(shell, 'settings in the shell drawer (desktop)');
+    if (shots) await shell.screenshot({ path: join(shots, 'w4-shell-settings-desktop.png') });
+    await shell.keyboard.press('Escape');
+    await until(async () => (await shell.$('.drawer')) === null);
+    await shell.click('#rail [data-nav="profiles"]');
+    check(await until(async () => (await shell.$$('#drawer-profiles .w4-nameitem')).length > 0), 'shell: Profiles opens in its drawer');
+    await axe(shell, 'profiles in the shell drawer (desktop)');
+    await shell.close();
 
     // ------------------------------------------------------------ Relay Pro Max: the stream target is Relay's
     const sup = await newPage({ width: 1100, height: 800 });
@@ -448,29 +341,29 @@ export async function settingsTests(browser, { check, until, shots }) {
     check(await until(() => fake.state.profile === 'Rehearsal'), 'profiles: Switch changes the profile');
     check(await until(async () => (await pp.textContent('.w4-nameitem.current .w4-name')) === 'Rehearsal'), 'profiles: the list follows');
     await pp.click('[data-action=new]');
-    await pp.fill('dialog.w4-dialog input', 'Sunday/Live');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
-    check(await until(async () => (await pp.textContent('dialog.w4-dialog .w4-error')).includes('can\'t contain')), 'profiles: names with / refused');
-    await pp.fill('dialog.w4-dialog input', 'rehearsal');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
-    check(await until(async () => (await pp.textContent('dialog.w4-dialog .w4-error')).includes('already')), 'profiles: duplicate names refused');
-    await pp.fill('dialog.w4-dialog input', 'Sunday Live');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
+    await pp.fill('[role=dialog].modal input', 'Sunday/Live');
+    await pp.click('.w4-modal .btn-primary');
+    check(await until(async () => (await pp.textContent('[role=dialog].modal .w4-error')).includes('can\'t contain')), 'profiles: names with / refused');
+    await pp.fill('[role=dialog].modal input', 'rehearsal');
+    await pp.click('.w4-modal .btn-primary');
+    check(await until(async () => (await pp.textContent('[role=dialog].modal .w4-error')).includes('already')), 'profiles: duplicate names refused');
+    await pp.fill('[role=dialog].modal input', 'Sunday Live');
+    await pp.click('.w4-modal .btn-primary');
     check(await until(() => fake.state.profile === 'Sunday Live'), 'profiles: New creates and switches');
     await pp.click('[data-name="Untitled"] [data-action=rename]');
-    await pp.fill('dialog.w4-dialog input', 'Main');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
+    await pp.fill('[role=dialog].modal input', 'Main');
+    await pp.click('.w4-modal .btn-primary');
     check(await until(() => !!fake.state.profiles.Main && !fake.state.profiles.Untitled), 'profiles: Rename (vendor request)');
     await pp.click('[data-name="Main"] [data-action=duplicate]');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
+    await pp.click('.w4-modal .btn-primary');
     check(await until(() => !!fake.state.profiles['Main (copy)']), 'profiles: Duplicate (vendor request)');
     await pp.click('[data-name="Main (copy)"] [data-action=remove]');
-    check(await until(() => pp.isVisible('dialog.w4-dialog')), 'profiles: Remove asks first');
+    check(await until(() => pp.isVisible('[role=dialog].modal')), 'profiles: Remove asks first');
     await axe(pp, 'remove-profile dialog');
-    await pp.click('dialog.w4-dialog [data-value=false]');
+    await pp.click('.modal [data-cancel]');
     check(!!fake.state.profiles['Main (copy)'], 'profiles: Cancel keeps it');
     await pp.click('[data-name="Main (copy)"] [data-action=remove]');
-    await pp.click('dialog.w4-dialog [data-value=true]');
+    await pp.click('.modal [data-confirm]');
     check(await until(() => !fake.state.profiles['Main (copy)']), 'profiles: Remove deletes after the yes');
     const [download] = await Promise.all([pp.waitForEvent('download'), pp.click('[data-name="Main"] [data-action=export]')]);
     check(download.suggestedFilename() === 'Main.ctd-profile.json', 'profiles: Export downloads the profile');
@@ -480,9 +373,9 @@ export async function settingsTests(browser, { check, until, shots }) {
     await (await import('node:fs/promises')).writeFile(importFile, JSON.stringify(exported));
     const [chooser] = await Promise.all([pp.waitForEvent('filechooser'), pp.click('[data-action=import]')]);
     await chooser.setFiles(importFile);
-    await until(() => pp.isVisible('dialog.w4-dialog'));
-    check((await pp.inputValue('dialog.w4-dialog input')) === 'Imported', 'profiles: Import suggests the file\'s name');
-    await pp.click('dialog.w4-dialog .w4-btn.primary');
+    await until(() => pp.isVisible('[role=dialog].modal'));
+    check((await pp.inputValue('[role=dialog].modal input')) === 'Imported', 'profiles: Import suggests the file\'s name');
+    await pp.click('.w4-modal .btn-primary');
     check(await until(() => !!fake.state.profiles.Imported), 'profiles: Import creates the profile (ImportProfile)');
     if (shots) await pp.screenshot({ path: join(shots, 'w4-profiles-desktop.png') });
     await pp.close();
@@ -501,7 +394,7 @@ export async function settingsTests(browser, { check, until, shots }) {
     check((await cp.$$('[data-action=remove], [data-action=rename]')).length === 0, 'collections: no rename/remove until CTD OBS has the hooks');
     check(/renaming and removing/i.test(await cp.textContent('.w4-gaps')), 'collections: says rename/remove need an update');
     await cp.click('[data-name=Sunday] [data-action=duplicate]');
-    await cp.click('dialog.w4-dialog .w4-btn.primary');
+    await cp.click('.w4-modal .btn-primary');
     check(await until(() => fake.state.collections.includes('Sunday (copy)')), 'collections: Duplicate (DuplicateSceneCollection)');
     goLive('record', true);
     check(await until(() => cp.isDisabled('[data-name=Sunday] [data-action=duplicate]')), 'collections: changing actions off while live');

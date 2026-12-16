@@ -2,27 +2,27 @@
    brand values as fallbacks until the shell's tokens load. Targets are 44 px; text meets WCAG AA on the void. */
 
 .w4-settings, .w4-named, .w4-dialog {
-  /* the shell's tokens only (css/tokens.css, docs/ctd/web-ui.md); no raw colours or font names here */
-  --w4-bg: var(--color-bg);
-  --w4-panel: var(--color-surface-1);
-  --w4-panel-2: var(--color-surface-2);
-  --w4-hover: var(--color-surface-3);
-  --w4-line: var(--color-line);
-  --w4-control: var(--color-line-strong);
-  --w4-text: var(--color-text);
-  --w4-dim: var(--color-text-dim);
-  --w4-cyan: var(--color-accent);
-  --w4-cyan-fg: var(--color-text-on-bright);
-  --w4-cyan-soft: var(--color-accent-soft);
-  --w4-live: var(--color-danger, var(--color-live));
-  --w4-warn: var(--color-warn);
-  --w4-grad: var(--gradient-obs);
-  --w4-radius: var(--radius-1);
+  /* the shell's shared tokens only (css/tokens.css, docs/ctd/web-ui.md); no raw colours or font names here */
+  --w4-bg: var(--bg);
+  --w4-panel: var(--bg-elev);
+  --w4-panel-2: var(--bg-elev-2);
+  --w4-hover: var(--bg-hover);
+  --w4-line: var(--border-strong);
+  --w4-control: var(--border-control);
+  --w4-text: var(--text);
+  --w4-dim: var(--text-muted);
+  --w4-cyan: var(--accent);
+  --w4-cyan-fg: var(--accent-fg);
+  --w4-cyan-soft: var(--accent-soft);
+  --w4-live: var(--danger);
+  --w4-warn: var(--warn);
+  --w4-grad: var(--brand-gradient);
+  --w4-radius: var(--radius);
   --w4-target: var(--touch);
   --w4-display: var(--font-display);
   --w4-body: var(--font-body);
-  --w4-num: var(--font-mono);
-  --w4-scrim: var(--color-overlay);
+  --w4-num: var(--font-num);
+  --w4-scrim: color-mix(in srgb, var(--bg) 78%, transparent);
   color: var(--w4-text);
   font-family: var(--w4-body);
 }
@@ -88,6 +88,7 @@
 /* ------------------------------------------------------------ Settings window */
 
 .w4-settings {
+  container: w4settings / inline-size;
   display: flex; flex-direction: column; min-height: 0; height: 100%; background: var(--w4-panel);
   border: 1px solid var(--w4-line); border-radius: var(--w4-radius); overflow: hidden;
 }
@@ -122,8 +123,8 @@
 .w4-status.dirty { color: var(--w4-cyan); }
 .w4-status.bad { color: var(--w4-live); }
 
-/* phone: a list of sections, then one section with a back button */
-@media (max-width: 720px) {
+/* narrow (a phone, or a narrow drawer): a list of sections, then one section with a back button */
+@container w4settings (max-width: 720px) {
   .w4-body { grid-template-columns: 1fr; }
   .w4-nav { border-right: 0; padding: 8px; }
   .w4-settings[data-view='detail'] .w4-nav { display: none; }
@@ -140,6 +141,10 @@
   .w4-action-buttons .w4-btn { flex: 1; }
   .w4-input { font-size: 16px; } /* no zoom on focus in iOS Safari */
 }
+
+/* in the shell, Settings gets a wider drawer than the default: OBS's settings need the room */
+#drawer-settings { width: min(1040px, 100vw); }
+#drawer-settings .w4-settings { height: 100%; }
 
 /* ------------------------------------------------------------ Profiles, Scene Collections */
 
@@ -179,3 +184,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .w4-btn, .w4-nav-item { transition: border-color 0.12s, background-color 0.12s; }
 }
+
+/* the shell's Show/Hide key button, full touch size inside Settings */
+.w4-settings .input-secret { display: flex; flex: 1 1 auto; gap: var(--space-2); min-width: 0; }
+.w4-settings .input-secret .input { flex: 1 1 auto; min-width: 0; }
+.w4-settings .input-secret .btn { min-height: var(--touch); flex: none; }

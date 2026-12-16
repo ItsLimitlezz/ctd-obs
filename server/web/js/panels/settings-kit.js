@@ -18,6 +18,12 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// the shell's component library (ctx.ui), when the panels run in the shell; set by each panel's mount
+export let shellUi = null;
+export function useShellUi(ui) {
+  if (ui && typeof ui.h === 'function') shellUi = ui;
+}
+
 let uid = 0;
 export const nextId = (prefix) => `${prefix}-${++uid}`;
 
@@ -47,7 +53,24 @@ export function notify(ctx, text, bad = false) {
 
 // A modal dialog with buttons; resolves with the chosen button's value (Escape/backdrop: the cancel value).
 // buttons: [{ label, value, kind: 'primary'|'danger'|'ghost' }]
-export function dialog({ title, body, buttons, cancelValue = null, content = null }) {
+export function dialog({ title, body, buttons, cancelValue = null, content = null, ui = shellUi }) {
+  if (ui && typeof ui.modal === 'function') {
+    // on the shell's layer stack, so its Escape closes this and not the drawer underneath
+    return new Promise((resolve) => {
+      let answer = cancelValue;
+      let m = null;
+      const actions = buttons.map((b) => h('button', {
+        type: 'button', class: `btn ${b.kind === 'primary' ? 'btn-primary' : b.kind === 'danger' ? 'btn-danger' : 'btn-secondary'} w4-btn ${b.kind || ''}`,
+        'data-value': String(b.value), 'data-autofocus': b.value === cancelValue ? '' : null,
+        onclick: () => {
+          answer = b.value;
+          m.close(true);
+        },
+      }, b.label));
+      m = ui.modal({ title, body: h('div', {}, body ? h('p', {}, body) : null, content), actions, size: 'sm', onclose: () => resolve(answer) });
+      m.el.classList.add('w4-modal');
+    });
+  }
   return new Promise((resolve) => {
     const d = h('dialog', { class: 'w4-dialog', 'aria-labelledby': 'w4-dialog-title' });
     const done = (v) => {
@@ -76,6 +99,7 @@ export function dialog({ title, body, buttons, cancelValue = null, content = nul
 }
 
 export async function confirmDialog(ctx, { title, body, ok = 'OK', danger = false }) {
+  useShellUi(ctx.ui);
   // the shell's confirm: Cancel has the focus, so Enter can't confirm by accident
   if (ctx.ui && typeof ctx.ui.confirm === 'function') return !!(await ctx.ui.confirm({ title, text: body, confirmLabel: ok, danger }));
   return dialog({
@@ -89,6 +113,38 @@ export function promptName(ctx, { title, label, value = '', ok = 'OK', validate 
   const input = h('input', { type: 'text', value, class: 'w4-input', autocomplete: 'off', spellcheck: false, maxlength: 128 });
   const err = h('p', { class: 'w4-error', role: 'alert' });
   const wrap = h('label', { class: 'w4-field' }, h('span', { class: 'w4-label' }, label), input, err);
+  if (shellUi && typeof shellUi.modal === 'function') {
+    return new Promise((resolve) => {
+      let answer = null;
+      let m = null;
+      const submit = () => {
+        const name = input.value.trim();
+        const e = validate ? validate(name) : name ? '' : 'Type a name.';
+        err.textContent = e;
+        input.setAttribute('aria-invalid', e ? 'true' : 'false');
+        if (!e) {
+          answer = name;
+          m.close(true);
+        }
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submit();
+        }
+      });
+      m = shellUi.modal({
+        title, body: wrap, size: 'sm', onclose: () => resolve(answer),
+        actions: [
+          h('button', { type: 'button', class: 'btn btn-secondary w4-btn ghost', onclick: () => m.close(false) }, 'Cancel'),
+          h('button', { type: 'button', class: 'btn btn-primary w4-btn primary', onclick: submit }, ok),
+        ],
+      });
+      m.el.classList.add('w4-modal');
+      input.focus();
+      input.select();
+    });
+  }
   return new Promise((resolve) => {
     const d = h('dialog', { class: 'w4-dialog', 'aria-labelledby': 'w4-dialog-title' });
     const close = (v) => {
@@ -387,6 +443,16 @@ export function checkField(form, { key, label, help, value, show, lockedBy, test
 // A masked secret (stream key, password). Shown only while the eye button is held down (mouse, touch or keyboard).
 export function secretField(form, { key, label, help, value, show, lockedBy, validate, testid }) {
   const id = nextId('w4');
+  if (shellUi && typeof shellUi.secretInput === 'function') {
+    // the shell's masked input with its Show/Hide button, used for every stream key on the page
+    const sec = shellUi.secretInput({ id, label, value: value ?? '' });
+    sec.input.classList.add('w4-input', 'w4-secret');
+    sec.input.dataset.key = testid || key;
+    sec.input.dataset.secret = '';
+    const shell = fieldShell(id, label, help, sec.el);
+    const field = { key, initial: sec.input.value, get: () => sec.input.value, set: (v) => (sec.input.value = v ?? '') };
+    return wire(form, field, sec.input, shell, { show, lockedBy, validate });
+  }
   const input = h('input', {
     id, type: 'password', class: 'w4-input w4-secret', value: value ?? '', autocomplete: 'off', spellcheck: false,
     'data-key': testid || key, 'data-secret': '',
