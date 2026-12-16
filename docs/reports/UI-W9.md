@@ -57,3 +57,18 @@
   - should-fixes 1 to 3 are done: the shared `btn-primary` instead of the gradient, 44 px switches, and tokens only.
   - Nice-to-have 4 is still open: keep an "Editing Program (live)" chip visible while Edit live is on, even with a source selected. The status line only says so when nothing is selected. Suggested as a small follow-up.
 - File ownership with W1 (#74) is agreed: W9 owns transform.js, preview-editor.js, geometry.js and scene-transforms.js, and W1's Sources menu imports them.
+
+## Follow-up merged: PR #81 (06:41 UTC)
+- **Live chip:** while Edit live is on, an "Editing Program (live)" pill (`ui.statusPill('live')`, on-air magenta) and an on-air frame round the picture stay visible whatever is selected. This was W8's nice-to-have from #73.
+- **Lane layout (W0's #80):**
+  - mocks are in `test/fake/w9-transforms.mjs`;
+  - tests are in `test/suites/w9-transform.mjs`;
+  - `css/lanes/w9.css` imports `css/transform.css`;
+  - `fake-obs.mjs` and `run.mjs` no longer contain any W9 code.
+- **Hint font:** the editor's hint is prose, so it uses `--font-body`; only the coordinates use `--font-num`.
+- **Dialog checks:** an axe check runs on the Edit transform dialog in two states (editable on a phone, locked on Program), and the phone unit labels are asserted to be `--text-muted` at full opacity. W8 traced its 3.07:1 report to its own audit scanning the dialog mid-fade.
+- **Results:** CI green; `run.mjs` 342 passed, 0 failed (70 W9 checks); ux-audit 0 serious. Approved by W0 and W8.
+
+## Open
+- **Moving the shared modules into lane folders:** W8 suggested moving `ui/preview-editor.js`, `ui/scene-transforms.js`, `ui/geometry.js` and `css/transform.css` under `lanes/`. That should wait until W1's #74 has merged, because its Sources menu imports them by their current paths.
+- **Groups:** sources inside groups aren't hit-tested on the preview yet. The editor ignores a selection whose scene is a group.
