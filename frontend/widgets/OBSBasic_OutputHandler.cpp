@@ -146,3 +146,24 @@ bool OBSBasic::OutputPathValid()
 	const char *path = GetCurrentOutputPath();
 	return path && *path && QDir(path).exists();
 }
+
+// MARK: - CTD OBS Web (F7): reset outputs
+
+/* The plugin's ResetOutputs vendor request (proc ctd_reset_outputs in frontend/ctd/ctd-show-api.cpp): rebuilds the
+ * outputs from the profile's settings, as the Settings window's OK does. Refused while any output is active (stream,
+ * recording, replay buffer, virtual camera, the vertical canvas). UI thread. */
+bool OBSBasic::CtdResetOutputs(std::string &error)
+{
+	if (!ctdShowReady) {
+		error = "busy: CTD OBS is still starting";
+		return false;
+	}
+	if (CtdAnyOutputActive()) {
+		error = "busy: stop streaming and recording first";
+		return false;
+	}
+
+	ResetOutputs();
+	blog(LOG_INFO, "[ctd-show] Outputs reset");
+	return true;
+}
