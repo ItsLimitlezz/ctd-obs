@@ -783,6 +783,32 @@ void OBSBasic::InitBasicConfigDefaults2()
 
 	config_set_default_string(activeConfiguration, "AdvOut", "AudioEncoder", aac_default);
 	config_set_default_string(activeConfiguration, "AdvOut", "RecAudioEncoder", aac_default);
+
+	if (ctdNewProfile) {
+		ctdNewProfile = false;
+		CTDApplyNewProfileEncoders();
+	}
+}
+
+/*
+ * CTD OBS F8: a profile created clean (the first one on a fresh install, or Profile > New) starts on Apple's hardware
+ * H.264 encoder (VideoToolbox) on Apple Silicon, for streaming and recording, in Simple and Advanced output, instead of
+ * x264. Written into the profile, not as a default, so existing profiles (even ones that never chose an encoder) and
+ * duplicated, renamed or imported ones keep exactly what they have.
+ */
+void OBSBasic::CTDApplyNewProfileEncoders()
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+	static const char *const appleH264 = "com.apple.videotoolbox.videoencoder.ave.avc";
+	if (!EncoderAvailable(appleH264)) {
+		return;
+	}
+	config_set_string(activeConfiguration, "SimpleOutput", "StreamEncoder", SIMPLE_ENCODER_APPLE_H264);
+	config_set_string(activeConfiguration, "SimpleOutput", "RecEncoder", SIMPLE_ENCODER_APPLE_H264);
+	config_set_string(activeConfiguration, "AdvOut", "Encoder", appleH264);
+	activeConfiguration.SaveSafe("tmp");
+	blog(LOG_INFO, "New profile: Apple's hardware H.264 encoder (VideoToolbox) for streaming and recording");
+#endif
 }
 
 bool OBSBasic::InitBasicConfig()
@@ -802,6 +828,7 @@ bool OBSBasic::InitBasicConfig()
 			ActivateProfile(currentProfile.value());
 		} else {
 			const OBSProfile &newProfile = CreateProfile(currentProfileName);
+			ctdNewProfile = true; /* CTD OBS F8: its encoders are set once the modules are loaded */
 			ActivateProfile(newProfile);
 		}
 	} catch (const std::logic_error &) {

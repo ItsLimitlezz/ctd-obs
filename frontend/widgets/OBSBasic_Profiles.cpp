@@ -77,6 +77,7 @@ void OBSBasic::SetupNewProfile(const std::string &profileName, bool useWizard)
 
 	config_set_bool(App()->GetUserConfig(), "Basic", "ConfigOnNewProfile", useWizard);
 
+	ctdNewProfile = true; /* CTD OBS F8: Apple's hardware encoder on Apple Silicon (UpdateProfileEncoders) */
 	ActivateProfile(newProfile, true);
 
 	blog(LOG_INFO, "Created profile '%s' (clean, %s)", newProfile.name.c_str(), newProfile.directoryName.c_str());
