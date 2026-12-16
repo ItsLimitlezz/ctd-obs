@@ -365,10 +365,10 @@ async function supervised(browser) {
   check(await until(() => page.isVisible('#outrelay-head')), "supervised: Outputs to Relay says they go to this server's Relay");
   const land = '#relay-outputs [data-out="landscape"]';
   const vert = '#relay-outputs [data-out="vertical"]';
-  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Live to Relay'), 'supervised: landscape live to Relay');
+  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending'), 'supervised: landscape sending to Relay');
   check(await until(async () => /\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 4000), 'supervised: landscape bitrate');
   check((await text(page, `${land} [data-stat="dropped"]`)) === '3 (0.2%)', 'supervised: landscape dropped frames');
-  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Live to Relay'), 'supervised: vertical live to Relay');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Sending'), 'supervised: vertical sending to Relay');
   check(await until(async () => /b\/s/.test(await text(page, `${vert} [data-stat="bitrate"]`)), 4000), 'supervised: vertical bitrate');
   check((await text(page, `${vert} [data-stat="dropped"]`)) === '30 (2.0%)', 'supervised: vertical dropped frames');
   check(await page.$eval(`${vert} [data-stat="dropped"]`, (el) => el.classList.contains('ctd-warn-text')), 'supervised: over 1% dropped is flagged');
@@ -376,6 +376,30 @@ async function supervised(browser) {
   await page.screenshot({ path: join(testDir, 'out-w10-supervised.png') }).catch(() => {});
   fake.plugins['w10-ctd'].setVerticalStream('stopped');
   check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Off air', 2000), 'supervised: vertical off air');
+
+  // the plugin's GetSupervisedState (W0, js/core/supervised-state.js): when it answers, its state wins; bitrate and
+  // dropped frames still come from the outputs. Fake values only.
+  const detail = (sel) => page.$eval(`${sel} .ctd-out-detail`, (el) => (el.hidden ? '' : el.textContent)).catch(() => '');
+  fake.state.supervisedOutputs = {
+    landscape: { state: 'live', reason: '', paused_by_user: false, set: true },
+    vertical: { state: 'stopped', reason: '', paused_by_user: true, set: true },
+  };
+  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Sending' && p.kind === 'pill-live' && p.icon; }, 3000),
+    'supervised state: landscape "Sending" (magenta, icon + word)');
+  check(/\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 'supervised state: bitrate still shown');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Stopped' && (await detail(vert)).includes('Stopped by a person'), 3000),
+    'supervised state: vertical stopped by a person, and says it stays off');
+  fake.state.supervisedOutputs = {
+    landscape: { state: 'error', reason: 'Relay refused the stream', paused_by_user: false, set: true },
+    vertical: { state: 'unset', reason: '', paused_by_user: false, set: false },
+  };
+  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Error' && p.kind === 'pill-error'; }, 3000)
+    && (await detail(land)) === 'Relay refused the stream', 'supervised state: an error shows its reason');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Not set up' && (await detail(vert)).length > 0, 3000),
+    'supervised state: vertical not set up, with a plain-language line');
+  fake.state.supervisedOutputs = undefined;
+  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending' && (await detail(land)) === '', 4000),
+    'supervised state: an older plugin (no answer) falls back to the outputs, same words');
   const small = await targets(page);
   check(small.length === 0, `supervised: 44 px targets${small.length ? `: ${JSON.stringify(small.slice(0, 4))}` : ''}`);
   const low = await contrastFailures(page);
