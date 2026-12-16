@@ -10,7 +10,7 @@ const JPEG =
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
 
-export function createFakeObs({ password = 'test-pass' } = {}) {
+export function createFakeObs({ password = 'test-pass', w1 = false } = {}) {
   const st = {
     studio: false,
     program: 'Camera 1',
@@ -42,6 +42,79 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
     },
     sync: { pending: true },
   };
+  // lane W1 (Scenes, Sources, Transform): groups, transforms, filters, overrides
+  st.groups = {};
+  st.overrides = {};
+  st.filters = { 'CTD cam A': [{ filterName: 'Color Correction', filterKind: 'color_filter_v2', filterEnabled: true, filterIndex: 0, filterSettings: { gamma: 0.1 } }] };
+  st.settings = { 'Lower third': { file: '/media/lower-third.png' }, 'CTD cam A': { feed: 'cam-a' } };
+  st.video = { baseWidth: 1920, baseHeight: 1080, outputWidth: 1280, outputHeight: 720, fpsNumerator: 30, fpsDenominator: 1 };
+  st.caps = { sceneOrder: true, groups: true, scaleFilter: true };
+  st.nextItemId = 100;
+  if (w1) {
+    st.inputs.push({ inputName: 'Logo', inputKind: 'image_source', audio: false }, { inputName: 'Clock', inputKind: 'text_ft2_source_v2', audio: false });
+    st.items['Camera 1'].push({ sceneItemId: 3, sourceName: 'Graphics', sceneItemEnabled: true, sceneItemLocked: false, isGroup: true });
+    st.groups.Graphics = [
+      { sceneItemId: 1, sourceName: 'Logo', sceneItemEnabled: true, sceneItemLocked: false },
+      { sceneItemId: 2, sourceName: 'Clock', sceneItemEnabled: false, sceneItemLocked: false },
+    ];
+  }
+  const SIZES = { 'Lower third': [1920, 200], Logo: [400, 200], Clock: [300, 80], Graphics: [1920, 1080] };
+  const kindOf = (name) => (st.inputs.find((i) => i.inputName === name) || {}).inputKind || null;
+  const isSceneName = (name) => st.scenes.includes(name);
+  const fullItem = (it, index) => {
+    const [w, hgt] = SIZES[it.sourceName] || [1920, 1080];
+    if (!it.t) {
+      it.t = {
+        positionX: it.sourceName === 'Lower third' ? 0 : 0, positionY: it.sourceName === 'Lower third' ? 880 : 0,
+        rotation: 0, scaleX: 1, scaleY: 1, alignment: 5, boundsType: 'OBS_BOUNDS_NONE', boundsAlignment: 0,
+        boundsWidth: 0, boundsHeight: 0, cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, cropToBounds: false,
+      };
+      if (it.sourceName === 'Logo') Object.assign(it.t, { positionX: 1460, positionY: 40 });
+    }
+    const t = it.t;
+    const transform = {
+      ...t, sourceWidth: w, sourceHeight: hgt,
+      width: (w - t.cropLeft - t.cropRight) * t.scaleX, height: (hgt - t.cropTop - t.cropBottom) * t.scaleY,
+    };
+    return {
+      sceneItemId: it.sceneItemId, sceneItemIndex: index, sourceName: it.sourceName, sourceUuid: `src-${it.sourceName}`,
+      sourceType: it.isGroup || isSceneName(it.sourceName) ? 'OBS_SOURCE_TYPE_SCENE' : 'OBS_SOURCE_TYPE_INPUT',
+      inputKind: it.isGroup || isSceneName(it.sourceName) ? null : kindOf(it.sourceName), isGroup: it.isGroup ? true : null,
+      sceneItemEnabled: it.sceneItemEnabled, sceneItemLocked: it.sceneItemLocked,
+      sceneItemBlendMode: it.blend || 'OBS_BLEND_NORMAL', sceneItemTransform: transform,
+    };
+  };
+  // the items of a scene or a group (obs-websocket's scene item requests take both)
+  const itemsOf = (name) => {
+    if (st.items[name] || st.scenes.includes(name)) return (st.items[name] ||= []);
+    if (st.groups[name]) return st.groups[name];
+    throw [600, `No scene or group named ${name}`];
+  };
+  const findItem = (sceneName, id) => {
+    const it = itemsOf(sceneName).find((i) => i.sceneItemId === id);
+    if (!it) throw [600, 'No scene item with that id'];
+    return it;
+  };
+  const allNames = () => [...st.scenes, ...st.inputs.map((i) => i.inputName), ...Object.keys(st.groups)];
+  const nameFree = (name) => {
+    if (!name) throw [402, 'A name is required'];
+    if (allNames().includes(name)) throw [601, 'A source already exists by that name'];
+  };
+  const reindexed = (sceneName) => emit('SceneItemListReindexed', {
+    sceneName, sceneItems: itemsOf(sceneName).map((i, n) => ({ sceneItemId: i.sceneItemId, sceneItemIndex: n })),
+  });
+  const addItem = (sceneName, sourceName, extra = {}) => {
+    const list = itemsOf(sceneName);
+    if (sourceName === sceneName) throw [604, "A scene can't contain itself"];
+    const it = { sceneItemId: st.nextItemId++, sourceName, sceneItemEnabled: extra.enabled !== false, sceneItemLocked: false, ...extra.more };
+    list.push(it);
+    emit('SceneItemCreated', { sceneName, sourceName, sceneItemId: it.sceneItemId, sceneItemIndex: list.length - 1 });
+    return it;
+  };
+  const renameEverywhere = (from, to) => {
+    for (const list of [...Object.values(st.items), ...Object.values(st.groups)]) for (const it of list) if (it.sourceName === from) it.sourceName = to;
+  };
+
   const calls = [];
   const clients = new Set();
   const wss = new WebSocketServer({ noServer: true, handleProtocols: () => 'obswebsocket.json' });
@@ -59,6 +132,47 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
   const input = (name) => st.inputs.find((i) => i.inputName === name);
 
   const vendor = {
+    GetWebCapabilities: () => ({ ...st.caps }),
+    SetSceneOrder: (d) => {
+      if (!st.caps.sceneOrder) throw [100, 'No such vendor request'];
+      const order = d.scenes || [];
+      if (order.length !== st.scenes.length || order.some((n) => !st.scenes.includes(n))) return { ok: false, error: 'the list must name every scene once' };
+      st.scenes = [...order].reverse();
+      emit('SceneListChanged', { scenes: sceneList().scenes });
+      return { ok: true };
+    },
+    GroupSceneItems: (d) => {
+      try {
+        nameFree(d.groupName);
+      } catch (e) {
+        return { ok: false, error: e[1] };
+      }
+      const list = itemsOf(d.sceneName);
+      const picked = list.filter((i) => (d.sceneItemIds || []).includes(i.sceneItemId));
+      st.groups[d.groupName] = picked;
+      const at = picked.length ? Math.max(...picked.map((i) => list.indexOf(i))) : list.length;
+      const g = { sceneItemId: st.nextItemId++, sourceName: d.groupName, sceneItemEnabled: true, sceneItemLocked: false, isGroup: true };
+      const rest = list.filter((i) => !picked.includes(i));
+      rest.splice(Math.min(at - picked.length + 1, rest.length), 0, g);
+      list.splice(0, list.length, ...rest);
+      emit('SceneItemCreated', { sceneName: d.sceneName, sourceName: d.groupName, sceneItemId: g.sceneItemId });
+      return { ok: true, sceneItemId: g.sceneItemId };
+    },
+    UngroupSceneItem: (d) => {
+      const list = itemsOf(d.sceneName);
+      const g = list.find((i) => i.sceneItemId === d.sceneItemId && i.isGroup);
+      if (!g) return { ok: false, error: 'not a group' };
+      const kids = st.groups[g.sourceName] || [];
+      list.splice(list.indexOf(g), 1, ...kids.map((k) => ({ ...k, sceneItemId: st.nextItemId++ })));
+      delete st.groups[g.sourceName];
+      emit('SceneItemRemoved', { sceneName: d.sceneName, sourceName: g.sourceName, sceneItemId: g.sceneItemId });
+      return { ok: true };
+    },
+    SetSceneItemScaleFilter: (d) => {
+      const it = findItem(d.sceneName, d.sceneItemId);
+      it.scaleFilter = d.scaleFilter;
+      return { ok: true };
+    },
     GetRelayStatus: () => st.relay,
     SetRelayServer: (d) => {
       if (!d.server) return { ok: false, error: 'server is missing' };
@@ -138,15 +252,164 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       emit('CurrentProgramSceneChanged', { sceneName: st.program });
       emit('CurrentPreviewSceneChanged', { sceneName: st.preview });
     },
-    GetSceneItemList: (d) => ({ sceneItems: st.items[d.sceneName] || [] }),
+    GetSceneItemList: (d) => {
+      if (!st.scenes.includes(d.sceneName)) throw [600, 'No scene by that name'];
+      return { sceneItems: (st.items[d.sceneName] || []).map(fullItem) };
+    },
+    GetGroupList: () => ({ groups: Object.keys(st.groups) }),
+    GetGroupSceneItemList: (d) => {
+      if (!st.groups[d.sceneName]) throw [600, 'No group by that name'];
+      return { sceneItems: st.groups[d.sceneName].map(fullItem) };
+    },
+    GetVideoSettings: () => ({ ...st.video }),
+    CreateScene: (d) => {
+      nameFree(d.sceneName);
+      st.scenes.push(d.sceneName);
+      st.items[d.sceneName] = [];
+      emit('SceneCreated', { sceneName: d.sceneName, isGroup: false });
+      emit('SceneListChanged', { scenes: sceneList().scenes });
+      return { sceneUuid: `uuid-${d.sceneName}` };
+    },
+    RemoveScene: (d) => {
+      if (!st.scenes.includes(d.sceneName)) throw [600, 'No scene by that name'];
+      if (st.scenes.length === 1) throw [500, "Can't remove the last scene"];
+      st.scenes = st.scenes.filter((x) => x !== d.sceneName);
+      delete st.items[d.sceneName];
+      if (st.program === d.sceneName) st.program = st.scenes[st.scenes.length - 1];
+      if (st.preview === d.sceneName) st.preview = st.program;
+      emit('SceneRemoved', { sceneName: d.sceneName, isGroup: false });
+      emit('SceneListChanged', { scenes: sceneList().scenes });
+    },
+    SetSceneName: (d) => {
+      const group = !!st.groups[d.sceneName];
+      if (!group && !st.scenes.includes(d.sceneName)) throw [600, 'No scene by that name'];
+      nameFree(d.newSceneName);
+      if (group) {
+        st.groups[d.newSceneName] = st.groups[d.sceneName];
+        delete st.groups[d.sceneName];
+      } else {
+        st.scenes = st.scenes.map((x) => (x === d.sceneName ? d.newSceneName : x));
+        st.items[d.newSceneName] = st.items[d.sceneName] || [];
+        delete st.items[d.sceneName];
+        if (st.program === d.sceneName) st.program = d.newSceneName;
+        if (st.preview === d.sceneName) st.preview = d.newSceneName;
+      }
+      renameEverywhere(d.sceneName, d.newSceneName);
+      emit('SceneNameChanged', { oldSceneName: d.sceneName, sceneName: d.newSceneName });
+    },
+    GetSceneSceneTransitionOverride: (d) => {
+      if (!st.scenes.includes(d.sceneName)) throw [600, 'No scene by that name'];
+      const o = st.overrides[d.sceneName] || {};
+      return { transitionName: o.transitionName ?? null, transitionDuration: o.transitionDuration ?? null };
+    },
+    SetSceneSceneTransitionOverride: (d) => {
+      if (d.transitionName && !st.transitions.includes(d.transitionName)) throw [600, 'No transition by that name'];
+      st.overrides[d.sceneName] = { transitionName: d.transitionName ?? null, transitionDuration: d.transitionDuration ?? null };
+    },
+    GetInputKindList: () => ({
+      inputKinds: ['image_source', 'color_source_v3', 'text_ft2_source_v2', 'ffmpeg_source', 'pulse_input_capture',
+        'pulse_output_capture', 'xshm_input_v2', 'ctd_live_source', 'v4l2_input'],
+    }),
+    CreateInput: (d) => {
+      nameFree(d.inputName);
+      if (!d.inputKind) throw [402, 'inputKind is required'];
+      st.inputs.push({ inputName: d.inputName, inputKind: d.inputKind, audio: /audio|pulse|ffmpeg/.test(d.inputKind), volumeDb: 0, muted: false });
+      st.settings[d.inputName] = { ...(d.inputSettings || {}) };
+      emit('InputCreated', { inputName: d.inputName, inputKind: d.inputKind });
+      const it = addItem(d.sceneName, d.inputName, { enabled: d.sceneItemEnabled });
+      return { inputUuid: `src-${d.inputName}`, sceneItemId: it.sceneItemId };
+    },
+    RemoveInput: (d) => {
+      st.inputs = st.inputs.filter((i) => i.inputName !== d.inputName);
+      for (const k of Object.keys(st.items)) st.items[k] = st.items[k].filter((i) => i.sourceName !== d.inputName);
+      emit('InputRemoved', { inputName: d.inputName });
+    },
+    SetInputName: (d) => {
+      const i = input(d.inputName);
+      if (!i) throw [600, 'No input by that name'];
+      nameFree(d.newInputName);
+      i.inputName = d.newInputName;
+      renameEverywhere(d.inputName, d.newInputName);
+      st.settings[d.newInputName] = st.settings[d.inputName] || {};
+      st.filters[d.newInputName] = st.filters[d.inputName] || [];
+      emit('InputNameChanged', { oldInputName: d.inputName, inputName: d.newInputName });
+    },
+    GetInputSettings: (d) => {
+      const i = input(d.inputName);
+      if (!i) throw [600, 'No input by that name'];
+      return { inputSettings: { ...(st.settings[d.inputName] || {}) }, inputKind: i.inputKind };
+    },
+    SetInputSettings: (d) => {
+      if (!input(d.inputName)) throw [600, 'No input by that name'];
+      st.settings[d.inputName] = d.overlay === false ? { ...d.inputSettings } : { ...(st.settings[d.inputName] || {}), ...d.inputSettings };
+      emit('InputSettingsChanged', { inputName: d.inputName, inputSettings: st.settings[d.inputName] });
+    },
+    GetInputDefaultSettings: (d) => ({
+      defaultInputSettings: d.inputKind === 'image_source' ? { file: '', unload: false } : d.inputKind === 'text_ft2_source_v2' ? { text: '', outline: false } : {},
+    }),
+    CreateSceneItem: (d) => {
+      if (!allNames().includes(d.sourceName)) throw [600, 'No source by that name'];
+      const it = addItem(d.sceneName, d.sourceName, { enabled: d.sceneItemEnabled });
+      return { sceneItemId: it.sceneItemId };
+    },
+    RemoveSceneItem: (d) => {
+      const list = itemsOf(d.sceneName);
+      const it = findItem(d.sceneName, d.sceneItemId);
+      list.splice(list.indexOf(it), 1);
+      emit('SceneItemRemoved', { sceneName: d.sceneName, sourceName: it.sourceName, sceneItemId: it.sceneItemId });
+    },
+    DuplicateSceneItem: (d) => {
+      const it = findItem(d.sceneName, d.sceneItemId);
+      const dest = d.destinationSceneName || d.sceneName;
+      if (it.isGroup && dest !== d.sceneName) throw [604, 'Groups cannot be duplicated to another scene'];
+      const copy = addItem(dest, it.sourceName, { enabled: it.sceneItemEnabled, more: { t: { ...(it.t || {}) }, isGroup: it.isGroup } });
+      return { sceneItemId: copy.sceneItemId };
+    },
+    SetSceneItemIndex: (d) => {
+      const list = itemsOf(d.sceneName);
+      const it = findItem(d.sceneName, d.sceneItemId);
+      list.splice(list.indexOf(it), 1);
+      list.splice(Math.max(0, Math.min(list.length, d.sceneItemIndex)), 0, it);
+      reindexed(d.sceneName);
+    },
+    GetSceneItemTransform: (d) => {
+      const list = itemsOf(d.sceneName);
+      const it = findItem(d.sceneName, d.sceneItemId);
+      return { sceneItemTransform: fullItem(it, list.indexOf(it)).sceneItemTransform };
+    },
+    SetSceneItemTransform: (d) => {
+      const it = findItem(d.sceneName, d.sceneItemId);
+      const list = itemsOf(d.sceneName);
+      fullItem(it, 0);
+      for (const [k, v] of Object.entries(d.sceneItemTransform || {})) {
+        if (['width', 'height', 'sourceWidth', 'sourceHeight'].includes(k)) continue;
+        if (!(k in it.t)) throw [400, `Unknown transform field ${k}`];
+        it.t[k] = v;
+      }
+      emit('SceneItemTransformChanged', { sceneName: d.sceneName, sceneItemId: it.sceneItemId, sceneItemTransform: fullItem(it, list.indexOf(it)).sceneItemTransform });
+    },
+    GetSceneItemBlendMode: (d) => ({ sceneItemBlendMode: findItem(d.sceneName, d.sceneItemId).blend || 'OBS_BLEND_NORMAL' }),
+    SetSceneItemBlendMode: (d) => {
+      findItem(d.sceneName, d.sceneItemId).blend = d.sceneItemBlendMode;
+    },
+    GetSourceFilterList: (d) => ({ filters: (st.filters[d.sourceName] || []).map((f) => ({ ...f })) }),
+    CreateSourceFilter: (d) => {
+      const list = (st.filters[d.sourceName] ||= []);
+      if (list.some((f) => f.filterName === d.filterName)) throw [601, 'A filter already has that name'];
+      list.push({ filterName: d.filterName, filterKind: d.filterKind, filterSettings: d.filterSettings || {}, filterEnabled: true, filterIndex: list.length });
+    },
+    SetSourceFilterEnabled: (d) => {
+      const f = (st.filters[d.sourceName] || []).find((x) => x.filterName === d.filterName);
+      if (!f) throw [600, 'No filter by that name'];
+      f.filterEnabled = d.filterEnabled;
+    },
     SetSceneItemEnabled: (d) => {
-      const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
-      if (!item) throw [600, 'No scene item'];
+      const item = findItem(d.sceneName, d.sceneItemId);
       item.sceneItemEnabled = d.sceneItemEnabled;
       emit('SceneItemEnableStateChanged', d);
     },
     SetSceneItemLocked: (d) => {
-      const item = (st.items[d.sceneName] || []).find((i) => i.sceneItemId === d.sceneItemId);
+      const item = findItem(d.sceneName, d.sceneItemId);
       item.sceneItemLocked = d.sceneItemLocked;
       emit('SceneItemLockStateChanged', d);
     },
@@ -192,7 +455,9 @@ export function createFakeObs({ password = 'test-pass' } = {}) {
       st.paused = false;
     },
     GetReplayBufferStatus: () => ({ outputActive: false }),
-    GetInputList: () => ({ inputs: st.inputs.map(({ inputName, inputKind }) => ({ inputName, inputKind })) }),
+    GetInputList: (d) => ({
+      inputs: st.inputs.filter((i) => !d.inputKind || i.inputKind === d.inputKind).map(({ inputName, inputKind }) => ({ inputName, inputKind })),
+    }),
     GetInputVolume: (d) => {
       const i = input(d.inputName);
       if (!i || !i.audio) throw [604, 'The specified input does not support audio'];

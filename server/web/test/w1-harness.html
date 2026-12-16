@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>W1 panels (test harness)</title>
+    <link rel="stylesheet" href="../app.css" />
+    <style>
+      /* stands in for lane W0's shell until it lands: a preview and three docks */
+      .w1h { display: grid; gap: 12px; padding: 12px; grid-template-columns: minmax(0, 1fr); max-width: 1400px; margin: 0 auto; }
+      @media (min-width: 900px) { .w1h { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+      .w1h-mon { position: relative; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+      .w1h-mon img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--bg); }
+      .w1h-docks { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+      .w1h-dock { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; min-width: 0; }
+      .w1h-dock h2 { margin: 0 0 6px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+    </style>
+  </head>
+  <body>
+    <main class="w1h" id="root" hidden>
+      <figure class="w1h-mon" id="mon"><img id="preview-img" alt="Preview" /></figure>
+      <div class="w1h-docks">
+        <section class="w1h-dock"><h2>Scenes</h2><div id="dock-scenes"></div></section>
+        <section class="w1h-dock"><h2>Sources</h2><div id="dock-sources"></div></section>
+        <section class="w1h-dock"><h2>Transform</h2><div id="dock-transform"></div></section>
+      </div>
+    </main>
+    <script type="module">
+      import { ObsWs } from '../js/obsws.js';
+      import { panel as scenes } from '../js/panels/scenes.js';
+      import { panel as sources } from '../js/panels/sources.js';
+      import { panel as transform } from '../js/panels/transform.js';
+      import { attachPreviewEditor } from '../js/ui/preview-editor.js';
+      import { store } from '../js/panels/w1-kit.js';
+
+      window.w1Start = async (password) => {
+        const url = new URL('/ws', location.href);
+        url.protocol = 'ws:';
+        const obs = new ObsWs(url.href);
+        await obs.connect(password);
+        const ctx = { obs, store: null, ui: null, t: (s) => s };
+        document.getElementById('root').hidden = false;
+        scenes.mount(document.getElementById('dock-scenes'), ctx);
+        sources.mount(document.getElementById('dock-sources'), ctx);
+        transform.mount(document.getElementById('dock-transform'), ctx);
+        const img = document.getElementById('preview-img');
+        window.w1Editor = attachPreviewEditor(img, ctx, { editing: true });
+        window.w1Store = store(ctx);
+        setInterval(async () => {
+          const scene = store(ctx).get('w1.scene');
+          if (!scene) return;
+          try {
+            const r = await obs.call('GetSourceScreenshot', { sourceName: scene, imageFormat: 'jpg', imageWidth: 640 });
+            img.src = r.imageData;
+          } catch {}
+        }, 1000);
+        return true;
+      };
+    </script>
+  </body>
+</html>

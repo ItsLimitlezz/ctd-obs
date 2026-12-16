@@ -1,0 +1,5 @@
+/* Scenes dock (lane W1). Shared rows/toolbars: w1-kit.css */
+.w1-scenes .w1-row.program { box-shadow: inset 3px 0 0 var(--w1-live); }
+.w1-scenes .w1-row.preview { box-shadow: inset 3px 0 0 var(--w1-ok); }
+.w1-scenes .w1-row.selected.program { border-color: var(--w1-live); }
+.w1-scenes .w1-row.selected.preview { border-color: var(--w1-ok); }

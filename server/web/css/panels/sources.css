@@ -1,0 +1,11 @@
+/* Sources dock (lane W1). Shared rows/toolbars: w1-kit.css */
+.w1-sources .w1-row.depth-1 { margin-left: 22px; }
+.w1-sources .w1-row.is-hidden .w1-name { color: var(--w1-dim); }
+.w1-sources .w1-row.is-locked .w1-toggle.lock { color: var(--w1-warn); }
+.w1-name-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+.w1-kind { font-size: 11px; color: var(--w1-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w1-row-note { color: var(--w1-dim); font-size: 12px; padding: 4px 8px 4px 30px; list-style: none; }
+.w1-expander { min-width: 24px; }
+@media (max-width: 520px) {
+  .w1-sources .w1-badge.muted span { display: none; } /* the crossed eye and the dimmed name still say it */
+}

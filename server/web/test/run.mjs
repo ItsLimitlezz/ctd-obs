@@ -56,6 +56,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 function serve(fake) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    // lane W1's harness page (stands in for W0's shell in the tests)
+    if (path === '/__w1/harness.html') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(await readFile(join(webRoot, 'test', 'w1-harness.html')));
+      return;
+    }
     const file = join(webRoot, path === '/' ? 'index.html' : path);
     if (!file.startsWith(webRoot) || file.includes(`${join(webRoot, 'test')}`)) {
       res.writeHead(404).end();
@@ -380,6 +385,8 @@ try {
   else {
     await fakeTests(browser);
     await supervisedTests(browser);
+    const { w1Tests } = await import('./w1.test.mjs');
+    await w1Tests(browser, { check, until, sleep, serve, webRoot, createFakeObs });
   }
 } catch (err) {
   failures++;
