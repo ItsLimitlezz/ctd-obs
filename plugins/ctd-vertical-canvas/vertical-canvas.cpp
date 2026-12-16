@@ -41,6 +41,9 @@
 extern "C" {
 }
 
+#include <cstdlib>
+#include <cstring>
+
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
@@ -60,6 +63,19 @@ OBS_MODULE_USE_DEFAULT_LOCALE("vertical-canvas", "en-US")
 #define LEGACY_CANVAS_NAME "Aitum Vertical"
 
 inline std::list<CanvasDock *> canvas_docks;
+
+/* CTD: a server CTD OBS (headless, or supervised by Relay Pro): nobody to answer a message box. The errors are logged;
+ * a box would only run its own event loop, and CTD OBS quitting under it deleted this dock while the box was open. */
+static bool ctd_headless()
+{
+	for (const char *name : {"CTD_OBS_HEADLESS", "CTD_OBS_SUPERVISED"}) {
+		const char *v = getenv(name);
+		if (v && strcmp(v, "1") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 void clear_canvas_docks()
 {
@@ -2254,6 +2270,12 @@ void CanvasDock::DrawBackdrop(float cx, float cy)
 
 void CanvasDock::DrawPreview(void *data, uint32_t cx, uint32_t cy)
 {
+	/* CTD: a server CTD OBS has no screen anyone looks at: the dock's preview would draw the whole vertical scene
+	 * again every frame (on a server without a GPU, ~7 ms of each frame) */
+	static const bool headless = ctd_headless();
+	if (headless) {
+		return;
+	}
 	CanvasDock *window = static_cast<CanvasDock *>(data);
 
 	uint32_t sourceCX = window->canvas_width;
@@ -8148,7 +8170,9 @@ void CanvasDock::HandleRecordError(int code, QString last_error)
 			blog(LOG_WARNING, "[CTD] vertical: record stop error %i", code);
 		}
 	}
-	if (code == OBS_OUTPUT_UNSUPPORTED && isVisible()) {
+	if (ctd_headless()) {
+		/* CTD: logged above; no box on a server */
+	} else if (code == OBS_OUTPUT_UNSUPPORTED && isVisible()) {
 		QMessageBox::critical(this, QString::fromUtf8(obs_frontend_get_locale_string("Output.RecordFail.Title")),
 				      QString::fromUtf8(obs_frontend_get_locale_string("Output.RecordFail.Unsupported")));
 
@@ -8276,7 +8300,9 @@ void CanvasDock::OnStreamStop(int code, QString last_error, QString stream_serve
 			blog(LOG_WARNING, "[CTD] vertical: stream stop error %i", code);
 		}
 	}
-	if (encode_error) {
+	if (ctd_headless()) {
+		/* CTD: logged above; no box on a server */
+	} else if (encode_error) {
 		QString msg = last_error.isEmpty()
 				      ? QString::fromUtf8(obs_frontend_get_locale_string("Output.StreamEncodeError.Msg"))
 				      : QString::fromUtf8(obs_frontend_get_locale_string("Output.StreamEncodeError.Msg.LastError"))
