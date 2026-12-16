@@ -35,7 +35,36 @@ export const panel = {
     const outputsBody = h('tbody', { 'data-role': 'output-rows' });
     const table = (caption, body) => h('table', { class: 'w7-table' }, h('caption', {}, caption), h('thead', { class: 'w7-sr' }, h('tr', {}, h('th', {}, 'Measure'), h('th', {}, 'Value'), h('th', {}, 'Status'))), body);
     const updated = h('p', { class: 'w7-dim', 'data-role': 'updated' }, 'Waiting for the first reading…');
-    el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, table('System', system), table('Frames', frames),
+    // A server without a GPU renders in software (Mesa llvmpipe): say so in words, with the GL renderer's name as
+    // its tooltip and for screen readers. Only when the plugin says "software" (GetSupervisedState.renderer,
+    // ctd-obs-plugin #87); nothing for "gpu", or when the field or the request is missing (older plugin, desktop).
+    const rendererName = h('span', { class: 'w7-sr' });
+    const renderNote = h('p', { class: 'w7-render', role: 'note', 'data-role': 'renderer', hidden: true },
+      h('span', { class: 'w7-render-ico', 'aria-hidden': 'true' }, '!'), h('span', {}, 'Software rendering (no GPU)'), rendererName);
+    let rendererAsked = 0;
+    async function renderer() {
+      // it doesn't change while OBS runs: ask when the panel opens, then at most every 30 s (a restarted server)
+      if (performance.now() - rendererAsked < 30000 && rendererAsked) return;
+      rendererAsked = performance.now();
+      let r = null;
+      try {
+        r = await obs.vendor('GetSupervisedState');
+      } catch {
+        r = null; // no such request: an older plugin, or a desktop CTD OBS
+      }
+      const software = !!r && r.renderer === 'software';
+      const name = software && typeof r.rendererName === 'string' ? r.rendererName.trim().slice(0, 200) : '';
+      renderNote.hidden = !software;
+      rendererName.textContent = name ? ` (${name})` : '';
+      if (name) {
+        renderNote.title = name;
+        renderNote.dataset.tip = name;
+      } else {
+        renderNote.removeAttribute('title');
+        delete renderNote.dataset.tip;
+      }
+    }
+    el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, renderNote, table('System', system), table('Frames', frames),
       h('table', { class: 'w7-table' }, h('caption', {}, 'Outputs'), h('thead', {}, h('tr', {}, h('th', {}, 'Output'), h('th', {}, 'Bitrate'), h('th', {}, 'Dropped'))), outputsBody), updated));
 
     const set = (key, text, lvl) => {
@@ -45,6 +74,7 @@ export const panel = {
     };
 
     async function tick() {
+      renderer();
       const [stats, stream, list] = await Promise.all([
         obs.call('GetStats'),
         obs.call('GetStreamStatus').catch(() => null),
