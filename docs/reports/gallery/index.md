@@ -47,3 +47,15 @@ W8, 2026-12-16 07:55 UTC. Captured from `ctd/f7-web` with every lane merged exce
 | 37 | Phone: Controls tab. | — | ![](37-panel-controls-phone.png) |
 | 38 | Phone: More, with the CTD panels and Settings. | — | ![](38-more-menu-phone.png) |
 | 39 | Outputs to Relay (only when running under Relay Pro Max). | — | ![](39-panel-outputs-to-relay-phone.png) |
+
+## Relay Pro Max: CTD OBS on this server (relay-pro #6, open)
+
+Captured from relay-pro branch `r6-server-obs-ui` on a local dev Relay with throwaway data. CTD OBS's status is mocked: one state where it's sending, one where it has stopped. No real addresses or keys appear.
+
+| Screen | Desktop | Phone |
+|---|---|---|
+| Dashboard: the card with CTD OBS running and sending | ![](relay/relay-dashboard-sending-desktop.png) | ![](relay/relay-dashboard-sending-phone.png) |
+| Dashboard: CTD OBS stopped, with the reason in words | ![](relay/relay-dashboard-stopped-desktop.png) | ![](relay/relay-dashboard-stopped-phone.png) |
+| Settings › OBS: CTD OBS on this server (running) | ![](relay/relay-settings-obs-sending-desktop.png) | ![](relay/relay-settings-obs-sending-phone.png) |
+| Settings › OBS: stopped | ![](relay/relay-settings-obs-stopped-desktop.png) | ![](relay/relay-settings-obs-stopped-phone.png) |
+| Turning it off while it's sending asks first | ![](relay/relay-confirm-off-desktop.png) | ![](relay/relay-confirm-off-phone.png) |
