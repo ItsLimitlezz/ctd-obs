@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <obs-frontend-api.h>
@@ -94,6 +95,11 @@ public:
 	std::string stream_server;
 	bool enabled = true;
 	bool stopping = false;
+	/* CTD: obs_output_start succeeded and the output's "stop" hasn't come back yet (UI thread). While the output
+	 * still connects (an SRT or RTMP handshake) obs_output_active is false, yet it is started: a second
+	 * obs_output_start then makes the SRT/RIST output join its own running write thread on the calling thread, which
+	 * never returns, and obs_output_stop passes it by. CtdStreamOutputBusy and CtdStopStreamOutput read it. */
+	bool ctd_started = false;
 };
 
 class CanvasDock : public QFrame {
@@ -215,6 +221,11 @@ private:
 	uint32_t canvas_width;
 	uint32_t canvas_height;
 	bool restart_video = false;
+	/* CTD: the on/off switch. Off: the canvas keeps its scenes, but it has no video mix and nothing of it starts
+	 * (ctd_vertical_set_enabled, the dock's "On" box). Atomic: ctd_vertical_get_enabled reads it from any thread. */
+	std::atomic<bool> ctd_enabled{true};
+	QCheckBox *ctdEnabledCheck = nullptr;
+	QLabel *ctdOffLabel = nullptr;
 	uint32_t streamingVideoBitrate;
 	uint32_t recordVideoBitrate;
 	uint32_t audioBitrate;
@@ -336,6 +347,12 @@ private:
 
 	bool StartVideo();
 	void HandleRecordError(int code, QString last_error);
+	// CTD: the on/off switch (see ctd_enabled)
+	bool CtdRefuseStart(const std::string &what) const;
+	void CtdApplyPreview();
+	void CtdApplyEnabledUi();
+	void CtdStopOutputsAndWait();
+	void CtdEnabledClicked(bool on);
 
 	void CreateScenesRow();
 	void AddScene(QString duplicate = "", bool ask_name = true);
@@ -492,6 +509,9 @@ public:
 	// CTD: ctd_vertical_set_video (Relay Pro Max's fresh supervised profile): canvas size, refused while an output runs
 	bool CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error);
 	void KeepCtdKeyint();
+	// CTD: the on/off switch (procs ctd_vertical_set_enabled / ctd_vertical_get_enabled); UI thread for the setter
+	inline bool CtdEnabled() const { return ctd_enabled.load(); }
+	bool SetCtdEnabled(bool on);
 	inline obs_output_t *GetRecordOutput() const { return obs_output_get_ref(recordOutput); }
 	void UpdateMulti();
 	void DisableStreamSettings();

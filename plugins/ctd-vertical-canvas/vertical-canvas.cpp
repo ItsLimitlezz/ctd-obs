@@ -41,6 +41,9 @@
 extern "C" {
 }
 
+#include <cstdlib>
+#include <cstring>
+
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
@@ -60,6 +63,19 @@ OBS_MODULE_USE_DEFAULT_LOCALE("vertical-canvas", "en-US")
 #define LEGACY_CANVAS_NAME "Aitum Vertical"
 
 inline std::list<CanvasDock *> canvas_docks;
+
+/* CTD: a server CTD OBS (headless, or supervised by Relay Pro): nobody to answer a message box. The errors are logged;
+ * a box would only run its own event loop, and CTD OBS quitting under it deleted this dock while the box was open. */
+static bool ctd_headless()
+{
+	for (const char *name : {"CTD_OBS_HEADLESS", "CTD_OBS_SUPERVISED"}) {
+		const char *v = getenv(name);
+		if (v && strcmp(v, "1") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 void clear_canvas_docks()
 {
@@ -587,6 +603,65 @@ static void ctd_vertical_reload_scenes(void *data, calldata_t *cd)
 	calldata_set_string(cd, "error", error.c_str());
 }
 
+/* CTD: the on/off switch of the canvas CTD Relay's vertical feed goes to (ctd_vertical_dock), for
+ * ctd_vertical_get_enabled. A copy of that dock's own flag, so any thread can read it without walking canvas_docks.
+ * true (the default, as before) until the docks are made in obs_module_post_load. */
+static std::atomic<bool> ctd_vertical_on{true};
+
+/* CTD: true when OBS draws in software, without a graphics card (Mesa llvmpipe on a headless server, and the like).
+ * Linux/macOS: the OpenGL renderer string. Direct3D 11 has no renderer string, so it is never seen there. */
+static bool ctd_software_rendering()
+{
+	obs_enter_graphics();
+	const char *r = gs_get_renderer();
+	const QString renderer = QString::fromUtf8(r ? r : "");
+	obs_leave_graphics();
+	static const char *const software[] = {"llvmpipe",           "softpipe", "lavapipe", "swrast", "swr", "software rasterizer",
+					       "basic render driver"};
+	for (const char *name : software) {
+		if (renderer.contains(QString::fromUtf8(name), Qt::CaseInsensitive)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* CTD: switch `dock` on or off and save config.json when that changed. UI thread. Never shows a dialog: the software
+ * rendering warning is the caller's job (the dock's "On" box shows it). */
+static bool ctd_switch_vertical(CanvasDock *dock, bool on, std::string &error)
+{
+	if (!dock) {
+		error = "no vertical canvas";
+		return false;
+	}
+	if (dock->SetCtdEnabled(on) && !save_canvas()) {
+		error = "switched, but config.json couldn't be saved, so it won't survive a restart";
+	}
+	return true;
+}
+
+/* CTD: void ctd_vertical_set_enabled(in bool enabled, out bool success, out string error)
+ * Turns the vertical canvas on or off and saves config.json. Runs on the UI thread. Off: the flag goes off first (so
+ * every start refuses and ctd_vertical_get_enabled already reads false), then the canvas's stream outputs (CTD Relay's
+ * too), recording, Backtrack and virtual camera stop (waiting up to 10 s for them), then its video mix is removed; the
+ * canvas and its scenes stay, so they can still be edited. On: starts are allowed again, and the video mix is made as at
+ * startup; nothing starts by itself. Asking for the state it is already in does nothing and succeeds. No dialog: a
+ * caller turning it on without a graphics card warns the user itself. If it is switched but config.json can't be saved,
+ * success is true and error says so. */
+static void ctd_vertical_set_enabled(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	const bool enabled = calldata_bool(cd, "enabled");
+	bool success = false;
+	std::string error;
+	ctd_run_on_ui_thread([&] { success = ctd_switch_vertical(ctd_vertical_dock(), enabled, error); });
+	if (!success) {
+		blog(LOG_WARNING, "[CTD] vertical: not switched %s: %s", enabled ? "on" : "off", error.c_str());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
 /* CTD: void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, in int keyint_sec,
  *                                   out bool success, out string error)
  * Sets the vertical canvas's size, for Relay Pro Max's fresh supervised profile (ctd-obs-plugin docs/supervised.md),
@@ -619,6 +694,15 @@ static void ctd_vertical_set_video(void *data, calldata_t *cd)
 		blog(LOG_WARNING, "[CTD] vertical: video not set: %s", error.c_str());
 	calldata_set_bool(cd, "success", success);
 	calldata_set_string(cd, "error", error.c_str());
+}
+
+/* CTD: void ctd_vertical_get_enabled(out bool enabled)
+ * Whether the vertical canvas is on. Any thread, without waiting for the UI thread (an output's signal handler can call
+ * it: an output stopped while this is false was stopped by the switch, not by a person). */
+static void ctd_vertical_get_enabled(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_bool(cd, "enabled", ctd_vertical_on.load());
 }
 
 static void add_chapter(void *data, calldata_t *cd)
@@ -789,10 +873,92 @@ void vendor_request_status(obs_data_t *request_data, obs_data_t *response_data, 
 		obs_data_set_bool(response_data, "recording", it->RecordingActive());
 		obs_data_set_bool(response_data, "backtrack", it->BacktrackActive());
 		obs_data_set_bool(response_data, "virtual_camera", it->VirtualCameraActive());
+		obs_data_set_bool(response_data, "enabled", it->CtdEnabled()); /* CTD: the on/off switch */
 		obs_data_set_bool(response_data, "success", true);
 		return;
 	}
 	obs_data_set_bool(response_data, "success", false);
+}
+
+/* CTD: the dock a vendor request names by width and height (as status does), or CTD Relay's when it names none */
+static CanvasDock *ctd_vendor_dock(long long width, long long height)
+{
+	if (!width && !height) {
+		return ctd_vertical_dock();
+	}
+	for (const auto &it : canvas_docks) {
+		if ((width && it->GetCanvasWidth() != width) || (height && it->GetCanvasHeight() != height)) {
+			continue;
+		}
+		return it;
+	}
+	return nullptr;
+}
+
+/* CTD: get_enabled {width?, height?} -> {enabled, success}: whether the vertical canvas is on */
+void vendor_request_get_enabled(obs_data_t *request_data, obs_data_t *response_data, void *)
+{
+	const auto width = obs_data_get_int(request_data, "width");
+	const auto height = obs_data_get_int(request_data, "height");
+	if (!width && !height) {
+		obs_data_set_bool(response_data, "enabled", ctd_vertical_on.load());
+		obs_data_set_bool(response_data, "success", !canvas_docks.empty());
+		return;
+	}
+	CanvasDock *dock = ctd_vendor_dock(width, height);
+	obs_data_set_bool(response_data, "enabled", dock && dock->CtdEnabled());
+	obs_data_set_bool(response_data, "success", dock != nullptr);
+}
+
+/* CTD: set_enabled {enabled, width?, height?} -> {success, error}: turns the vertical canvas on or off, as
+ * ctd_vertical_set_enabled does (no dialog). Runs on the UI thread and waits at most 15 s (switching off waits up to
+ * 10 s for the outputs to stop), so a request while the UI thread is busy quitting fails instead of deadlocking; the
+ * switch still happens then, and the enabled_changed event reports it. */
+void vendor_request_set_enabled(obs_data_t *request_data, obs_data_t *response_data, void *)
+{
+	if (!obs_data_has_user_value(request_data, "enabled")) {
+		obs_data_set_string(response_data, "error", "'enabled' not set");
+		obs_data_set_bool(response_data, "success", false);
+		return;
+	}
+	const bool on = obs_data_get_bool(request_data, "enabled");
+	const auto width = obs_data_get_int(request_data, "width");
+	const auto height = obs_data_get_int(request_data, "height");
+	struct Result {
+		bool success = false;
+		std::string error;
+	};
+	auto result = std::make_shared<Result>();
+	auto work = [result, on, width, height]() {
+		result->success = ctd_switch_vertical(ctd_vendor_dock(width, height), on, result->error);
+	};
+	QObject *app = QCoreApplication::instance();
+	if (!app) {
+		result->error = "CTD OBS is quitting";
+	} else if (QThread::currentThread() == app->thread()) {
+		work();
+	} else {
+		auto done = std::make_shared<std::promise<void>>();
+		std::future<void> ready = done->get_future();
+		QMetaObject::invokeMethod(
+			app,
+			[work, done]() {
+				work();
+				done->set_value();
+			},
+			Qt::QueuedConnection);
+		if (ready.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+			obs_data_set_string(response_data, "error",
+					    "still switching (the UI thread is busy); the enabled_changed event reports it");
+			obs_data_set_bool(response_data, "success", false);
+			return; /* the task still runs later, on its own copy */
+		}
+	}
+	if (!result->success) {
+		blog(LOG_WARNING, "[CTD] vertical: not switched %s: %s", on ? "on" : "off", result->error.c_str());
+	}
+	obs_data_set_string(response_data, "error", result->error.c_str());
+	obs_data_set_bool(response_data, "success", result->success);
 }
 
 void vendor_request_invoke(obs_data_t *request_data, obs_data_t *response_data, void *p)
@@ -1000,6 +1166,9 @@ bool obs_module_load(void)
 			 ctd_vertical_use_profile_encoder, nullptr);
 	proc_handler_add(ph, "void ctd_vertical_reload_scenes(out bool success, out string error)",
 			 ctd_vertical_reload_scenes, nullptr);
+	proc_handler_add(ph, "void ctd_vertical_set_enabled(in bool enabled, out bool success, out string error)",
+			 ctd_vertical_set_enabled, nullptr);
+	proc_handler_add(ph, "void ctd_vertical_get_enabled(out bool enabled)", ctd_vertical_get_enabled, nullptr);
 	proc_handler_add(ph,
 			 "void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, "
 			 "in int keyint_sec, out bool success, out string error)",
@@ -1047,6 +1216,9 @@ void obs_module_post_load(void)
 		}
 	}
 	obs_data_array_release(canvas);
+	if (CanvasDock *dock = ctd_vertical_dock()) { /* CTD: the on/off switch as loaded */
+		ctd_vertical_on = dock->CtdEnabled();
+	}
 
 	if (!vendor) {
 		vendor = obs_websocket_register_vendor("aitum-vertical-canvas");
@@ -1075,6 +1247,8 @@ void obs_module_post_load(void)
 	obs_websocket_vendor_register_request(vendor, "add_chapter", vendor_request_add_chapter, nullptr);
 	obs_websocket_vendor_register_request(vendor, "pause_recording", vendor_request_pause_recording, nullptr);
 	obs_websocket_vendor_register_request(vendor, "unpause_recording", vendor_request_unpause_recording, nullptr);
+	obs_websocket_vendor_register_request(vendor, "get_enabled", vendor_request_get_enabled, nullptr);
+	obs_websocket_vendor_register_request(vendor, "set_enabled", vendor_request_set_enabled, nullptr);
 }
 
 void obs_module_unload(void)
@@ -1101,6 +1275,8 @@ void obs_module_unload(void)
 		obs_websocket_vendor_unregister_request(vendor, "add_chapter");
 		obs_websocket_vendor_unregister_request(vendor, "pause_recording");
 		obs_websocket_vendor_unregister_request(vendor, "unpause_recording");
+		obs_websocket_vendor_unregister_request(vendor, "get_enabled");
+		obs_websocket_vendor_unregister_request(vendor, "set_enabled");
 	}
 	obs_frontend_remove_event_callback(frontend_event, nullptr);
 }
@@ -1274,6 +1450,11 @@ bool CanvasDock::HasScene(QString sceneName) const
 
 void CanvasDock::CheckReplayBuffer(bool start)
 {
+	/* CTD: while the vertical canvas is off, its video goes as soon as none of its outputs runs (an output still
+	 * stopping when it was switched off ends up here). Backtrack doesn't start: StartReplayBuffer refuses. */
+	if (!CtdEnabled()) {
+		DestroyVideo();
+	}
 	if (replayAlwaysOn) {
 		StartReplayBuffer();
 		return;
@@ -1346,8 +1527,12 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 {
 	if (!settings) {
 		settings = obs_data_create();
-		obs_data_set_bool(settings, "backtrack", true);
-		first_time = true;
+                /* CTD: Backtrack (a replay buffer of the vertical) starts with every stream by default. A server CTD OBS
+                 * (supervised by Relay Pro, CTD_OBS_SUPERVISED=1) has no one to save a replay and no GPU to spare: it
+                 * starts off there; a person can still switch it on, and a saved setting is kept */
+                const char *supervised = getenv("CTD_OBS_SUPERVISED");
+                obs_data_set_bool(settings, "backtrack", !(supervised && strcmp(supervised, "1") == 0));
+                first_time = true;
 	}
 	partnerBlockTime = (time_t)obs_data_get_int(settings, "partner_block");
 	canvas_width = (uint32_t)obs_data_get_int(settings, "width");
@@ -1423,6 +1608,8 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	}
 
 	preview_disabled = obs_data_get_bool(settings, "preview_disabled");
+	/* CTD: the on/off switch; a config.json without it (older builds) means on, as before */
+	ctd_enabled = !obs_data_has_user_value(settings, "enabled") || obs_data_get_bool(settings, "enabled");
 
 	virtual_cam_warned = obs_data_get_bool(settings, "virtual_cam_warned");
 
@@ -1577,9 +1764,7 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 		new QPushButton(QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.PreviewConextMenu.Enable")));
 	connect(enablePreviewButton, &QPushButton::clicked, [this] {
 		preview_disabled = false;
-		obs_display_set_enabled(preview->GetDisplay(), true);
-		preview->setVisible(true);
-		previewDisabledWidget->setVisible(false);
+		CtdApplyPreview(); /* CTD: stays hidden while the vertical canvas is off */
 	});
 	l->addWidget(enablePreviewButton);
 
@@ -1588,8 +1773,23 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	mainLayout->addWidget(previewDisabledWidget, 1);
 	previewDisabledWidget->setVisible(preview_disabled);
 
+	/* CTD: shown instead of the preview while the vertical canvas is off */
+	ctdOffLabel = new QLabel(QString::fromUtf8(obs_module_text("VerticalIsOff")));
+	ctdOffLabel->setAlignment(Qt::AlignCenter);
+	ctdOffLabel->setWordWrap(true);
+	mainLayout->addWidget(ctdOffLabel, 1);
+	ctdOffLabel->setVisible(false);
+
 	auto buttonRow = new QHBoxLayout(this);
 	buttonRow->setContentsMargins(0, 0, 0, 0);
+
+	/* CTD: the on/off switch, first in the row of output buttons */
+	ctdEnabledCheck = new QCheckBox(QString::fromUtf8(obs_module_text("VerticalOn")));
+	ctdEnabledCheck->setObjectName(QStringLiteral("canvasEnabled"));
+	ctdEnabledCheck->setToolTip(QString::fromUtf8(obs_module_text("VerticalOnTooltip")));
+	ctdEnabledCheck->setChecked(CtdEnabled());
+	connect(ctdEnabledCheck, &QCheckBox::clicked, this, [this](bool on) { CtdEnabledClicked(on); });
+	buttonRow->addWidget(ctdEnabledCheck);
 
 	auto streamButtonGroup = new QWidget();
 	auto streamButtonGroupLayout = new QHBoxLayout();
@@ -1788,6 +1988,7 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	setStyleSheet(QString::fromUtf8("QPushButton{padding-left: 4px; padding-right: 4px;}"));
 
 	mainLayout->addLayout(buttonRow);
+	CtdApplyEnabledUi(); /* CTD: the output buttons and the preview follow the on/off switch */
 
 	obs_enter_graphics();
 
@@ -2292,6 +2493,12 @@ void CanvasDock::DrawBackdrop(float cx, float cy)
 
 void CanvasDock::DrawPreview(void *data, uint32_t cx, uint32_t cy)
 {
+	/* CTD: a server CTD OBS has no screen anyone looks at: the dock's preview would draw the whole vertical scene
+	 * again every frame (on a server without a GPU, ~7 ms of each frame) */
+	static const bool headless = ctd_headless();
+	if (headless) {
+		return;
+	}
 	CanvasDock *window = static_cast<CanvasDock *>(data);
 
 	uint32_t sourceCX = window->canvas_width;
@@ -3812,9 +4019,7 @@ bool CanvasDock::HandleMouseReleaseEvent(QMouseEvent *event)
 		QAction *a =
 			popup.addAction(QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.Preview.Disable")), [this] {
 				preview_disabled = !preview_disabled;
-				obs_display_set_enabled(preview->GetDisplay(), !preview_disabled);
-				preview->setVisible(!preview_disabled);
-				previewDisabledWidget->setVisible(preview_disabled);
+				CtdApplyPreview(); /* CTD: stays hidden while the vertical canvas is off */
 			});
 		auto projectorMenu = popup.addMenu(QString::fromUtf8(obs_frontend_get_locale_string("PreviewProjector")));
 		AddProjectorMenuMonitors(projectorMenu, this, SLOT(OpenPreviewProjector()));
@@ -5522,7 +5727,9 @@ bool CanvasDock::StartVideo()
 	obs_source_release(s);
 
 	bool started_video = false;
-	if (!obs_canvas_has_video(canvas)) {
+	/* CTD: while the vertical canvas is off it gets no video mix (libobs would render it every frame); the canvas and
+	 * its scenes are still there to edit */
+	if (!obs_canvas_has_video(canvas) && CtdEnabled()) {
 		obs_video_info ovi;
 		obs_get_video_info(&ovi);
 		ovi.base_width = canvas_width;
@@ -5595,6 +5802,10 @@ void CanvasDock::VirtualCamButtonClicked()
 
 void CanvasDock::StartVirtualCam()
 {
+	if (CtdRefuseStart("the virtual camera")) {
+		virtualCamButton->setChecked(false);
+		return;
+	}
 	CheckReplayBuffer(true);
 	const auto output = obs_frontend_get_virtualcam_output();
 	if (obs_output_active(output)) {
@@ -5836,6 +6047,10 @@ void CanvasDock::RecordButtonClicked()
 
 void CanvasDock::StartRecord()
 {
+	if (CtdRefuseStart("the recording")) {
+		recordButton->setChecked(false);
+		return;
+	}
 	if (obs_output_active(recordOutput)) {
 		return;
 	}
@@ -6183,6 +6398,9 @@ void CanvasDock::ShowNoReplayOutputError()
 void CanvasDock::StartReplayBuffer()
 {
 	if (obs_output_active(replayOutput)) {
+		return;
+	}
+	if (CtdRefuseStart("Backtrack")) { /* also when CheckReplayBuffer would start it */
 		return;
 	}
 
@@ -6747,8 +6965,53 @@ void CanvasDock::StreamButtonMultiMenu(QMenu *menu)
 	}
 }
 
+/* CTD: OBS's own reconnect settings for an output (obs_output_create's defaults: 20 tries, 2 s apart), put back before
+ * each start: switching the canvas off turns reconnecting off on its way out (CtdStopOutputsAndWait). */
+static void ctd_restore_reconnect(obs_output_t *output)
+{
+	if (output) {
+		obs_output_set_reconnect_settings(output, 20, 2);
+	}
+}
+
+/* CTD: the output runs, or was started and still connects (not active yet). UI thread. */
+static bool CtdStreamOutputBusy(const StreamServer &s)
+{
+	return s.output && (s.ctd_started || obs_output_active(s.output));
+}
+
+/* CTD: stop a stream output, also while it still connects: obs_output_stop does nothing to an output that isn't active
+ * yet, so it would go live after this; obs_output_force_stop stops it, waiting here for its connect attempt to end
+ * (the protocol's connect timeout at most). Returns true when it stopped something. UI thread. */
+static bool CtdStopStreamOutput(StreamServer &s)
+{
+	if (!s.output) {
+		return false;
+	}
+	if (obs_output_active(s.output)) {
+		obs_output_stop(s.output);
+		return true;
+	}
+	if (s.ctd_started) {
+		blog(LOG_INFO, "[CTD] vertical: stopping '%s' while it connects", s.name.c_str());
+		obs_output_force_stop(s.output);
+		return true;
+	}
+	return false;
+}
+
 void CanvasDock::StartStreamOutput(std::vector<StreamServer>::iterator it)
 {
+	/* CTD: no UI here, this also runs on the thread that called aitum_vertical_start_stream_output */
+	if (CtdRefuseStart("the stream output '" + (it->name.empty() ? it->stream_server : it->name) + "'")) {
+		return;
+	}
+	/* CTD: already running, or started and still connecting (supervised mode starts CTD Relay's output both here, from
+	 * the CTD plugin, and in StartStream, with the main stream): starting it again would hang this thread */
+	if (CtdStreamOutputBusy(*it)) {
+		blog(LOG_INFO, "[CTD] vertical: '%s' is already starting or running", it->name.c_str());
+		return;
+	}
 	CreateStreamOutput(it);
 	const bool started_video = StartVideo();
 	if (it->settings && obs_data_get_bool(it->settings, "advanced") && obs_get_module("aitum-multistream")) {
@@ -6833,7 +7096,10 @@ void CanvasDock::StartStreamOutput(std::vector<StreamServer>::iterator it)
 		output_take_audio_encoder(it->output, GetStreamAudioEncoder(), 0);
 	}
 	it->stopping = false;
-	if (!obs_output_start(it->output)) {
+	ctd_restore_reconnect(it->output);
+	if (obs_output_start(it->output)) {
+		it->ctd_started = true;
+	} else {
 		if (started_video) {
 			DestroyVideo();
 		}
@@ -6906,6 +7172,7 @@ void CanvasDock::CreateStreamOutput(std::vector<StreamServer>::iterator it)
 			name += it->name;
 		}
 		it->output = obs_output_create(type, name.c_str(), nullptr, nullptr);
+		it->ctd_started = false;
 		obs_output_set_service(it->output, it->service);
 	}
 	config_t *config = obs_frontend_get_profile_config();
@@ -7021,9 +7288,14 @@ obs_encoder_t *CanvasDock::GetStreamAudioEncoder()
 
 void CanvasDock::StartStream()
 {
+	if (CtdRefuseStart("the stream")) {
+		streamButton->setChecked(false);
+		return;
+	}
 	bool to_start = false;
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
-		if (obs_output_active(it->output)) {
+		/* CTD: also one that was started and still connects: starting it again hangs this thread (ctd_started) */
+		if (CtdStreamOutputBusy(*it)) {
 			return;
 		}
 		if (it->enabled) {
@@ -7171,7 +7443,9 @@ void CanvasDock::StartStream()
 			obs_output_update(it->output, output_settings);
 		}
 		it->stopping = false;
+		ctd_restore_reconnect(it->output);
 		if (obs_output_start(it->output)) {
+			it->ctd_started = true;
 			success = true;
 		} else {
 			it->stopping = true;
@@ -7191,8 +7465,7 @@ void CanvasDock::StopStream()
 	streamButton->setChecked(false);
 	bool done = false;
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
-		if (obs_output_active(it->output)) {
-			obs_output_stop(it->output);
+		if (CtdStopStreamOutput(*it)) { /* CTD: also one that still connects */
 			done = true;
 		}
 	}
@@ -7236,6 +7509,7 @@ void CanvasDock::stream_output_stop(void *data, calldata_t *calldata)
 				stream_server = QString::fromUtf8(it->stream_server);
 				stream_key = QString::fromUtf8(it->stream_key);
 				it->stopping = true;
+				it->ctd_started = false;
 			}
 		}
 		d->OnStreamStop(code, arg_last_error, stream_server, stream_key);
@@ -7273,6 +7547,179 @@ void CanvasDock::DestroyVideo()
 			obs_encoder_set_video(obs_output_get_video_encoder(it->output), nullptr);
 		}
 	}
+
+	/* CTD: while the vertical canvas is off, its video mix goes too, so libobs stops rendering the canvas every frame
+	 * (above, only the encoders let go of it; the mix itself stayed). libobs has no call that only drops a mix: a reset
+	 * with an empty video info drops it and makes none (libobs then logs "Invalid video parameters specified"). The
+	 * empty video info also keeps obs_reset_video (a profile or video settings change) from making it again. */
+	if (!CtdEnabled()) {
+		blog(LOG_INFO, "[CTD] vertical: the vertical canvas is off: removing its video");
+		obs_video_info none = {};
+		obs_canvas_reset_video(canvas, &none);
+		if (obs_canvas_has_video(canvas)) {
+			blog(LOG_WARNING, "[CTD] vertical: the canvas video is still in use, it stays");
+		}
+	}
+}
+
+/* CTD: the on/off switch. Logs and returns true when the vertical canvas is off, so the caller doesn't start `what`.
+ * No UI: callers that own a button reset it themselves. */
+bool CanvasDock::CtdRefuseStart(const std::string &what) const
+{
+	if (CtdEnabled()) {
+		return false;
+	}
+	blog(LOG_INFO, "[CTD] vertical: the vertical canvas is off: not starting %s", what.c_str());
+	return true;
+}
+
+/* CTD: the preview shows while the canvas is on and the preview isn't disabled; "Vertical is off" shows while it's off */
+void CanvasDock::CtdApplyPreview()
+{
+	const bool on = CtdEnabled();
+	obs_display_set_enabled(preview->GetDisplay(), on && !preview_disabled);
+	preview->setVisible(on && !preview_disabled);
+	previewDisabledWidget->setVisible(on && preview_disabled);
+	if (ctdOffLabel) {
+		ctdOffLabel->setVisible(!on);
+	}
+}
+
+/* CTD: the "On" box, the output buttons (disabled while off) and the preview follow the switch. UI thread. */
+void CanvasDock::CtdApplyEnabledUi()
+{
+	const bool on = CtdEnabled();
+	if (ctdEnabledCheck && ctdEnabledCheck->isChecked() != on) {
+		ctdEnabledCheck->setChecked(on);
+	}
+	for (QPushButton *button :
+	     {streamButton, streamButtonMulti, recordButton, replayEnableButton, replayButton, virtualCamButton}) {
+		button->setEnabled(on);
+	}
+	CtdApplyPreview();
+}
+
+/* CTD: the dock's "On" box was clicked. Turning it on while OBS draws in software asks first (both canvases then take
+ * most of the machine). UI thread. */
+void CanvasDock::CtdEnabledClicked(bool on)
+{
+	if (on && !CtdEnabled() && ctd_software_rendering()) {
+		const auto answer = QMessageBox::warning(this, QString::fromUtf8(obs_module_text("Vertical")),
+							 QString::fromUtf8(obs_module_text("VerticalOnSoftwareWarning")),
+							 QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+		if (answer != QMessageBox::Yes) {
+			CtdApplyEnabledUi();
+			return;
+		}
+	}
+	if (SetCtdEnabled(on)) {
+		save_canvas();
+	}
+}
+
+/* CTD: turn the vertical canvas on or off (UI thread). Returns false when it already was. Off: the flag goes off first,
+ * so every start refuses from here on and ctd_vertical_get_enabled already reads false while the outputs stop (the CTD
+ * plugin tells the switch's stop of CTD Relay's output from a person's stop by it); then the outputs stop and the video
+ * mix goes. On: starts are allowed again and the video mix is made, as at startup (LoadScenes); nothing starts. No
+ * dialog here: the procs and vendor requests call this on headless servers. The caller saves config.json. */
+bool CanvasDock::SetCtdEnabled(bool on)
+{
+	if (CtdEnabled() == on) {
+		return false;
+	}
+	ctd_enabled = on;
+	if (this == ctd_vertical_dock()) {
+		ctd_vertical_on = on;
+	}
+	blog(LOG_INFO, "[CTD] vertical: the vertical canvas is now %s", on ? "on" : "off");
+	auto announce = [this, on]() {
+		const auto e = obs_data_create();
+		obs_data_set_bool(e, "enabled", on);
+		SendVendorEvent("enabled_changed", e);
+		obs_data_release(e);
+	};
+	if (on) {
+		StartVideo();
+		announce();
+	} else {
+		/* CTD: said at once, before its outputs stop (closing an SRT output can take seconds): the flag is already
+		 * off, so CTD OBS Web's /healthz says so now and Relay Pro starts its own vertical sooner */
+		announce();
+		CtdStopOutputsAndWait();
+	}
+	CtdApplyEnabledUi();
+	return true;
+}
+
+/* CTD: switching off: stop every output of this canvas that runs (its stream outputs, CTD Relay's too, the recording,
+ * Backtrack and the virtual camera) and wait for them as the destructor does, at most 10 s, then drop the video mix.
+ * They stop on their own threads, and their "stop" handlers only queue work for this thread, so this wait never needs
+ * this thread. One that hasn't stopped by then drops the video when it has (CheckReplayBuffer). Nothing to stop: no
+ * wait. */
+void CanvasDock::CtdStopOutputsAndWait()
+{
+	/* CTD: off is final until a person switches it on: no stream output may reconnect on its way out. When the canvas
+	 * goes off, Relay Pro publishes its own vertical at once and its media server drops our connection while it still
+	 * stops; libobs would take that drop (OBS_OUTPUT_DISCONNECTED) as a reason to reconnect, and publish to the vertical
+	 * input again with the canvas off. The next start restores OBS's defaults (ctd_restore_reconnect). */
+	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+		if (it->output) {
+			obs_output_set_reconnect_settings(it->output, 0, 0);
+		}
+	}
+	/* a stream output that still connects isn't active yet, so the tracking and StopStream below would pass it by and
+	 * it would go live with the canvas off: stop it first (this waits for its connect attempt to end); one that did
+	 * connect is active now and is waited for below */
+	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+		if (it->output && it->ctd_started && !obs_output_active(it->output)) {
+			CtdStopStreamOutput(*it);
+		}
+	}
+	std::list<obs_output_t *> stopping; /* own references: the virtual camera's stop handler drops the dock's */
+	auto track = [&stopping](obs_output_t *output) {
+		if (obs_output_active(output)) {
+			stopping.push_back(obs_output_get_ref(output));
+		}
+	};
+	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+		track(it->output);
+	}
+	track(recordOutput);
+	track(replayOutput);
+	track(virtualCamOutput);
+	if (!stopping.empty()) {
+		blog(LOG_INFO, "[CTD] vertical: the vertical canvas is off: stopping %zu output(s)", stopping.size());
+		/* a stream with a delay would go on sending for the delay; off means now */
+		for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+			if (obs_output_active(it->output) && obs_output_get_active_delay(it->output) > 0) {
+				obs_output_force_stop(it->output);
+			}
+		}
+		StopStream();
+		StopRecord();
+		StopReplayBuffer();
+		StopVirtualCam();
+	}
+	int wait = 100;
+	while (!stopping.empty() && wait-- > 0) {
+		for (auto it = stopping.begin(); it != stopping.end();) {
+			if (obs_output_active(*it)) {
+				++it;
+				continue;
+			}
+			obs_output_release(*it);
+			it = stopping.erase(it);
+		}
+		if (!stopping.empty()) {
+			os_sleep_ms(100);
+		}
+	}
+	for (auto output : stopping) {
+		blog(LOG_WARNING, "[CTD] vertical: '%s' is still stopping; the canvas video goes when it has stopped",
+		     obs_output_get_name(output));
+		obs_output_release(output);
+	}
+	DestroyVideo();
 }
 
 obs_scene_t *CanvasDock::GetCurrentScene()
@@ -7324,7 +7771,10 @@ bool CanvasDock::CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &
 	ovi.base_height = height;
 	ovi.output_width = width;
 	ovi.output_height = height;
-	obs_canvas_reset_video(canvas, &ovi);
+	/* CTD: switched off, the canvas has no video and gets none: the new size is used when it is switched on */
+	if (CtdEnabled()) {
+		obs_canvas_reset_video(canvas, &ovi);
+	}
 	OBSSourceAutoRelease t = obs_weak_source_get_source(source);
 	if (obs_source_get_type(t) == OBS_SOURCE_TYPE_TRANSITION)
 		obs_transition_set_size(t, width, height);
@@ -7373,6 +7823,7 @@ obs_data_t *CanvasDock::SaveSettings()
 	obs_data_set_int(save_data, "height", canvas_height);
 	obs_data_set_int(save_data, "partner_block", partnerBlockTime);
 	obs_data_set_bool(save_data, "preview_disabled", preview_disabled);
+	obs_data_set_bool(save_data, "enabled", CtdEnabled()); /* CTD: the on/off switch */
 	obs_data_set_bool(save_data, "virtual_cam_warned", virtual_cam_warned);
 	obs_data_set_int(save_data, "streaming_video_bitrate", streamingVideoBitrate);
 	obs_data_set_bool(save_data, "streaming_match_main", streamingMatchMain);
@@ -8224,7 +8675,9 @@ void CanvasDock::HandleRecordError(int code, QString last_error)
 			blog(LOG_WARNING, "[CTD] vertical: record stop error %i", code);
 		}
 	}
-	if (code == OBS_OUTPUT_UNSUPPORTED && isVisible()) {
+	if (ctd_headless()) {
+		/* CTD: logged above; no box on a server */
+	} else if (code == OBS_OUTPUT_UNSUPPORTED && isVisible()) {
 		QMessageBox::critical(this, QString::fromUtf8(obs_frontend_get_locale_string("Output.RecordFail.Title")),
 				      QString::fromUtf8(obs_frontend_get_locale_string("Output.RecordFail.Unsupported")));
 
@@ -8352,7 +8805,9 @@ void CanvasDock::OnStreamStop(int code, QString last_error, QString stream_serve
 			blog(LOG_WARNING, "[CTD] vertical: stream stop error %i", code);
 		}
 	}
-	if (encode_error) {
+	if (ctd_headless()) {
+		/* CTD: logged above; no box on a server */
+	} else if (encode_error) {
 		QString msg = last_error.isEmpty()
 				      ? QString::fromUtf8(obs_frontend_get_locale_string("Output.StreamEncodeError.Msg"))
 				      : QString::fromUtf8(obs_frontend_get_locale_string("Output.StreamEncodeError.Msg.LastError"))
@@ -8579,9 +9034,7 @@ bool CanvasDock::show_preview_hotkey(void *data, obs_hotkey_pair_id id, obs_hotk
 		return false;
 	}
 	d->preview_disabled = false;
-	obs_display_set_enabled(d->preview->GetDisplay(), true);
-	d->preview->setVisible(true);
-	d->previewDisabledWidget->setVisible(false);
+	d->CtdApplyPreview(); /* CTD: stays hidden while the vertical canvas is off */
 
 	return true;
 }
@@ -8598,9 +9051,7 @@ bool CanvasDock::hide_preview_hotkey(void *data, obs_hotkey_pair_id id, obs_hotk
 		return false;
 	}
 	d->preview_disabled = true;
-	obs_display_set_enabled(d->preview->GetDisplay(), false);
-	d->preview->setVisible(false);
-	d->previewDisabledWidget->setVisible(true);
+	d->CtdApplyPreview();
 	return true;
 }
 
@@ -9224,9 +9675,7 @@ void CanvasDock::StopStreamOutput(std::string name)
 {
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); it++) {
 		if (it->name == name) {
-			if (it->output) {
-				obs_output_stop(it->output);
-			}
+			CtdStopStreamOutput(*it); /* CTD: also while it still connects */
 			break;
 		}
 	}
