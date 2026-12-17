@@ -26,6 +26,24 @@ export default async function ({ page, phone, fake, check, until, openNav }) {
     check(shown.text.includes('Software rendering (no GPU)') && shown.text.includes(NAME), 'W2 stats: words plus the renderer\'s name (for screen readers)');
     check(shown.title === NAME && shown.tip === NAME, 'W2 stats: the renderer\'s name is the tooltip');
     check(shown.mark, 'W2 stats: a warning mark as well as words and colour');
+    check(shown.text.includes('A 720p camera is the supported setup without a graphics card.'), 'W2 stats: says what is supported without a graphics card');
+
+    // desktop (1280 px): the Outputs table's header cells sit over their columns
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    fake.state.verticalStream = 'live';
+    await until(async () => (await page.$$('#drawer-stats [data-output]')).length === 2, 6000);
+    const cols = await page.evaluate(() => {
+      const t = document.querySelector('#drawer-stats .w7-outtable');
+      const x = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; };
+      return { head: [...t.querySelectorAll('thead th')].map(x), rows: [...t.querySelectorAll('tbody [data-output]')].map((tr) => [...tr.children].map(x)),
+        aligns: [...t.querySelectorAll('thead th')].map((th) => getComputedStyle(th).textAlign) };
+    });
+    const lined = cols.head.length === 3 && cols.rows.every((r) => r.length === 3 && r.every(([l, rt], i) => Math.abs(l - cols.head[i][0]) <= 1 && Math.abs(rt - cols.head[i][1]) <= 1));
+    check(lined, `W2 stats desktop: Output, Bitrate and Dropped sit over their columns (${JSON.stringify(cols.head)} vs ${JSON.stringify(cols.rows[0])})`);
+    check(cols.aligns.join() === 'left,right,right', 'W2 stats desktop: number headers line up with their numbers (right)');
+    fake.state.verticalStream = null;
+    await page.setViewportSize(size);
     const rgb = (hex) => (hex.startsWith('#') ? `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})` : hex);
     check(shown.border === rgb(shown.warn) && shown.border !== rgb(shown.rec) && shown.color !== rgb(shown.rec),
       'W2 stats: a muted warning (amber), not REC red');
