@@ -7621,16 +7621,22 @@ bool CanvasDock::SetCtdEnabled(bool on)
 		ctd_vertical_on = on;
 	}
 	blog(LOG_INFO, "[CTD] vertical: the vertical canvas is now %s", on ? "on" : "off");
+	auto announce = [this, on]() {
+		const auto e = obs_data_create();
+		obs_data_set_bool(e, "enabled", on);
+		SendVendorEvent("enabled_changed", e);
+		obs_data_release(e);
+	};
 	if (on) {
 		StartVideo();
+		announce();
 	} else {
+		/* CTD: said at once, before its outputs stop (closing an SRT output can take seconds): the flag is already
+		 * off, so CTD OBS Web's /healthz says so now and Relay Pro starts its own vertical sooner */
+		announce();
 		CtdStopOutputsAndWait();
 	}
 	CtdApplyEnabledUi();
-	const auto e = obs_data_create();
-	obs_data_set_bool(e, "enabled", on);
-	SendVendorEvent("enabled_changed", e);
-	obs_data_release(e);
 	return true;
 }
 
