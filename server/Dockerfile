@@ -48,7 +48,7 @@ RUN (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update fai
       libasound2-dev libfdk-aac-dev libfontconfig-dev libfreetype6-dev libjack-jackd2-dev libsndio-dev \
       libspeexdsp-dev libudev-dev libv4l-dev libva-dev libpci-dev libdrm-dev \
       nlohmann-json3-dev libwebsocketpp-dev libasio-dev libqrcodegencpp-dev \
-      libffmpeg-nvenc-dev librist-dev libsrt-openssl-dev \
+      libffmpeg-nvenc-dev librist-dev libsrt-gnutls-dev \
       qt6-base-dev libqt6svg6-dev qt6-base-private-dev libvpl-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
@@ -109,6 +109,11 @@ RUN find /opt/ctd-obs -name 'libcef.so' -exec strip --strip-unneeded {} + \
 # Every library the tree links against must be in server/runtime-packages.sh, the one runtime package list
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh check /opt/ctd-obs
+# One libsrt only: FFmpeg links libsrt-gnutls, so OBS's own SRT code must too. Two copies (the OpenSSL libsrt.so.1.5
+# beside libsrt-gnutls.so.1.5) run each other's static destructors on the same objects and abort at every exit.
+RUN if find /opt/ctd-obs -type f -name '*.so*' -exec readelf -d {} + 2>/dev/null | grep -q 'NEEDED.*\[libsrt\.so'; then \
+      echo "a module links the OpenSSL libsrt (libsrt.so); FFmpeg uses libsrt-gnutls: two libsrt crash at exit" >&2; \
+      exit 1; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS web-deps
