@@ -32,7 +32,7 @@ export const panel = {
       row('encoder', 'Skipped frames due to encoding lag', 'The encoder could not keep up'),
       row('missed', 'Missed frames due to rendering lag', 'OBS could not render a frame in time'),
       row('network', 'Dropped frames (network)', 'Frames the stream could not send'));
-    const outputsBody = h('tbody', { 'data-role': 'output-rows' });
+    const outputsBody = h('tbody', { 'data-role': 'output-rows', role: 'rowgroup' });
     const table = (caption, body) => h('table', { class: 'w7-table' }, h('caption', {}, caption), h('thead', { class: 'w7-sr' }, h('tr', {}, h('th', {}, 'Measure'), h('th', {}, 'Value'), h('th', {}, 'Status'))), body);
     const updated = h('p', { class: 'w7-dim', 'data-role': 'updated' }, 'Waiting for the first reading…');
     // A server without a GPU renders in software (Mesa llvmpipe): say so in words, with the GL renderer's name as
@@ -65,7 +65,10 @@ export const panel = {
       }
     }
     el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, renderNote, table('System', system), table('Frames', frames),
-      h('table', { class: 'w7-table' }, h('caption', {}, 'Outputs'), h('thead', {}, h('tr', {}, h('th', {}, 'Output'), h('th', {}, 'Bitrate'), h('th', {}, 'Dropped'))), outputsBody), updated));
+      // on a phone each output stacks (css/lanes/w7.css): explicit roles keep it a table for screen readers
+      h('table', { class: 'w7-table w7-outputs', role: 'table' }, h('caption', {}, 'Outputs'),
+        h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Output'),
+          h('th', { role: 'columnheader' }, 'Bitrate'), h('th', { role: 'columnheader' }, 'Dropped'))), outputsBody), updated));
 
     const set = (key, text, lvl) => {
       const r = rows.get(key);
@@ -118,13 +121,13 @@ export const panel = {
         if (st && last && now > last.at) kbps = Math.max(0, ((st.outputBytes - last.bytes) * 8) / (now - last.at));
         if (st) prev.set(o.outputName, { bytes: st.outputBytes || 0, at: now });
         else prev.delete(o.outputName);
-        return h('tr', { 'data-output': o.outputName },
-          h('th', { scope: 'row' }, o.outputName),
-          h('td', { class: 'w7-num' }, st ? (kbps === null ? '…' : fmt.kbps(kbps)) : 'Inactive'),
-          h('td', { class: 'w7-num' }, st ? `${st.outputSkippedFrames || 0} / ${st.outputTotalFrames || 0}` : '—'));
+        return h('tr', { 'data-output': o.outputName, role: 'row' },
+          h('th', { scope: 'row', role: 'rowheader' }, o.outputName),
+          h('td', { class: 'w7-num', role: 'cell', 'data-label': 'Bitrate' }, st ? (kbps === null ? '…' : fmt.kbps(kbps)) : 'Inactive'),
+          h('td', { class: 'w7-num', role: 'cell', 'data-label': 'Dropped' }, st ? `${st.outputSkippedFrames || 0} / ${st.outputTotalFrames || 0}` : '—'));
       }));
       if (verticalOff && !outs.some((o) => isVertical(o.outputName))) lines.push(offRow('Vertical'));
-      outputsBody.replaceChildren(...(lines.length ? lines : [h('tr', {}, h('td', { colspan: 3, class: 'w7-dim' }, 'No outputs reported'))]));
+      outputsBody.replaceChildren(...(lines.length ? lines : [h('tr', { role: 'row' }, h('td', { colspan: 3, class: 'w7-dim', role: 'cell' }, 'No outputs reported'))]));
       updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
     }
     own.every(2000, tick);

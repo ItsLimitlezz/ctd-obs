@@ -576,14 +576,27 @@ html.relay-shell .banner {
     padding: 0 6px 0 9px;
   }
 }
+@media (max-width: 400px) {
+  /* a tighter LIVE pill (dot, word and time all stay) leaves the profile name some room */
+  .pro-live-pill {
+    gap: var(--space-1);
+    padding: 0 8px;
+    letter-spacing: 0.06em;
+  }
+}
 @media (max-width: 720px) {
+  /* never wider than the switcher around it: it shrank, the button ran over the LIVE timer */
   .pro-profile-button {
-    max-width: 130px;
+    max-width: min(130px, 100%);
   }
   .pro-live-summary-word {
     display: none;
   }
+  /* our bar grows a second row for the SENDING / REC pills (shell.css): a fixed 48 px put them over Program's
+     caption and scene name */
   html.relay-shell .topbar {
     top: var(--pro-topbar-h);
+    height: auto;
+    min-height: 48px;
   }
 }
