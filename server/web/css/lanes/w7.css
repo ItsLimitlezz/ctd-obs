@@ -91,6 +91,22 @@
 .w7-table th, .w7-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--w7-line); font-weight: 400; }
 .w7-table td.w7-num { font-family: var(--w7-num); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .w7-table td.w7-flag { width: 1%; white-space: nowrap; font-size: 12px; }
+/* names (outputs such as vertical_canvas_stream) break anywhere, so the table never runs off a phone */
+.w7-table th[scope='row'] { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .w7-table th, .w7-table td { padding: 8px 4px; }
+}
+/* phone: each output stacks, its name on top, then Bitrate and Dropped side by side with their labels, so
+   neither column can run off screen whatever the numbers are */
+@media (max-width: 480px) {
+  .w7-outputs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .w7-outputs tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--w7-line); }
+  .w7-outputs th[scope='row'] { grid-column: 1 / -1; }
+  .w7-outputs th, .w7-outputs td { padding: 0; border-bottom: 0; text-align: left; }
+  .w7-outputs td.w7-num { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .w7-outputs td[data-label]::before { content: attr(data-label); display: block; font: 400 12px var(--font-body); color: var(--w7-dim); }
+  .w7-outputs td[colspan] { grid-column: 1 / -1; }
+}
 .w7-outputs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .w7-output { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; background: var(--w7-card); border: 1px solid var(--w7-line); border-radius: var(--w7-radius); padding: 10px 12px; }
 .w7-output.live { border-color: var(--w7-magenta); }
