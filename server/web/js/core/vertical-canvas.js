@@ -1,4 +1,4 @@
-// The vertical canvas's on/off switch (Relay Pro Max, the CTO's no-GPU decision). Aitum Vertical (ctd-vertical-canvas)
+// The vertical canvas's on/off switch (Relay Max, the CTO's no-GPU decision). Aitum Vertical (ctd-vertical-canvas)
 // answers obs-websocket vendor requests under the vendor name "aitum-vertical-canvas":
 //   get_enabled {width?, height?}           → { enabled, success }
 //   set_enabled {enabled, width?, height?}  → { success, error }   (no size: the Relay canvas; switching off stops the
@@ -54,7 +54,7 @@ export function onVerticalEnabled(obs, fn) {
 
 // asked before switching the vertical off while it is on air (Lucia), with any renderer
 export const ON_AIR_WARNING =
-  'The vertical is on air. Switching it off stops it now; inside Relay Pro, Relay makes the vertical from the landscape again within a few seconds.';
+  'The vertical is on air. Switching it off stops it now; in Relay Max, Relay makes the vertical from the landscape again within a few seconds.';
 
 // is the vertical output on air? Any of: the CTD plugin's GetSupervisedState (outputs.vertical.state live or
 // reconnecting), the canvas's own status (streaming), or the vertical entry of GetProgramScenes (streaming, desktop too)

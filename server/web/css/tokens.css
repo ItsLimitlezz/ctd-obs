@@ -27,8 +27,8 @@
 }
 
 :root {
-  /* ===== Shared tokens: the same names and values as Relay Pro Max (relay/web/src/styles.css; W8's
-     docs/ctd/web-ui-review.md Part 3), so /obs/ inside Relay Pro Max looks like one product.
+  /* ===== Shared tokens: the same names and values as Relay Max (relay/web/src/styles.css; W8's
+     docs/ctd/web-ui-review.md Part 3), so /obs/ inside Relay Max looks like one product.
      PANELS USE THESE NAMES. No hex and no font-family in panel CSS. ===== */
   color-scheme: dark;
   --bg: #04070c; /* void */

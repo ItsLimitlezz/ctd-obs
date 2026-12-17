@@ -1,4 +1,4 @@
-// The CTD plugin's GetSupervisedState as Relay Pro Max's supervised mode reports it (ctd-obs-plugin #84,
+// The CTD plugin's GetSupervisedState as Relay Max's supervised mode reports it (ctd-obs-plugin #84,
 // docs/supervised.md section 6a), for CTD OBS Web's server tests (/healthz). Answers only after a test sets a
 // state with fake.plugins['supervised-health'].set(...); until then it passes the request on (another lane's fake,
 // or "no such vendor request", as an older plugin).

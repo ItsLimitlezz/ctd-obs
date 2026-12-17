@@ -1,5 +1,5 @@
 // Lane W9: Aitum Vertical's on/off switch (vendor "aitum-vertical-canvas") and the renderer the CTD plugin reports in
-// GetSupervisedState (Relay Pro Max). Tests drive it through fake.plugins['w9-vertical']:
+// GetSupervisedState (Relay Max). Tests drive it through fake.plugins['w9-vertical']:
 //   setCanvas({ switchable, enabled })  switchable false = an older canvas without get_enabled
 //   setRenderer('software' | 'gpu' | null), slowOff(ms), refuseNext(error), flip(enabled)
 // API as in ctd-vertical-canvas PR #24: get_enabled → {enabled, success}; set_enabled {enabled} → {success, error};

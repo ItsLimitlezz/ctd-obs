@@ -4,7 +4,7 @@
 // Data: GetProgramScenes (the "vertical" entry: scene, sceneUuid, streaming, outputs); obs-websocket's
 // GetSourceScreenshot by sourceUuid (never by name: names are per canvas); events ProgramSceneChanged and
 // OutputStateChanged with canvas "vertical".
-// On/off (Relay Pro Max): the canvas's own switch (js/core/vertical-canvas.js). Off, the picture reads "Vertical is off"
+// On/off (Relay Max): the canvas's own switch (js/core/vertical-canvas.js). Off, the picture reads "Vertical is off"
 // (Relay makes the vertical from the landscape meanwhile); the scenes and sources stay editable. Switching it on
 // without a graphics card asks first. An older canvas without the switch shows none.
 

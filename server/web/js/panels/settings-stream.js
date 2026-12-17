@@ -27,11 +27,11 @@ export async function buildStream(ctx, env) {
   const known = type === 'rtmp_custom' || type === 'whip_custom' || type === 'rtmp_common';
   if (env.supervised) {
     body.append(
-      note('Relay Pro Max: this server streams to the CTD Relay running next to it, and CTD Relay sends the show on ' +
-        'to your destinations. Change where the show goes in Relay Pro, not here.', 'info'),
+      note('Relay Max: this server streams to the CTD Relay running next to it, and CTD Relay sends the show on ' +
+        'to your destinations. Change where the show goes in Relay, not here.', 'info'),
       readOnly('Service', describe(type, settings)),
     );
-    return { form, el: body, alwaysLocked: 'Set by Relay Pro', apply: async () => {} };
+    return { form, el: body, alwaysLocked: 'Set by Relay', apply: async () => {} };
   }
   if (!known) {
     body.append(
