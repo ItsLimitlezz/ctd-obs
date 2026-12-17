@@ -1856,10 +1856,13 @@ void obs_enum_sources(bool (*enum_proc)(void *, obs_source_t *), void *param)
 					break;
 				}
 			}
-			obs_source_release(s);
 		}
 
-		source = (obs_source_t *)source->context.hh_uuid.next;
+		/* CTD: the next source is read while s is still held, as in obs_canvas_enum_scenes: an input that enum_proc
+		 * removed (ClearSceneData) and that nothing else holds is destroyed by this release */
+		obs_source_t *next = (obs_source_t *)source->context.hh_uuid.next;
+		obs_source_release(s);
+		source = next;
 	}
 
 	pthread_mutex_unlock(&obs->data.sources_mutex);
@@ -1879,10 +1882,17 @@ void obs_canvas_enum_scenes(obs_canvas_t *canvas, bool (*enum_proc)(void *, obs_
 				obs_source_release(s);
 				break;
 			}
-			obs_source_release(s);
 		}
 
-		source = (obs_source_t *)source->context.hh.next;
+		/* CTD: the next scene is read while s is still held. enum_proc may remove s (OBSBasic::ClearSceneData
+		 * does, at exit and on every scene collection change); releasing it then destroys it, and the destruction
+		 * thread wipes its context (hh.next too) at any moment after that. Read after the release, hh.next could
+		 * be NULL and the walk ended early: the scenes after s were never removed, kept their sources past
+		 * ClearSceneData ("Not all sources were cleared") and were destroyed after those sources in obs_shutdown,
+		 * releasing them again (CTD OBS server, SIGSEGV in obs_source_release on tiny_tubular_task) */
+		obs_source_t *next = (obs_source_t *)source->context.hh.next;
+		obs_source_release(s);
+		source = next;
 	}
 
 	pthread_mutex_unlock(&canvas->sources_mutex);

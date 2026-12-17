@@ -211,11 +211,15 @@ void obs_canvas_destroy(obs_canvas_t *canvas)
 
 	obs_source_t *source = canvas->sources;
 	while (source) {
+		/* CTD: the next scene is read before this one is released: the release may destroy it, and the
+		 * destruction thread then wipes its hh.next (see obs_canvas_enum_scenes) */
+		obs_source_t *next = source->context.hh.next;
+
 		/* Canvases can hold strong refs to scene sources, release them here. */
 		if (canvas->flags & SCENE_REF && obs_source_is_scene(source))
 			obs_source_release(source);
 
-		source = source->context.hh.next;
+		source = next;
 	}
 
 	obs_context_data_remove_uuid(&canvas->context, &obs->data.canvases_mutex, &obs->data.canvases);
