@@ -6965,6 +6965,15 @@ void CanvasDock::StreamButtonMultiMenu(QMenu *menu)
 	}
 }
 
+/* CTD: OBS's own reconnect settings for an output (obs_output_create's defaults: 20 tries, 2 s apart), put back before
+ * each start: switching the canvas off turns reconnecting off on its way out (CtdStopOutputsAndWait). */
+static void ctd_restore_reconnect(obs_output_t *output)
+{
+	if (output) {
+		obs_output_set_reconnect_settings(output, 20, 2);
+	}
+}
+
 /* CTD: the output runs, or was started and still connects (not active yet). UI thread. */
 static bool CtdStreamOutputBusy(const StreamServer &s)
 {
@@ -7087,6 +7096,7 @@ void CanvasDock::StartStreamOutput(std::vector<StreamServer>::iterator it)
 		output_take_audio_encoder(it->output, GetStreamAudioEncoder(), 0);
 	}
 	it->stopping = false;
+	ctd_restore_reconnect(it->output);
 	if (obs_output_start(it->output)) {
 		it->ctd_started = true;
 	} else {
@@ -7433,6 +7443,7 @@ void CanvasDock::StartStream()
 			obs_output_update(it->output, output_settings);
 		}
 		it->stopping = false;
+		ctd_restore_reconnect(it->output);
 		if (obs_output_start(it->output)) {
 			it->ctd_started = true;
 			success = true;
@@ -7647,6 +7658,15 @@ bool CanvasDock::SetCtdEnabled(bool on)
  * wait. */
 void CanvasDock::CtdStopOutputsAndWait()
 {
+	/* CTD: off is final until a person switches it on: no stream output may reconnect on its way out. When the canvas
+	 * goes off, Relay Pro publishes its own vertical at once and its media server drops our connection while it still
+	 * stops; libobs would take that drop (OBS_OUTPUT_DISCONNECTED) as a reason to reconnect, and publish to the vertical
+	 * input again with the canvas off. The next start restores OBS's defaults (ctd_restore_reconnect). */
+	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+		if (it->output) {
+			obs_output_set_reconnect_settings(it->output, 0, 0);
+		}
+	}
 	/* a stream output that still connects isn't active yet, so the tracking and StopStream below would pass it by and
 	 * it would go live with the canvas off: stop it first (this waits for its connect attempt to end); one that did
 	 * connect is active now and is waited for below */
