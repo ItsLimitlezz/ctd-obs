@@ -58,6 +58,14 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         skippedFrames: (stats.renderSkippedFrames || 0) + (stats.outputSkippedFrames || 0),
         outputs: { ...health.outputs },
       };
+      // the frame rate OBS is set to (fps above is what it really draws): Relay compares the two
+      try {
+        const v = await call('GetVideoSettings');
+        if (v && v.fpsNumerator > 0 && v.fpsDenominator > 0)
+          next.fpsTarget = Math.round((v.fpsNumerator / v.fpsDenominator) * 100) / 100;
+      } catch {
+        // left out
+      }
       // Relay Pro Max: the CTD plugin's own state per output when it reports one (GetSupervisedState, plugin #84):
       // live | reconnecting | starting | stopped (by a person) | unset | error, as Relay's card reads them
       let supervised = null;
@@ -154,6 +162,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       const body = { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
         cpu: identified ? health.cpu : 0, skippedFrames: health.skippedFrames };
       if (typeof health.verticalCanvas === 'boolean') body.verticalCanvas = health.verticalCanvas; // absent: on (older)
+      if (identified && health.fpsTarget) body.fpsTarget = health.fpsTarget;
       if (health.renderer) { // only once the plugin has said (missing: unknown, Relay shows nothing)
         body.renderer = health.renderer;
         body.rendererName = health.rendererName;
