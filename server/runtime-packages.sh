@@ -78,7 +78,13 @@ list)
 	;;
 install)
 	export DEBIAN_FRONTEND=noninteractive
-	apt-get update
+	# Ubuntu's mirrors answer "File has unexpected size … Mirror sync in progress?" at times: try again
+	for try in 1 2 3 4 5; do
+		apt-get update && break
+		[ "$try" = 5 ] && exit 1
+		echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2
+		sleep 30
+	done
 	# shellcheck disable=SC2046 # one argument per package
 	apt-get install -y --no-install-recommends $(list)
 	rm -rf /var/lib/apt/lists/*

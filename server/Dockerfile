@@ -36,7 +36,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 # OBS's Linux build dependencies (.github/scripts/utils.zsh/setup_ubuntu), without Wayland, PipeWire, VLC and
 # scripting, which a server doesn't use
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build pkg-config git ccache file ca-certificates xz-utils \
       libglib2.0-dev extra-cmake-modules libcurl4-openssl-dev \
       libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
@@ -113,7 +113,7 @@ RUN sh /tmp/runtime-packages.sh check /opt/ctd-obs
 # ---------------------------------------------------------------------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS web-deps
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+RUN (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /web-server
 COPY server/web-server/package.json server/web-server/package-lock.json ./
@@ -167,7 +167,7 @@ FROM ${UBUNTU_IMAGE} AS bundle
 ARG DEBIAN_FRONTEND=noninteractive
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh install \
-    && apt-get update && apt-get install -y --no-install-recommends patchelf xkb-data x11-xkb-utils python3 \
+    && (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends patchelf xkb-data x11-xkb-utils python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=assemble /opt/ctd-obs /out/opt/ctd-obs
 COPY server/bundle.sh /tmp/bundle.sh
@@ -191,7 +191,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # CTD OBS's runtime packages (server/runtime-packages.sh), plus tini (PID 1) for this image
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh install \
-    && apt-get update && apt-get install -y --no-install-recommends tini \
+    && (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/* /tmp/runtime-packages.sh \
     && (userdel --remove ubuntu 2>/dev/null || true) \
     && useradd --uid 1000 --create-home --home-dir /home/ctd --shell /usr/sbin/nologin ctd \
