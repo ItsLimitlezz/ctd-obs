@@ -1362,8 +1362,12 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 {
 	if (!settings) {
 		settings = obs_data_create();
-		obs_data_set_bool(settings, "backtrack", true);
-		first_time = true;
+                /* CTD: Backtrack (a replay buffer of the vertical) starts with every stream by default. A server CTD OBS
+                 * (supervised by Relay Pro, CTD_OBS_SUPERVISED=1) has no one to save a replay and no GPU to spare: it
+                 * starts off there; a person can still switch it on, and a saved setting is kept */
+                const char *supervised = getenv("CTD_OBS_SUPERVISED");
+                obs_data_set_bool(settings, "backtrack", !(supervised && strcmp(supervised, "1") == 0));
+                first_time = true;
 	}
 	partnerBlockTime = (time_t)obs_data_get_int(settings, "partner_block");
 	canvas_width = (uint32_t)obs_data_get_int(settings, "width");
