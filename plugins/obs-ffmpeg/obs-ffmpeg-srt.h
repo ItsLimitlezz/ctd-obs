@@ -18,6 +18,7 @@
 #pragma once
 #include <obs-module.h>
 #include "obs-ffmpeg-url.h"
+#include <util/threading.h> /* CTD OBS: libsrt_users_mutex */
 #include <srt/srt.h>
 #include <libavformat/avformat.h>
 #ifdef _WIN32
@@ -83,7 +84,47 @@ typedef struct SRTContext {
 	int tsbpd;
 	double time; // time in s in order to post logs at definite intervals
 	struct srt_err last_error;
+	bool srt_started; /* CTD OBS: holds one libsrt_startup() reference (see below) */
 } SRTContext;
+
+/* CTD OBS: srt_startup()/srt_cleanup() are process-wide, and libsrt (seen in 1.5.4) doesn't count a caller while its
+ * garbage-collector thread already runs (CUDTUnited::startup() returns before m_iInstanceCount++), so the first
+ * srt_cleanup() stops that thread, and on its way out it closes every SRT socket in the process. With two SRT
+ * outputs (the main stream and the vertical canvas), stopping one cut the other: its next srt_epoll_wait() failed
+ * with "All sockets removed from epoll, waiting would deadlock" and it reconnected. So obs-ffmpeg counts its own
+ * open connections and calls srt_cleanup() only when the last one closes. Each SRTContext holds at most one
+ * reference, so closing a context twice (a failed open is closed inside libsrt_open() and again by its caller)
+ * releases it once. */
+static pthread_mutex_t libsrt_users_mutex = PTHREAD_MUTEX_INITIALIZER;
+static long libsrt_users = 0;
+
+static int libsrt_startup(SRTContext *s)
+{
+	int ret = 0;
+	pthread_mutex_lock(&libsrt_users_mutex);
+	if (!s->srt_started) {
+		/* Always call it: it is a no-op while libsrt runs, and restarts libsrt if another user of the library
+		 * in this process (FFmpeg's own srt:// protocol) has cleaned it up. */
+		ret = srt_startup();
+		if (ret >= 0) {
+			libsrt_users++;
+			s->srt_started = true;
+		}
+	}
+	pthread_mutex_unlock(&libsrt_users_mutex);
+	return ret;
+}
+
+static void libsrt_cleanup(SRTContext *s)
+{
+	pthread_mutex_lock(&libsrt_users_mutex);
+	if (s->srt_started) {
+		s->srt_started = false;
+		if (--libsrt_users == 0)
+			srt_cleanup();
+	}
+	pthread_mutex_unlock(&libsrt_users_mutex);
+}
 
 #define OBS_OUTPUT_TIMEDOUT -10
 
@@ -663,7 +704,7 @@ static int libsrt_open(URLContext *h, const char *uri)
 	char buf[1024];
 	int ret = 0;
 
-	if (srt_startup() < 0) {
+	if (libsrt_startup(s) < 0) { /* CTD OBS: counted, see libsrt_startup() */
 		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / libsrt]: libsrt failed to load");
 		return OBS_OUTPUT_ERROR;
 	} else {
@@ -841,7 +882,7 @@ static int libsrt_open(URLContext *h, const char *uri)
 err:
 	av_freep(&s->smoother);
 	av_freep(&s->streamid);
-	srt_cleanup();
+	libsrt_cleanup(s); /* CTD OBS: was srt_cleanup(), see libsrt_startup() */
 	return ret;
 }
 
@@ -911,10 +952,11 @@ static int libsrt_close(URLContext *h)
 	int err = srt_close(s->fd);
 	if (err < 0) {
 		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / libsrt]: %s", srt_getlasterror_str());
+		libsrt_cleanup(s); /* CTD OBS: release this context's reference even so */
 		return -1;
 	}
 
-	srt_cleanup();
+	libsrt_cleanup(s); /* CTD OBS: was srt_cleanup(), see libsrt_startup() */
 	blog(LOG_INFO, "[obs-ffmpeg mpegts muxer / libsrt]: SRT connection closed");
 
 	return 0;
