@@ -84,6 +84,9 @@
 .w7-val.warn, .w7-lvl.warn { color: var(--w7-warn); }
 .w7-val.bad, .w7-lvl.bad { color: var(--w7-bad); }
 .w7-lvl.ok { color: var(--w7-ok); }
+/* Software rendering (no GPU): a muted warning, amber mark and border, text in ink (never REC red) */
+.w7-render { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--w7-warn); border-radius: var(--w7-radius); background: var(--color-warn-soft); color: var(--w7-ink); font-weight: 600; }
+.w7-render-ico { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--w7-warn); color: var(--w7-warn); font: 700 12px var(--w7-display); }
 
 /* stats table / outputs */
 .w7-table { width: 100%; border-collapse: collapse; margin: 0 0 14px; }

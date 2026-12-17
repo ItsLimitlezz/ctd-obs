@@ -35,7 +35,36 @@ export const panel = {
     const outputsBody = h('tbody', { 'data-role': 'output-rows', role: 'rowgroup' });
     const table = (caption, body) => h('table', { class: 'w7-table' }, h('caption', {}, caption), h('thead', { class: 'w7-sr' }, h('tr', {}, h('th', {}, 'Measure'), h('th', {}, 'Value'), h('th', {}, 'Status'))), body);
     const updated = h('p', { class: 'w7-dim', 'data-role': 'updated' }, 'Waiting for the first reading…');
-    el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, table('System', system), table('Frames', frames),
+    // A server without a GPU renders in software (Mesa llvmpipe): say so in words, with the GL renderer's name as
+    // its tooltip and for screen readers. Only when the plugin says "software" (GetSupervisedState.renderer,
+    // ctd-obs-plugin #87); nothing for "gpu", or when the field or the request is missing (older plugin, desktop).
+    const rendererName = h('span', { class: 'w7-sr' });
+    const renderNote = h('p', { class: 'w7-render', role: 'note', 'data-role': 'renderer', hidden: true },
+      h('span', { class: 'w7-render-ico', 'aria-hidden': 'true' }, '!'), h('span', {}, 'Software rendering (no GPU)'), rendererName);
+    // GetSupervisedState, every tick: the renderer, and whether the vertical output is off (Relay makes the vertical,
+    // plugin #88); null without the request (an older plugin, or a desktop CTD OBS)
+    async function supervisedState() {
+      try {
+        const r = await obs.vendor('GetSupervisedState');
+        return r && typeof r === 'object' ? r : null;
+      } catch {
+        return null;
+      }
+    }
+    function renderer(r) {
+      const software = !!r && r.renderer === 'software';
+      const name = software && typeof r.rendererName === 'string' ? r.rendererName.trim().slice(0, 200) : '';
+      renderNote.hidden = !software;
+      rendererName.textContent = name ? ` (${name})` : '';
+      if (name) {
+        renderNote.title = name;
+        renderNote.dataset.tip = name;
+      } else {
+        renderNote.removeAttribute('title');
+        delete renderNote.dataset.tip;
+      }
+    }
+    el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, renderNote, table('System', system), table('Frames', frames),
       // on a phone each output stacks (css/lanes/w7.css): explicit roles keep it a table for screen readers
       h('table', { class: 'w7-table w7-outputs', role: 'table' }, h('caption', {}, 'Outputs'),
         h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Output'),
@@ -48,6 +77,9 @@ export const panel = {
     };
 
     async function tick() {
+      const sup = await supervisedState();
+      renderer(sup);
+      const verticalOff = !!(sup && sup.outputs && sup.outputs.vertical && sup.outputs.vertical.state === 'off');
       const [stats, stream, list] = await Promise.all([
         obs.call('GetStats'),
         obs.call('GetStreamStatus').catch(() => null),
@@ -72,7 +104,16 @@ export const panel = {
 
       const outs = (list && list.outputs) || [];
       const now = performance.now();
+      // the vertical output while it's off: no numbers, the reason in words
+      const isVertical = (name) => /vertical/i.test(name);
+      const offRow = (name) => h('tr', { 'data-output': name, 'data-off': '', role: 'row' },
+        h('th', { scope: 'row', role: 'rowheader' }, name),
+        h('td', { colspan: 2, class: 'w7-dim w7-off', role: 'cell' }, 'Off (Relay makes the vertical)'));
       const lines = await Promise.all(outs.map(async (o) => {
+        if (verticalOff && isVertical(o.outputName)) {
+          prev.delete(o.outputName);
+          return offRow(o.outputName);
+        }
         let st = null;
         if (o.outputActive) st = await obs.call('GetOutputStatus', { outputName: o.outputName }).catch(() => null);
         let kbps = null;
@@ -85,6 +126,7 @@ export const panel = {
           h('td', { class: 'w7-num', role: 'cell', 'data-label': 'Bitrate' }, st ? (kbps === null ? '…' : fmt.kbps(kbps)) : 'Inactive'),
           h('td', { class: 'w7-num', role: 'cell', 'data-label': 'Dropped' }, st ? `${st.outputSkippedFrames || 0} / ${st.outputTotalFrames || 0}` : '—'));
       }));
+      if (verticalOff && !outs.some((o) => isVertical(o.outputName))) lines.push(offRow('Vertical'));
       outputsBody.replaceChildren(...(lines.length ? lines : [h('tr', { role: 'row' }, h('td', { colspan: 3, class: 'w7-dim', role: 'cell' }, 'No outputs reported'))]));
       updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
     }
