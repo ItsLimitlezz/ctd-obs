@@ -1824,9 +1824,9 @@ audio_t *obs_get_audio(void)
 
 video_t *obs_get_video(void)
 {
-	/* CTD: NULL while obs_reset_video remakes the main canvas's mix (freed first, then made again). Other threads ask
-	 * too: obs-websocket answers GetStats on its own thread pool, and reading through the missing mix crashed CTD OBS
-	 * when a client asked during a video reset (the supervised first-run setup, 1 start in 7 on llvmpipe) */
+	/* CTD: NULL while obs_reset_video remakes the main canvas's mix (freed first, then made again). Other threads
+	 * ask too: obs-websocket answers GetStats on its own thread pool, and reading through the missing mix crashed
+	 * CTD OBS when a client asked during a video reset (the supervised first-run setup, 1 start in 7 on llvmpipe) */
 	struct obs_core_video_mix *mix = obs->data.main_canvas->mix;
 	return mix ? mix->video : NULL;
 }
