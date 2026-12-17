@@ -6965,10 +6965,42 @@ void CanvasDock::StreamButtonMultiMenu(QMenu *menu)
 	}
 }
 
+/* CTD: the output runs, or was started and still connects (not active yet). UI thread. */
+static bool CtdStreamOutputBusy(const StreamServer &s)
+{
+	return s.output && (s.ctd_started || obs_output_active(s.output));
+}
+
+/* CTD: stop a stream output, also while it still connects: obs_output_stop does nothing to an output that isn't active
+ * yet, so it would go live after this; obs_output_force_stop stops it, waiting here for its connect attempt to end
+ * (the protocol's connect timeout at most). Returns true when it stopped something. UI thread. */
+static bool CtdStopStreamOutput(StreamServer &s)
+{
+	if (!s.output) {
+		return false;
+	}
+	if (obs_output_active(s.output)) {
+		obs_output_stop(s.output);
+		return true;
+	}
+	if (s.ctd_started) {
+		blog(LOG_INFO, "[CTD] vertical: stopping '%s' while it connects", s.name.c_str());
+		obs_output_force_stop(s.output);
+		return true;
+	}
+	return false;
+}
+
 void CanvasDock::StartStreamOutput(std::vector<StreamServer>::iterator it)
 {
 	/* CTD: no UI here, this also runs on the thread that called aitum_vertical_start_stream_output */
 	if (CtdRefuseStart("the stream output '" + (it->name.empty() ? it->stream_server : it->name) + "'")) {
+		return;
+	}
+	/* CTD: already running, or started and still connecting (supervised mode starts CTD Relay's output both here, from
+	 * the CTD plugin, and in StartStream, with the main stream): starting it again would hang this thread */
+	if (CtdStreamOutputBusy(*it)) {
+		blog(LOG_INFO, "[CTD] vertical: '%s' is already starting or running", it->name.c_str());
 		return;
 	}
 	CreateStreamOutput(it);
@@ -7055,7 +7087,9 @@ void CanvasDock::StartStreamOutput(std::vector<StreamServer>::iterator it)
 		output_take_audio_encoder(it->output, GetStreamAudioEncoder(), 0);
 	}
 	it->stopping = false;
-	if (!obs_output_start(it->output)) {
+	if (obs_output_start(it->output)) {
+		it->ctd_started = true;
+	} else {
 		if (started_video) {
 			DestroyVideo();
 		}
@@ -7128,6 +7162,7 @@ void CanvasDock::CreateStreamOutput(std::vector<StreamServer>::iterator it)
 			name += it->name;
 		}
 		it->output = obs_output_create(type, name.c_str(), nullptr, nullptr);
+		it->ctd_started = false;
 		obs_output_set_service(it->output, it->service);
 	}
 	config_t *config = obs_frontend_get_profile_config();
@@ -7249,7 +7284,8 @@ void CanvasDock::StartStream()
 	}
 	bool to_start = false;
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
-		if (obs_output_active(it->output)) {
+		/* CTD: also one that was started and still connects: starting it again hangs this thread (ctd_started) */
+		if (CtdStreamOutputBusy(*it)) {
 			return;
 		}
 		if (it->enabled) {
@@ -7398,6 +7434,7 @@ void CanvasDock::StartStream()
 		}
 		it->stopping = false;
 		if (obs_output_start(it->output)) {
+			it->ctd_started = true;
 			success = true;
 		} else {
 			it->stopping = true;
@@ -7417,8 +7454,7 @@ void CanvasDock::StopStream()
 	streamButton->setChecked(false);
 	bool done = false;
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
-		if (obs_output_active(it->output)) {
-			obs_output_stop(it->output);
+		if (CtdStopStreamOutput(*it)) { /* CTD: also one that still connects */
 			done = true;
 		}
 	}
@@ -7462,6 +7498,7 @@ void CanvasDock::stream_output_stop(void *data, calldata_t *calldata)
 				stream_server = QString::fromUtf8(it->stream_server);
 				stream_key = QString::fromUtf8(it->stream_key);
 				it->stopping = true;
+				it->ctd_started = false;
 			}
 		}
 		d->OnStreamStop(code, arg_last_error, stream_server, stream_key);
@@ -7604,6 +7641,14 @@ bool CanvasDock::SetCtdEnabled(bool on)
  * wait. */
 void CanvasDock::CtdStopOutputsAndWait()
 {
+	/* a stream output that still connects isn't active yet, so the tracking and StopStream below would pass it by and
+	 * it would go live with the canvas off: stop it first (this waits for its connect attempt to end); one that did
+	 * connect is active now and is waited for below */
+	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); ++it) {
+		if (it->output && it->ctd_started && !obs_output_active(it->output)) {
+			CtdStopStreamOutput(*it);
+		}
+	}
 	std::list<obs_output_t *> stopping; /* own references: the virtual camera's stop handler drops the dock's */
 	auto track = [&stopping](obs_output_t *output) {
 		if (obs_output_active(output)) {
@@ -9604,9 +9649,7 @@ void CanvasDock::StopStreamOutput(std::string name)
 {
 	for (auto it = streamOutputs.begin(); it != streamOutputs.end(); it++) {
 		if (it->name == name) {
-			if (it->output) {
-				obs_output_stop(it->output);
-			}
+			CtdStopStreamOutput(*it); /* CTD: also while it still connects */
 			break;
 		}
 	}

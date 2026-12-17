@@ -95,6 +95,11 @@ public:
 	std::string stream_server;
 	bool enabled = true;
 	bool stopping = false;
+	/* CTD: obs_output_start succeeded and the output's "stop" hasn't come back yet (UI thread). While the output
+	 * still connects (an SRT or RTMP handshake) obs_output_active is false, yet it is started: a second
+	 * obs_output_start then makes the SRT/RIST output join its own running write thread on the calling thread, which
+	 * never returns, and obs_output_stop passes it by. CtdStreamOutputBusy and CtdStopStreamOutput read it. */
+	bool ctd_started = false;
 };
 
 class CanvasDock : public QFrame {
