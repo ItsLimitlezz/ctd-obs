@@ -115,7 +115,7 @@ describe('supervised server', () => {
       const b = r.status === 200 ? await r.json() : null;
       return b && b.ok ? b : null;
     });
-    assert.deepEqual(Object.keys(body).sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']);
+    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
     assert.equal(body.ok, true);
     assert.equal(body.obs, 'running');
     // whatever the fake's GetStats says (other lanes extend the fake), but numbers and from CTD OBS
@@ -342,6 +342,53 @@ describe('health follows the vertical canvas switch at once', () => {
       });
       assert.ok(Date.now() - t0 < 1500, `followed the event within ${Date.now() - t0} ms (the poll is 60 s)`);
       assert.equal(body.outputs.vertical, 'off');
+    } finally {
+      await web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health carries the configured frame rate', () => {
+  it('/healthz fpsTarget is OBS\'s configured fps (GetVideoSettings), next to fps (what it really draws)', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.fpsTarget ? b : null;
+      });
+      const v = obs.fake.state.video;
+      assert.equal(body.fpsTarget, Math.round((v.fpsNumerator / v.fpsDenominator) * 100) / 100);
+      assert.equal(typeof body.fps, 'number');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health while CTD OBS is still loading', () => {
+  it('looks again every 250 ms until the plugin reports the renderer, not only at the next poll', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const web = createWebServer({ env, log: quiet, obsLink: { pollMs: 60_000 } }); // the regular poll: once, at connect
+    const addr = await web.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'starting', vertical: 'starting' }); // supervised, renderer not known yet
+      await until(async () => ((await (await get(`${base}/healthz`)).json()).obs === 'running' ? true : null));
+      await new Promise((r) => setTimeout(r, 400));
+      const t0 = Date.now();
+      sup.set({ landscape: 'live', vertical: 'off' }, { renderer: 'software', rendererName: 'llvmpipe', verticalCanvas: false });
+      const body = await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.renderer ? b : null;
+      });
+      assert.ok(Date.now() - t0 < 1500, `renderer within ${Date.now() - t0} ms (the regular poll is 60 s)`);
+      assert.equal(body.verticalCanvas, false);
     } finally {
       await web.close();
       await new Promise((ok) => obs.http.close(ok));
