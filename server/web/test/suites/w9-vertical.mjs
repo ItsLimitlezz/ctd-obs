@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const out = (name) => join(dirname(fileURLToPath(import.meta.url)), '..', name);
-const WARNING = 'Without a graphics card, both formats need a 720p camera at 24 fps and use most of this server.';
+const WARNING = 'Without a graphics card, a 720p camera is the supported setup. Both formats at once also need 24 fps and use most of this server.';
 const ON_AIR = 'The vertical is on air. Switching it off stops it now; inside Relay Pro, Relay makes the vertical from the landscape again within a few seconds.';
 
 export default async function ({ page, phone, fake, check, until, sleep, openNav }) {
@@ -49,7 +49,7 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   let n = sets().length;
   await click();
   check(await until(async () => !!(await modal())), 'software: switching on asks first');
-  check((await page.textContent('.modal.confirm .modal-body')).trim() === WARNING, 'software: the confirm says exactly Lucia\'s words');
+  check((await page.textContent('.modal.confirm .modal-body')).trim() === WARNING, 'software: the confirm says exactly the CTO\'s words');
   await page.screenshot({ path: out('out-vertical-confirm.png') }).catch(() => {});
   check(!(await page.$('.modal.confirm.confirm-danger')), 'software: a calm confirm, not a red one');
   await page.click('.modal.confirm [data-cancel]');
