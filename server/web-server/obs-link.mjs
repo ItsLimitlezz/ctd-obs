@@ -105,7 +105,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         return;
       }
       if (msg.op === 0) {
-        const d = { rpcVersion: 1, eventSubscriptions: 0 };
+        // Vendors (1 << 9) only: the vertical canvas's enabled_changed makes /healthz follow its switch at once
+        const d = { rpcVersion: 1, eventSubscriptions: 1 << 9 };
         if (msg.d.authentication) d.authentication = obsAuth(password, msg.d.authentication);
         ws.send(JSON.stringify({ op: 1, d }));
       } else if (msg.op === 2) {
@@ -114,6 +115,13 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         everUp = true;
         poll();
         pollTimer = setInterval(poll, pollMs);
+      } else if (msg.op === 5) {
+        // the vertical canvas switched on or off: read it now, not at the next poll (Relay Pro makes or stops its
+        // own vertical from /healthz verticalCanvas)
+        const e = msg.d && msg.d.eventData;
+        if (msg.d && msg.d.eventType === 'VendorEvent' && e && e.vendorName === 'aitum-vertical-canvas' &&
+            e.eventType === 'enabled_changed' && identified)
+          poll();
       } else if (msg.op === 7) {
         const p = pending.get(msg.d.requestId);
         if (!p) return;

@@ -316,6 +316,39 @@ describe('health in Relay Pro Max: the vertical canvas switched off', () => {
   });
 });
 
+describe('health follows the vertical canvas switch at once', () => {
+  it("re-reads on the vertical canvas's enabled_changed event, not only at the next poll", async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const web = createWebServer({ env, log: quiet, obsLink: { pollMs: 60_000 } }); // polls once, at connect
+    const addr = await web.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'live' }, { verticalCanvas: true });
+      await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.obs === 'running' ? b : null;
+      });
+      // the first poll may have run before the state was set: wait for a reading with the canvas on
+      obs.fake.emit('VendorEvent', { vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: true } });
+      await until(async () => ((await (await get(`${base}/healthz`)).json()).verticalCanvas === true ? true : null));
+      sup.set({ landscape: 'live', vertical: 'off' }, { verticalCanvas: false });
+      const t0 = Date.now();
+      obs.fake.emit('VendorEvent', { vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: false } });
+      const body = await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.verticalCanvas === false ? b : null;
+      });
+      assert.ok(Date.now() - t0 < 1500, `followed the event within ${Date.now() - t0} ms (the poll is 60 s)`);
+      assert.equal(body.outputs.vertical, 'off');
+    } finally {
+      await web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
 describe('health while CTD OBS is down', () => {
   it('starting during the grace time, then crashed; still 200 while the page can serve', async () => {
     const env = { CTD_OBS_WS_PORT: '1', CTD_OBS_WS_PASSWORD_FILE: passwordFile };
