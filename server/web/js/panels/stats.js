@@ -40,7 +40,9 @@ export const panel = {
     // ctd-obs-plugin #87); nothing for "gpu", or when the field or the request is missing (older plugin, desktop).
     const rendererName = h('span', { class: 'w7-sr' });
     const renderNote = h('p', { class: 'w7-render', role: 'note', 'data-role': 'renderer', hidden: true },
-      h('span', { class: 'w7-render-ico', 'aria-hidden': 'true' }, '!'), h('span', {}, 'Software rendering (no GPU)'), rendererName);
+      h('span', { class: 'w7-render-ico', 'aria-hidden': 'true' }, '!'),
+      h('span', { class: 'w7-render-text' }, h('strong', {}, 'Software rendering (no GPU)'), rendererName,
+        h('span', { class: 'w7-render-hint' }, 'A 720p camera is the supported setup without a graphics card.')));
     // GetSupervisedState, every tick: the renderer, and whether the vertical output is off (Relay makes the vertical,
     // plugin #88); null without the request (an older plugin, or a desktop CTD OBS)
     async function supervisedState() {
@@ -66,9 +68,10 @@ export const panel = {
     }
     el.replaceChildren(h('div', { class: 'w7 w7-statspanel' }, renderNote, table('System', system), table('Frames', frames),
       // on a phone each output stacks (css/lanes/w7.css): explicit roles keep it a table for screen readers
-      h('table', { class: 'w7-table w7-outputs', role: 'table' }, h('caption', {}, 'Outputs'),
+      // (w7-outtable, not w7-outputs: that's the Outputs panel's list, a grid, which broke this table's columns)
+      h('table', { class: 'w7-table w7-outtable', role: 'table' }, h('caption', {}, 'Outputs'),
         h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Output'),
-          h('th', { role: 'columnheader' }, 'Bitrate'), h('th', { role: 'columnheader' }, 'Dropped'))), outputsBody), updated));
+          h('th', { role: 'columnheader', class: 'w7-num' }, 'Bitrate'), h('th', { role: 'columnheader', class: 'w7-num' }, 'Dropped'))), outputsBody), updated));
 
     const set = (key, text, lvl) => {
       const r = rows.get(key);
