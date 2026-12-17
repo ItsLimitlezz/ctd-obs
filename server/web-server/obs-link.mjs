@@ -10,7 +10,7 @@ export function obsAuth(password, { challenge, salt }) {
   return b64sha(b64sha(password + salt) + challenge);
 }
 
-export function createObsLink({ url, password, log = () => {}, pollMs = 2000, startGraceMs = 120_000, now = Date.now }) {
+export function createObsLink({ url, password, log = () => {}, pollMs = 2000, soonMs = 250, startGraceMs = 120_000, now = Date.now }) {
   const startedAt = now();
   let ws = null;
   let identified = false;
@@ -21,6 +21,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
   let health = { fps: 0, cpu: 0, skippedFrames: 0, outputs: { landscape: 'stopped', vertical: 'stopped' } };
   let pollTimer = null;
   let retryTimer = null;
+  let supervisedSeen = false; // the plugin has answered GetSupervisedState as supervised
+  let soonTimer = null; // a quicker look while the plugin hasn't said what OBS draws with yet (CTD OBS still loading)
 
   const call = (requestType, requestData = {}) =>
     new Promise((resolve, reject) => {
@@ -77,6 +79,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
           supervised = { landscape: o.landscape.state, vertical: o.vertical.state };
         // what OBS draws with (plugin: renderer "software" | "gpu", rendererName): Relay's card says "Software
         // rendering (no GPU)" for "software"; anything else is left out
+        if (d.supervised) supervisedSeen = true;
         if (d.supervised && typeof d.verticalCanvas === 'boolean') next.verticalCanvas = d.verticalCanvas;
         if (d.supervised && RENDERERS.has(d.renderer)) {
           next.renderer = d.renderer;
@@ -97,6 +100,13 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         next.outputs.landscape = s && s.outputActive ? 'live' : 'stopped';
       }
       health = next;
+      // supervised and still loading (no renderer yet): look again in 250 ms, not at the next 2 s poll, so /healthz
+      // has renderer and verticalCanvas as soon as CTD OBS knows them (Relay Pro decides its vertical from them)
+      if (supervisedSeen && !next.renderer && !soonTimer && !stopped)
+        soonTimer = setTimeout(() => {
+          soonTimer = null;
+          if (identified) poll();
+        }, soonMs);
     } catch {
       // the connection's close handler deals with it
     }
@@ -173,6 +183,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       stopped = true;
       clearInterval(pollTimer);
       clearTimeout(retryTimer);
+      clearTimeout(soonTimer);
       if (ws) ws.terminate();
     },
   };
