@@ -1,3 +1,14 @@
 /* Lane W1's styles (Scenes and Sources editing). Only W1 edits this file; index.html links it. Tokens only. */
 @import url('../panels/scenes.css');
 @import url('../panels/sources.css');
+
+/* Stopgap until W0's shared .menu caps its height: the Sources and Scenes menus are longer than a phone (and a
+   900 px desktop) screen, so they scroll instead of running off the bottom. Labels: "<row> actions", "Source actions". */
+.menu[aria-label$=" actions"],
+.menu[aria-label="Source actions"],
+.menu[aria-label="Scene actions"] {
+  max-height: calc(100dvh - var(--space-4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: none; /* openMenu measures the height mid "pop" (scale .97), which places a tall menu ~3% too low */
+}
