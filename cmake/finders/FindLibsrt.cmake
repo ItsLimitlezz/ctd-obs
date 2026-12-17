@@ -94,7 +94,7 @@ endif()
 
 find_library(
   Libsrt_LIBRARY
-  NAMES srt libsrt
+  NAMES srt srt-gnutls libsrt
   HINTS ${PC_Libsrt_LIBRARY_DIRS}
   PATHS /usr/lib /usr/local/lib
   DOC "Libsrt location"

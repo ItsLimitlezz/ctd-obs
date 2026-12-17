@@ -10,7 +10,7 @@ export function obsAuth(password, { challenge, salt }) {
   return b64sha(b64sha(password + salt) + challenge);
 }
 
-export function createObsLink({ url, password, log = () => {}, pollMs = 2000, startGraceMs = 120_000, now = Date.now }) {
+export function createObsLink({ url, password, log = () => {}, pollMs = 2000, soonMs = 250, startGraceMs = 120_000, now = Date.now }) {
   const startedAt = now();
   let ws = null;
   let identified = false;
@@ -21,6 +21,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
   let health = { fps: 0, cpu: 0, skippedFrames: 0, outputs: { landscape: 'stopped', vertical: 'stopped' } };
   let pollTimer = null;
   let retryTimer = null;
+  let supervisedSeen = false; // the plugin has answered GetSupervisedState as supervised
+  let soonTimer = null; // a quicker look while the plugin hasn't said what OBS draws with yet (CTD OBS still loading)
 
   const call = (requestType, requestData = {}) =>
     new Promise((resolve, reject) => {
@@ -34,7 +36,11 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
       ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, requestData } }));
     });
 
-  const SUPERVISED_STATES = new Set(['live', 'reconnecting', 'starting', 'stopped', 'unset', 'error']);
+  // 'off': the vertical canvas is switched off (no GPU: Relay makes the vertical from the landscape)
+  const SUPERVISED_STATES = new Set(['live', 'reconnecting', 'starting', 'stopped', 'unset', 'error', 'off']);
+  const RENDERERS = new Set(['software', 'gpu']);
+  // one printable line of at most 120 characters (Relay Pro's card shows it as a tooltip)
+  const rendererName = (v) => (typeof v === 'string' ? v.replace(/[^\x20-\x7e]/g, ' ').slice(0, 120) : '');
 
   // a canvas's stream state from the CTD plugin's GetProgramScenes entry
   const canvasState = (entry) => {
@@ -54,14 +60,31 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         skippedFrames: (stats.renderSkippedFrames || 0) + (stats.outputSkippedFrames || 0),
         outputs: { ...health.outputs },
       };
+      // the frame rate OBS is set to (fps above is what it really draws): Relay compares the two
+      try {
+        const v = await call('GetVideoSettings');
+        if (v && v.fpsNumerator > 0 && v.fpsDenominator > 0)
+          next.fpsTarget = Math.round((v.fpsNumerator / v.fpsDenominator) * 100) / 100;
+      } catch {
+        // left out
+      }
       // Relay Pro Max: the CTD plugin's own state per output when it reports one (GetSupervisedState, plugin #84):
       // live | reconnecting | starting | stopped (by a person) | unset | error, as Relay's card reads them
       let supervised = null;
       try {
         const r = await call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetSupervisedState', requestData: {} });
-        const o = r.responseData && r.responseData.supervised && r.responseData.outputs;
+        const d = r.responseData || {};
+        const o = d.supervised && d.outputs;
         if (o && SUPERVISED_STATES.has(o.landscape && o.landscape.state) && SUPERVISED_STATES.has(o.vertical && o.vertical.state))
           supervised = { landscape: o.landscape.state, vertical: o.vertical.state };
+        // what OBS draws with (plugin: renderer "software" | "gpu", rendererName): Relay's card says "Software
+        // rendering (no GPU)" for "software"; anything else is left out
+        if (d.supervised) supervisedSeen = true;
+        if (d.supervised && typeof d.verticalCanvas === 'boolean') next.verticalCanvas = d.verticalCanvas;
+        if (d.supervised && RENDERERS.has(d.renderer)) {
+          next.renderer = d.renderer;
+          next.rendererName = rendererName(d.rendererName);
+        }
       } catch {
         // an older plugin, or not supervised: read the outputs as before
       }
@@ -77,6 +100,13 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         next.outputs.landscape = s && s.outputActive ? 'live' : 'stopped';
       }
       health = next;
+      // supervised and still loading (no renderer yet): look again in 250 ms, not at the next 2 s poll, so /healthz
+      // has renderer and verticalCanvas as soon as CTD OBS knows them (Relay Pro decides its vertical from them)
+      if (supervisedSeen && !next.renderer && !soonTimer && !stopped)
+        soonTimer = setTimeout(() => {
+          soonTimer = null;
+          if (identified) poll();
+        }, soonMs);
     } catch {
       // the connection's close handler deals with it
     }
@@ -93,7 +123,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         return;
       }
       if (msg.op === 0) {
-        const d = { rpcVersion: 1, eventSubscriptions: 0 };
+        // Vendors (1 << 9) only: the vertical canvas's enabled_changed makes /healthz follow its switch at once
+        const d = { rpcVersion: 1, eventSubscriptions: 1 << 9 };
         if (msg.d.authentication) d.authentication = obsAuth(password, msg.d.authentication);
         ws.send(JSON.stringify({ op: 1, d }));
       } else if (msg.op === 2) {
@@ -102,6 +133,13 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
         everUp = true;
         poll();
         pollTimer = setInterval(poll, pollMs);
+      } else if (msg.op === 5) {
+        // the vertical canvas switched on or off: read it now, not at the next poll (Relay Pro makes or stops its
+        // own vertical from /healthz verticalCanvas)
+        const e = msg.d && msg.d.eventData;
+        if (msg.d && msg.d.eventType === 'VendorEvent' && e && e.vendorName === 'aitum-vertical-canvas' &&
+            e.eventType === 'enabled_changed' && identified)
+          poll();
       } else if (msg.op === 7) {
         const p = pending.get(msg.d.requestId);
         if (!p) return;
@@ -131,13 +169,21 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, st
     // the contract's /healthz body
     health() {
       const obs = identified ? 'running' : everUp ? 'crashed' : now() - startedAt < startGraceMs ? 'starting' : 'crashed';
-      return { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
+      const body = { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
         cpu: identified ? health.cpu : 0, skippedFrames: health.skippedFrames };
+      if (typeof health.verticalCanvas === 'boolean') body.verticalCanvas = health.verticalCanvas; // absent: on (older)
+      if (identified && health.fpsTarget) body.fpsTarget = health.fpsTarget;
+      if (health.renderer) { // only once the plugin has said (missing: unknown, Relay shows nothing)
+        body.renderer = health.renderer;
+        body.rendererName = health.rendererName;
+      }
+      return body;
     },
     stop() {
       stopped = true;
       clearInterval(pollTimer);
       clearTimeout(retryTimer);
+      clearTimeout(soonTimer);
       if (ws) ws.terminate();
     },
   };

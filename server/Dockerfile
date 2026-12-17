@@ -36,7 +36,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 # OBS's Linux build dependencies (.github/scripts/utils.zsh/setup_ubuntu), without Wayland, PipeWire, VLC and
 # scripting, which a server doesn't use
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build pkg-config git ccache file ca-certificates xz-utils \
       libglib2.0-dev extra-cmake-modules libcurl4-openssl-dev \
       libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
@@ -48,7 +48,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libasound2-dev libfdk-aac-dev libfontconfig-dev libfreetype6-dev libjack-jackd2-dev libsndio-dev \
       libspeexdsp-dev libudev-dev libv4l-dev libva-dev libpci-dev libdrm-dev \
       nlohmann-json3-dev libwebsocketpp-dev libasio-dev libqrcodegencpp-dev \
-      libffmpeg-nvenc-dev librist-dev libsrt-openssl-dev \
+      libffmpeg-nvenc-dev librist-dev libsrt-gnutls-dev \
       qt6-base-dev libqt6svg6-dev qt6-base-private-dev libvpl-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
@@ -109,11 +109,16 @@ RUN find /opt/ctd-obs -name 'libcef.so' -exec strip --strip-unneeded {} + \
 # Every library the tree links against must be in server/runtime-packages.sh, the one runtime package list
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh check /opt/ctd-obs
+# One libsrt only: FFmpeg links libsrt-gnutls, so OBS's own SRT code must too. Two copies (the OpenSSL libsrt.so.1.5
+# beside libsrt-gnutls.so.1.5) run each other's static destructors on the same objects and abort at every exit.
+RUN if find /opt/ctd-obs -type f -name '*.so*' -exec readelf -d {} + 2>/dev/null | grep -q 'NEEDED.*\[libsrt\.so'; then \
+      echo "a module links the OpenSSL libsrt (libsrt.so); FFmpeg uses libsrt-gnutls: two libsrt crash at exit" >&2; \
+      exit 1; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS web-deps
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+RUN (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /web-server
 COPY server/web-server/package.json server/web-server/package-lock.json ./
@@ -167,7 +172,7 @@ FROM ${UBUNTU_IMAGE} AS bundle
 ARG DEBIAN_FRONTEND=noninteractive
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh install \
-    && apt-get update && apt-get install -y --no-install-recommends patchelf xkb-data x11-xkb-utils python3 \
+    && (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends patchelf xkb-data x11-xkb-utils python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=assemble /opt/ctd-obs /out/opt/ctd-obs
 COPY server/bundle.sh /tmp/bundle.sh
@@ -191,7 +196,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # CTD OBS's runtime packages (server/runtime-packages.sh), plus tini (PID 1) for this image
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
 RUN sh /tmp/runtime-packages.sh install \
-    && apt-get update && apt-get install -y --no-install-recommends tini \
+    && (for try in 1 2 3 4 5; do apt-get update && exit 0; echo "apt-get update failed (try $try of 5): retrying in 30 s" >&2; sleep 30; done; exit 1) && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/* /tmp/runtime-packages.sh \
     && (userdel --remove ubuntu 2>/dev/null || true) \
     && useradd --uid 1000 --create-home --home-dir /home/ctd --shell /usr/sbin/nologin ctd \

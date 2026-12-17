@@ -1,7 +1,10 @@
 // CTD OBS Web's server for supervised mode (Relay Pro Max; contract in the hub, team/plans/RELAY-PRO-MAX.md):
 // Relay Pro runs CTD OBS as a child and proxies /obs/ to this server over loopback, adding its signed identity header.
 //
-//   GET  /healthz            {ok, obs: running|starting|crashed, outputs:{landscape,vertical}, fps, cpu, skippedFrames}
+//   GET  /healthz            {ok, obs: running|starting|crashed, outputs:{landscape,vertical}, fps, cpu, skippedFrames,
+//                            and once known renderer: software|gpu, rendererName, verticalCanvas: true|false,
+//                            fpsTarget (the configured rate; fps is what OBS really draws)
+//                            (false: outputs.vertical is "off")}
 //   GET  <base>/…            the page (server/web/), only with a valid identity header in supervised mode
 //   GET  <base>/config.json  {supervised, basePath}: the page skips its own sign-in when supervised
 //   WS   <base>/ws           obs-websocket on loopback; in supervised mode this server answers obs-websocket's

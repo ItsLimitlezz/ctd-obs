@@ -240,7 +240,10 @@ void CtdHeadlessQuit()
 			qApp->quit();
 		}
 	};
-	if (!active) {
+	/* Never close from inside a modal window's event loop: an output's stop handler (the vertical canvas's
+	 * OnStreamStop) can open a message box, and closing the main window under it deletes the dock that owns the box
+	 * while QDialog::exec() is still on the stack (double free at exit). Answer the window, close on a later tick. */
+	if (!active && !QApplication::activeModalWidget()) {
 		close();
 		return;
 	}
@@ -250,6 +253,10 @@ void CtdHeadlessQuit()
 	QElapsedTimer *waited = new QElapsedTimer();
 	waited->start();
 	QObject::connect(timer, &QTimer::timeout, qApp, [timer, waited, close]() {
+		if (QApplication::activeModalWidget()) {
+			AnswerModal();
+			return;
+		}
 		const bool stillActive = OutputsActive();
 		if (stillActive && waited->elapsed() < kQuitWaitMs) {
 			return;

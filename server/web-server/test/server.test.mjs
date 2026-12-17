@@ -115,7 +115,7 @@ describe('supervised server', () => {
       const b = r.status === 200 ? await r.json() : null;
       return b && b.ok ? b : null;
     });
-    assert.deepEqual(Object.keys(body).sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']);
+    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
     assert.equal(body.ok, true);
     assert.equal(body.obs, 'running');
     // whatever the fake's GetStats says (other lanes extend the fake), but numbers and from CTD OBS
@@ -237,6 +237,160 @@ describe('health in Relay Pro Max (the plugin reports its outputs)', () => {
       assert.ok(['live', 'reconnecting', 'stopped'].includes(body.outputs.landscape));
     } finally {
       await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health in Relay Pro Max: software rendering', () => {
+  it('/healthz says renderer and rendererName once the plugin reports them, and nothing else', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'live' });
+      let body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.landscape === 'live' ? b : null;
+      });
+      assert.equal(body.renderer, undefined, 'not reported: left out');
+      assert.equal(body.rendererName, undefined);
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'software', rendererName: 'llvmpipe (LLVM 19.1.7, 256 bits)\n' + 'x'.repeat(200) });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer ? b : null;
+      });
+      assert.equal(body.renderer, 'software');
+      assert.ok(body.rendererName.startsWith('llvmpipe (LLVM 19.1.7, 256 bits) x'), 'one printable line');
+      assert.equal(body.rendererName.length, 120);
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'quantum', rendererName: 'nope' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer === undefined ? b : null;
+      });
+      assert.equal(body.rendererName, undefined, 'an unknown value: left out');
+      sup.set({ landscape: 'live', vertical: 'live' }, { renderer: 'gpu', rendererName: 'NVIDIA GeForce RTX 4070/PCIe/SSE2' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.renderer === 'gpu' ? b : null;
+      });
+      assert.equal(body.rendererName, 'NVIDIA GeForce RTX 4070/PCIe/SSE2');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health in Relay Pro Max: the vertical canvas switched off', () => {
+  it('/healthz says verticalCanvas and outputs.vertical "off" as the plugin reports them', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'off' }, { verticalCanvas: false });
+      let body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.vertical === 'off' ? b : null;
+      });
+      assert.deepEqual(body.outputs, { landscape: 'live', vertical: 'off' });
+      assert.equal(body.verticalCanvas, false);
+      sup.set({ landscape: 'live', vertical: 'starting' }, { verticalCanvas: true });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.verticalCanvas === true ? b : null;
+      });
+      assert.equal(body.outputs.vertical, 'starting');
+      sup.set({ landscape: 'live', vertical: 'live' });
+      body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.outputs.vertical === 'live' ? b : null;
+      });
+      assert.equal(body.verticalCanvas, undefined, 'an older plugin: left out (Relay reads it as on)');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health follows the vertical canvas switch at once', () => {
+  it("re-reads on the vertical canvas's enabled_changed event, not only at the next poll", async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const web = createWebServer({ env, log: quiet, obsLink: { pollMs: 60_000 } }); // polls once, at connect
+    const addr = await web.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'live', vertical: 'live' }, { verticalCanvas: true });
+      await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.obs === 'running' ? b : null;
+      });
+      // the first poll may have run before the state was set: wait for a reading with the canvas on
+      obs.fake.emit('VendorEvent', { vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: true } });
+      await until(async () => ((await (await get(`${base}/healthz`)).json()).verticalCanvas === true ? true : null));
+      sup.set({ landscape: 'live', vertical: 'off' }, { verticalCanvas: false });
+      const t0 = Date.now();
+      obs.fake.emit('VendorEvent', { vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: false } });
+      const body = await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.verticalCanvas === false ? b : null;
+      });
+      assert.ok(Date.now() - t0 < 1500, `followed the event within ${Date.now() - t0} ms (the poll is 60 s)`);
+      assert.equal(body.outputs.vertical, 'off');
+    } finally {
+      await web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health carries the configured frame rate', () => {
+  it('/healthz fpsTarget is OBS\'s configured fps (GetVideoSettings), next to fps (what it really draws)', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const w = await startWeb(env);
+    try {
+      const body = await until(async () => {
+        const b = await (await get(`${w.base}/healthz`)).json();
+        return b.fpsTarget ? b : null;
+      });
+      const v = obs.fake.state.video;
+      assert.equal(body.fpsTarget, Math.round((v.fpsNumerator / v.fpsDenominator) * 100) / 100);
+      assert.equal(typeof body.fps, 'number');
+    } finally {
+      await w.web.close();
+      await new Promise((ok) => obs.http.close(ok));
+    }
+  });
+});
+
+describe('health while CTD OBS is still loading', () => {
+  it('looks again every 250 ms until the plugin reports the renderer, not only at the next poll', async () => {
+    const obs = await startFakeObs();
+    const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const web = createWebServer({ env, log: quiet, obsLink: { pollMs: 60_000 } }); // the regular poll: once, at connect
+    const addr = await web.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${addr.port}`;
+    try {
+      const sup = obs.fake.plugins['supervised-health'];
+      sup.set({ landscape: 'starting', vertical: 'starting' }); // supervised, renderer not known yet
+      await until(async () => ((await (await get(`${base}/healthz`)).json()).obs === 'running' ? true : null));
+      await new Promise((r) => setTimeout(r, 400));
+      const t0 = Date.now();
+      sup.set({ landscape: 'live', vertical: 'off' }, { renderer: 'software', rendererName: 'llvmpipe', verticalCanvas: false });
+      const body = await until(async () => {
+        const b = await (await get(`${base}/healthz`)).json();
+        return b.renderer ? b : null;
+      });
+      assert.ok(Date.now() - t0 < 1500, `renderer within ${Date.now() - t0} ms (the regular poll is 60 s)`);
+      assert.equal(body.verticalCanvas, false);
+    } finally {
+      await web.close();
       await new Promise((ok) => obs.http.close(ok));
     }
   });

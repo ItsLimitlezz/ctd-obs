@@ -3,7 +3,7 @@
 # its child (as a plain user, no capabilities, no-new-privileges, loopback ports, the files Relay Pro writes) and
 # checks: /healthz answers 200; obs-websocket with the password from the file (server/test/e2e.py); the page loads
 # with a signed identity header and is refused without one; stdout is JSON lines only and never shows the password;
-# SIGTERM stops it cleanly (exit 0); a configuration error exits 78; if the launcher is killed, its children die too.
+# SIGTERM stops it cleanly (exit 0), and a crash while stopping exits 134; a configuration error exits 78; if the launcher is killed, its children die too.
 #
 #   server/test/supervised-test.sh <image>      (PYTHON: a python3 with `websockets`; default python3)
 #
@@ -162,6 +162,36 @@ code=$?
 set -e
 [ "$code" = 78 ] || die "a configuration error exited ${code}, not 78"
 say "configuration error: exit 78"
+
+# A crash while stopping counts as a crash: a stand-in for OBS that aborts on SIGTERM makes the launcher exit 134
+# (128 + SIGABRT), not 0, and say so in a JSON line
+# written through the image as the test's user (the test folder belongs to RUN_UID when it is set)
+docker run --rm -i -v "$work:/data" --user "$user" --entrypoint sh "$image" \
+	-c 'cat >/data/abort-on-term.sh && chmod 0755 /data/abort-on-term.sh' <<'FAKE'
+#!/bin/sh
+trap 'trap - TERM; ulimit -c 0; kill -ABRT $$' TERM
+while :; do sleep 0.2; done
+FAKE
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run -d --name "$name" "${run_args[@]}" \
+	-e CTD_OBS_DATA_DIR=/data/obs \
+	-e CTD_OBS_WS_PASSWORD_FILE=/data/obs-config/ws-password \
+	-e CTD_OBS_IDENTITY_FILE=/data/obs-config/relay-identity.key \
+	-e CTD_OBS_WS_PORT="$ws_port" -e CTD_OBS_WEB_PORT="$web_port" -e CTD_OBS_WEB_BASE_PATH=/obs \
+	-e CTD_OBS_OBS_BIN=/data/abort-on-term.sh \
+	"$image" >/dev/null
+deadline=$((SECONDS + 60))
+until docker logs "$name" 2>/dev/null | grep -q '"event":"obs-started"'; do
+	[ $SECONDS -lt $deadline ] || die "the stand-in OBS wasn't started in 60 s"
+	sleep 1
+done
+sleep 2
+docker stop -t 35 "$name" >/dev/null
+code="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
+[ "$code" = 134 ] || die "a crash while stopping exited ${code}, not 134"
+docker logs "$name" 2>/dev/null | grep '"event":"obs-stop-failed"' | grep -q '"signal":"ABRT"' ||
+	die "no obs-stop-failed line naming ABRT"
+say "a crash while stopping: exit 134 and an obs-stop-failed line"
 
 # Killed launcher (Relay Pro SIGKILLs a hung child): OBS, Xvfb and the web server die with it, so the next start
 # doesn't meet a second OBS on its ports. A shell is PID 1 here (as tini is in Relay Pro's image) and reaps them.

@@ -615,12 +615,14 @@ double video_output_get_frame_rate(const video_t *video)
 
 uint32_t video_output_get_skipped_frames(const video_t *video)
 {
-	return (uint32_t)os_atomic_load_long(&get_const_root(video)->skipped_frames);
+	/* CTD: no video while OBS resets its video (obs_get_video gives NULL then): nothing skipped */
+	return video ? (uint32_t)os_atomic_load_long(&get_const_root(video)->skipped_frames) : 0;
 }
 
 uint32_t video_output_get_total_frames(const video_t *video)
 {
-	return (uint32_t)os_atomic_load_long(&get_const_root(video)->total_frames);
+	/* CTD: no video while OBS resets its video (obs_get_video gives NULL then): no frames */
+	return video ? (uint32_t)os_atomic_load_long(&get_const_root(video)->total_frames) : 0;
 }
 
 /* Note: These four functions below are a very slight bit of a hack.  If the

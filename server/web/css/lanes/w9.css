@@ -1,3 +1,20 @@
 /* Lane W9's styles. Only W9 edits this file; index.html links it.
    The Edit Transform dialog and the preview editor: css/panels/transform.css (tokens only). */
 @import url('../panels/transform.css');
+
+/* the vertical canvas switched off: a calm, readable line in place of the picture */
+#vertical-off {
+  position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--text); font-family: var(--font-display); letter-spacing: 0.02em;
+}
+#vertical-off[hidden] { display: none; }
+
+/* the vertical switch while the canvas switches */
+.ctd-vertical-switch.is-busy .toggle { cursor: progress; }
+.ctd-spinner {
+  display: inline-block; width: 1em; height: 1em; margin-right: var(--space-2); vertical-align: -0.15em;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%;
+  animation: ctd-spin 0.8s linear infinite;
+}
+@keyframes ctd-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ctd-spinner { animation: none; border-top-color: var(--border-strong); } }

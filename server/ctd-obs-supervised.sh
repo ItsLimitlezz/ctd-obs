@@ -6,7 +6,9 @@
 #
 # One process tree: a screen in memory (Xvfb on a free display), CTD OBS in headless mode, and CTD OBS Web's server
 # (node web-server/server.mjs, which answers GET /healthz). No Caddy, no tini needed; it can be exec'd. SIGTERM or
-# SIGINT quits cleanly: CTD OBS stops its outputs and saves, then the web server and the screen stop, exit 0.
+# SIGINT quits cleanly: CTD OBS stops its outputs and saves, then the web server and the screen stop, exit 0. If CTD OBS
+# doesn't quit cleanly (it crashes while stopping, or is killed after 25 s), this script exits with CTD OBS's own status
+# (128 + the signal, e.g. 134 for an abort, 139 for a segfault, 137 when killed), so the supervisor counts a crash.
 # stdout carries JSON log lines only (this script's lifecycle steps and the web server's); CTD OBS's own log is in
 # <data dir>/ctd-obs/logs.
 #
@@ -188,7 +190,14 @@ log config "ready" dataDir "$data_dir" wsPort "$ws_port" webPort "$web_port" bas
 xvfb_pid=""
 web_pid=""
 obs_pid=""
+obs_stop_status=0
 stopping=0
+
+signal_name() { # 134 -> ABRT
+	if [ "$1" -gt 128 ] 2>/dev/null; then
+		kill -l "$(($1 - 128))" 2>/dev/null || echo "$(($1 - 128))"
+	fi
+}
 
 stop_obs() {
 	if [ -n "$obs_pid" ] && kill -0 "$obs_pid" 2>/dev/null; then
@@ -205,7 +214,12 @@ stop_obs() {
 		fi
 	fi
 	if [ -n "$obs_pid" ]; then
-		wait "$obs_pid" 2>/dev/null || true
+		local status=0
+		wait "$obs_pid" 2>/dev/null || status=$?
+		obs_stop_status=$status
+		if [ "$status" != 0 ]; then
+			log_json error obs-stop-failed "CTD OBS didn't quit cleanly" status "$status" signal "$(signal_name "$status")"
+		fi
 	fi
 	obs_pid=""
 }
@@ -226,7 +240,8 @@ stop_all() {
 on_signal() {
 	log stopping "shutting down"
 	stop_all
-	exit 0
+	# CTD OBS's own status when it didn't quit cleanly: a crash while stopping counts as a crash
+	exit "$obs_stop_status"
 }
 trap on_signal TERM INT
 
@@ -309,7 +324,8 @@ while true; do
 		if [ $((SECONDS - obs_started)) -ge 60 ]; then
 			backoff=1
 		fi
-		log_json error obs-exited "CTD OBS exited; starting it again" status "$status" retryInSeconds "$backoff"
+		log_json error obs-exited "CTD OBS exited; starting it again" status "$status" signal "$(signal_name "$status")" \
+			retryInSeconds "$backoff"
 		sleep "$backoff" &
 		wait $! || true
 		[ "$stopping" = 1 ] && break

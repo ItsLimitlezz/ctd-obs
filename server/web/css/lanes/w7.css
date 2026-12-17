@@ -84,13 +84,36 @@
 .w7-val.warn, .w7-lvl.warn { color: var(--w7-warn); }
 .w7-val.bad, .w7-lvl.bad { color: var(--w7-bad); }
 .w7-lvl.ok { color: var(--w7-ok); }
+/* Software rendering (no GPU): a muted warning, amber mark and border, text in ink (never REC red) */
+.w7-render { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--w7-warn); border-radius: var(--w7-radius); background: var(--color-warn-soft); color: var(--w7-ink); font-weight: 600; }
+.w7-render-text { display: grid; gap: 2px; min-width: 0; }
+.w7-render-text strong { font-weight: 600; }
+.w7-render-hint { font-weight: 400; font-size: 13px; color: var(--w7-ink); }
+.w7-render-ico { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--w7-warn); color: var(--w7-warn); font: 700 12px var(--w7-display); }
 
 /* stats table / outputs */
 .w7-table { width: 100%; border-collapse: collapse; margin: 0 0 14px; }
 .w7-table caption { text-align: left; font: 700 13px var(--w7-display); letter-spacing: .08em; text-transform: uppercase; color: var(--w7-dim); padding: 6px 0; }
 .w7-table th, .w7-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--w7-line); font-weight: 400; }
+.w7-table th.w7-num { text-align: right; }
 .w7-table td.w7-num { font-family: var(--w7-num); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .w7-table td.w7-flag { width: 1%; white-space: nowrap; font-size: 12px; }
+/* names (outputs such as vertical_canvas_stream) break anywhere, so the table never runs off a phone */
+.w7-table th[scope='row'] { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .w7-table th, .w7-table td { padding: 8px 4px; }
+}
+/* phone: each output stacks, its name on top, then Bitrate and Dropped side by side with their labels, so
+   neither column can run off screen whatever the numbers are */
+@media (max-width: 480px) {
+  .w7-outtable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .w7-outtable tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--w7-line); }
+  .w7-outtable th[scope='row'] { grid-column: 1 / -1; }
+  .w7-outtable th, .w7-outtable td { padding: 0; border-bottom: 0; text-align: left; }
+  .w7-outtable td.w7-num { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .w7-outtable td[data-label]::before { content: attr(data-label); display: block; font: 400 12px var(--font-body); color: var(--w7-dim); }
+  .w7-outtable td[colspan] { grid-column: 1 / -1; }
+}
 .w7-outputs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .w7-output { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; background: var(--w7-card); border: 1px solid var(--w7-line); border-radius: var(--w7-radius); padding: 10px 12px; }
 .w7-output.live { border-color: var(--w7-magenta); }
