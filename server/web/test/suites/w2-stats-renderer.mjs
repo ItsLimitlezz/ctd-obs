@@ -71,8 +71,19 @@ export default async function ({ page, phone, fake, check, until, openNav }) {
     await p.click('#tabbar [data-view="more"]');
     await p.click('#more-nav [data-nav="stats"]');
     check(await until(() => p.isVisible(note), 8000), 'W2 stats phone: the note shows');
-    const fits = await p.$eval(note, (e) => e.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth);
-    check(fits, 'W2 stats phone: the note fits the screen');
+    // measured once the drawer has finished sliding in (it enters from the right)
+    const measure = () => p.$eval(note, (e) => ({ right: e.getBoundingClientRect().right, sw: document.documentElement.scrollWidth, w: innerWidth,
+      // the drawer's own opening animation (not the endless pulse on a LIVE dot elsewhere)
+      moving: document.getAnimations().some((a) => a.playState === 'running' && a.effect && a.effect.target
+        && a.effect.target.closest && a.effect.target.closest('.drawer, .scrim')
+        && !(a.effect.getComputedTiming && a.effect.getComputedTiming().iterations === Infinity)) }));
+    let m = await measure();
+    await until(async () => {
+      m = await measure();
+      return !m.moving && m.right <= m.w && m.sw <= m.w;
+    }, 4000);
+    check(!m.moving && m.right <= m.w && m.sw <= m.w,
+      `W2 stats phone: the note fits the screen (note ends ${Math.round(m.right)}, page ${m.sw}, screen ${m.w}px)`);
   } finally {
     health.set(null);
   }
