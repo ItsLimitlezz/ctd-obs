@@ -93,3 +93,12 @@
 
 ## W9 status: done
 All W9 PRs are merged: #73 (dialog and editor), #81 (live chip, lane test layout), #85 (groups) and #91 (lane layout and group way-out). Nothing is open.
+
+## Vertical canvas on/off switch (P0, Relay Pro Max): PRs #108 and #112 merged into ctd/main (2026-12-17 18:46 UTC)
+- **Where and how:** a "Vertical canvas" switch in the Vertical drawer. It drives Aitum Vertical's vendor `aitum-vertical-canvas` (`get_enabled` / `set_enabled` / `enabled_changed`, ctd-vertical-canvas #24).
+- **Off:** the picture reads "Vertical is off" and no screenshots are asked for. The vertical stream state is hidden, and the Outputs to Relay row says Relay makes it from the landscape. Scenes and sources stay editable.
+- **Busy:** while switching (switching off stops the outputs first, up to ~10 s), the switch shows a spinner and "Switching…" and can't be clicked twice.
+- **On, no graphics card:** with `renderer: "software"`, a calm confirm says the CTO's words (#112): "Without a graphics card, a 720p camera is the supported setup. Both formats at once also need 24 fps and use most of this server." With a GPU, or on a desktop, it switches without asking.
+- **Off while on air:** it confirms first with any renderer ("Switch off" / "Keep it on", "Keep it on" the default).
+- **Other cases:** an older canvas shows no switch, and a refusal is shown in a toast.
+- **Tests and CI:** `test/fake/w9-vertical.mjs` and `test/suites/w9-vertical.mjs`. W0's fake gained `vendors` and slow (Promise) answers, with W0's OK. run.mjs: 1186 passed, 0 failed; CI was green on both PRs.
