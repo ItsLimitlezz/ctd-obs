@@ -10,9 +10,9 @@
 
 export const VERTICAL_VENDOR = 'aitum-vertical-canvas';
 
-// asked before switching the vertical on without a graphics card (Lucia, exact words)
+// asked before switching the vertical on without a graphics card (the CTO's words after the Runner's camera tests)
 export const SOFTWARE_WARNING =
-  'Without a graphics card, both formats need a 720p camera at 24 fps and use most of this server.';
+  'Without a graphics card, a 720p camera is the supported setup. Both formats at once also need 24 fps and use most of this server.';
 
 async function vendorCall(obs, requestType, requestData = {}) {
   const r = await obs.call('CallVendorRequest', { vendorName: VERTICAL_VENDOR, requestType, requestData });
