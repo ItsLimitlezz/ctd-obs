@@ -1,4 +1,4 @@
-// Lane W9's suite: the vertical canvas's on/off switch in the Vertical drawer (Relay Pro Max). Fake: test/fake/w9-vertical.mjs.
+// Lane W9's suite: the vertical canvas's on/off switch in the Vertical drawer (Relay Max). Fake: test/fake/w9-vertical.mjs.
 //   off → "Vertical is off" in place of the picture, the vertical stream state hidden, Outputs to Relay says so
 //   on with software rendering → a calm confirm with Lucia's exact words; on with a GPU or on a desktop → no confirm
 //   off while on air → "Switch off" / "Keep it on" (the default); off when not on air → no confirm
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const out = (name) => join(dirname(fileURLToPath(import.meta.url)), '..', name);
 const WARNING = 'Without a graphics card, a 720p camera is the supported setup. Both formats at once also need 24 fps and use most of this server.';
-const ON_AIR = 'The vertical is on air. Switching it off stops it now; inside Relay Pro, Relay makes the vertical from the landscape again within a few seconds.';
+const ON_AIR = 'The vertical is on air. Switching it off stops it now; in Relay Max, Relay makes the vertical from the landscape again within a few seconds.';
 
 export default async function ({ page, phone, fake, check, until, sleep, openNav }) {
   const vf = fake.plugins['w9-vertical'];

@@ -1,5 +1,5 @@
 // Sign-in: the obs-websocket password (kept for this tab only, in sessionStorage), or none in supervised mode
-// (Relay Pro Max: Relay Pro signs people in and CTD OBS Web's server answers obs-websocket's challenge).
+// (Relay Max: Relay Pro signs people in and CTD OBS Web's server answers obs-websocket's challenge).
 
 const PASSWORD_KEY = 'ctd-obs-web.password';
 const $ = (id) => document.getElementById(id);

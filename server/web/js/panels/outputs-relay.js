@@ -1,4 +1,4 @@
-// Outputs to Relay (lane W10): in Relay Pro Max (supervised), OBS's landscape and vertical streams go to this server's
+// Outputs to Relay (lane W10): in Relay Max (supervised), OBS's landscape and vertical streams go to this server's
 // Relay, not to platforms. A card inside the CTD Relay drawer (managed mode only) says so and shows each one's state,
 // bitrate and dropped frames. W7 owns the generic Outputs/Stats; this is only the Relay view.
 // Data:
@@ -132,7 +132,7 @@ export function mountOutputsToRelay(ctx) {
   return { el };
 }
 
-// Its own nav panel in Relay Pro Max (config.json supervised): hidden everywhere else (panel.when). Where only the
+// Its own nav panel in Relay Max (config.json supervised): hidden everywhere else (panel.when). Where only the
 // plugin says managed (no config.json), the CTD Relay drawer shows the same card instead.
 export const panel = {
   id: 'outputs-relay',

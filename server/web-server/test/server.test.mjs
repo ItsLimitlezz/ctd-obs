@@ -210,7 +210,7 @@ describe('supervised server with a wrong password file', () => {
   });
 });
 
-describe('health in Relay Pro Max (the plugin reports its outputs)', () => {
+describe('health in Relay Max (the plugin reports its outputs)', () => {
   it("/healthz outputs are the plugin's six states when it reports them, else read as before", async () => {
     const obs = await startFakeObs();
     const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
@@ -242,7 +242,7 @@ describe('health in Relay Pro Max (the plugin reports its outputs)', () => {
   });
 });
 
-describe('health in Relay Pro Max: software rendering', () => {
+describe('health in Relay Max: software rendering', () => {
   it('/healthz says renderer and rendererName once the plugin reports them, and nothing else', async () => {
     const obs = await startFakeObs();
     const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
@@ -283,7 +283,7 @@ describe('health in Relay Pro Max: software rendering', () => {
   });
 });
 
-describe('health in Relay Pro Max: the vertical canvas switched off', () => {
+describe('health in Relay Max: the vertical canvas switched off', () => {
   it('/healthz says verticalCanvas and outputs.vertical "off" as the plugin reports them', async () => {
     const obs = await startFakeObs();
     const env = { CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };

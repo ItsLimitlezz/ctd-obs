@@ -1,7 +1,7 @@
 # CTD OBS Server: licences and source offer
 
 This applies to every image that carries CTD OBS: the standalone CTD OBS Server image (`server/Dockerfile`) and the
-**Relay Pro Max** product image, where CTD OBS runs as a separate program supervised by Relay Pro. Lucia, 2026-12-16.
+**Relay Max** product image, where CTD OBS runs as a separate program supervised by Relay Pro. Lucia, 2026-12-16.
 Not legal advice; Juan decides how CTD sells it.
 
 ## The programs and their licences
@@ -54,4 +54,4 @@ Not legal advice; Juan decides how CTD sells it.
 
 - **CTD OBS Web:** a "Licences and source" line at the bottom of the page. It links to the CTD OBS repository and
   says CTD OBS is free software under the GPL.
-- **Relay Pro Max docs** (`docs/relay-pro/MAX.md` in the product repository) carry the same table.
+- **Relay Max docs** (`docs/relay-pro/MAX.md` in the product repository) carry the same table.

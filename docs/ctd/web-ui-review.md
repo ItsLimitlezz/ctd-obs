@@ -1,7 +1,7 @@
 # CTD OBS Web: review checklists (OBS parity, UX and brand)
 
 Lane W8 (UX and brand quality), 2026-12-16. This is the checklist every CTD OBS Web PR (base `ctd/f7-web`) and every
-Relay Pro Max `/obs/` screen (relay-pro, base `max`) is reviewed against.
+Relay Max `/obs/` screen (relay-pro, base `max`) is reviewed against.
 
 Juan's bar, verbatim: *"make sure the UI is clean, makes sense and is easy to use. It must have all the funtionality of
 obs too. Also must be on brand".*
@@ -280,7 +280,7 @@ no live frame. Hover/selected/disabled states are distinct from status colours.
 |---|---|
 | **U-1** | **Desktop 1440×900:** header (brand, live status, Controls) → monitors (preview/program, vertical) → docks in OBS order: Scenes · Sources · Audio Mixer · Scene Transitions · Controls. CTD docks come after. The whole main view fits without page scroll at 1440×900; docks scroll inside themselves. |
 | **U-2** | **Phone 390×844:** one column, **no horizontal page scroll**, 16px gutters. Program monitor first, then a sticky bottom bar or header with Stream / Record / scene switcher in thumb reach. Docks become collapsible sections or tabs. Dialogs become full-screen sheets. |
-| **U-3** | **One header pattern** (the same as Relay Pro Max, Part 3): left = wordmark + product name; centre/right = status chips; far right = primary actions + account menu. |
+| **U-3** | **One header pattern** (the same as Relay Max, Part 3): left = wordmark + product name; centre/right = status chips; far right = primary actions + account menu. |
 | **U-4** | **Every dock has the same anatomy:** title (Chakra Petch), a toolbar of icon buttons with labels/tooltips (`+`, `−`, ⚙, ↑, ↓), the list, and an empty state that says what to do ("No sources yet. Add one with +"). |
 | U-5 | No more than one primary (filled) button per view. Secondary actions are outline or ghost. Destructive actions are text in `danger`, never a filled red button next to a primary. |
 | U-6 | Dialogs: a title, the body, then Cancel on the left and the primary action on the right with a verb label ("Add filter", not "OK"). Esc closes, Enter submits, focus is trapped while open and returns to the opener on close. |
@@ -329,10 +329,10 @@ no live frame. Hover/selected/disabled states are distinct from status colours.
 
 ---
 
-## Part 3. One product: shared tokens with Relay Pro Max
+## Part 3. One product: shared tokens with Relay Max
 
 Relay's `relay/web/src/styles.css` (branch `max`) already uses the Night palette from the brand system. CTD OBS Web
-adopts the **same token names and values**, so `/obs/` inside Relay Pro Max and the standalone CTD OBS Web look like one
+adopts the **same token names and values**, so `/obs/` inside Relay Max and the standalone CTD OBS Web look like one
 product. Proposed `tokens.css` (a copy in each repo; Relay's file stays the reference until a shared package exists):
 
 ```css

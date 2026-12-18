@@ -46,9 +46,8 @@ const syncBanner = () => {
 };
 store.on('connection', syncBanner);
 store.on('signedIn', syncBanner);
-// supervised (Relay Max, ONE-APP.md "CTD OBS Web's side"): our own bar is gone (html.supervised): Relay's header owns
-// going live, recording, the engine's health and the way back; the keyboard help stays in the rail and More, and on "?"
-store.on('supervised', (s) => document.documentElement.classList.toggle('supervised', !!s));
+// supervised (inside Relay Max): a way back to CTD Relay, which serves this page under /obs/
+store.on('supervised', (s) => (document.getElementById('relay-back').hidden = !s));
 // supervised: wear Relay Pro's header and look when Relay answers GET /api/pro/shell (else keep ours)
 let relayShellAsked = false;
 store.on('supervised', (s) => {
