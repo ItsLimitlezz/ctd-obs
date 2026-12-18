@@ -1,4 +1,4 @@
-// CTD OBS Web's server for supervised mode (Relay Pro Max; contract in the hub, team/plans/RELAY-PRO-MAX.md):
+// CTD OBS Web's server for supervised mode (Relay Max; contract in the hub, team/plans/RELAY-PRO-MAX.md):
 // Relay Pro runs CTD OBS as a child and proxies /obs/ to this server over loopback, adding its signed identity header.
 //
 //   GET  /healthz            {ok, obs: running|starting|crashed, outputs:{landscape,vertical}, fps, cpu, skippedFrames,
@@ -113,7 +113,7 @@ export function createWebServer(opts = {}) {
     }
 
     const refused = gate(req);
-    if (refused) return send(res, 401, 'Sign in to Relay Pro and open CTD OBS from there.');
+    if (refused) return send(res, 401, 'Sign in to Relay Max first.');
 
     // the page under the base path needs its trailing slash, so its relative links resolve
     if (basePath && url.pathname === basePath) return send(res, 308, '', undefined, { location: `${basePath}/${url.search}` });

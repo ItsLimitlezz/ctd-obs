@@ -4,7 +4,7 @@ run-name: ${{ github.ref_name }} server
 #   - standalone: server/test/e2e.py through the web server's /ws (sign-in, wrong password, the CTD plugin's vendor,
 #     scenes, screenshot, browser source, recording, log), CTD OBS Web's Playwright test against it, a stop while
 #     recording and a restart;
-#   - supervised mode (Relay Pro Max): server/test/supervised-test.sh;
+#   - supervised mode (Relay Max): server/test/supervised-test.sh;
 #   - load: landscape 1080p30 + vertical 1080x1920, x264 veryfast, 60 s (server/test/measure.py), in the job summary.
 # Also CTD OBS Web's server's unit tests (Node only). The image is never pushed anywhere: publishing it is a public
 # release, Juan's decision.
@@ -184,10 +184,10 @@ jobs:
             --cleanup
           docker stop -t 60 "$CONTAINER"
 
-      - name: Supervised mode (Relay Pro Max)
+      - name: Supervised mode (Relay Max)
         run: PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh "$IMAGE"
 
-      # The bundle (stage ctd-obs, server/bundle.sh) on Relay Pro Max's runtime base, node:24-bookworm-slim (Debian 12,
+      # The bundle (stage ctd-obs, server/bundle.sh) on Relay Max's runtime base, node:24-bookworm-slim (Debian 12,
       # glibc 2.36), unchanged: supervised mode as uid 568, /healthz 200, obs-websocket, a rendered landscape frame
       - name: Build the bundle on bookworm (stage bookworm-test)
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0

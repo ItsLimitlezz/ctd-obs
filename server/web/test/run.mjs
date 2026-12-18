@@ -520,7 +520,7 @@ async function phoneTests(phone) {
   check(small.length === 0, `phone: every control is at least 44 px${small.length ? ` (${small.join(', ')})` : ''}`);
 }
 
-// Relay Pro Max: the page under /obs/ through a stand-in for Relay Pro's proxy, which signs every request (and the
+// Relay Max: the page under /obs/ through a stand-in for Relay Pro's proxy, which signs every request (and the
 // WebSocket upgrade) with the identity header; CTD OBS Web's server (server/web-server) checks it and answers
 // obs-websocket's challenge itself, so there is no sign-in screen
 async function supervisedTests(browser) {
@@ -550,7 +550,7 @@ async function supervisedTests(browser) {
   // a stand-in for Relay Pro's own routes at the origin's root: its shell, its status, sign-out
   const relay = { shell: 'fail', logouts: 0, csrfOk: false };
   const SHELL = {
-    brand: 'Relay Pro',
+    brand: 'Relay Max',
     user: { username: 'producer', role: 'operator' },
     nav: [
       { id: 'dashboard', label: 'Dashboard', href: '/' },

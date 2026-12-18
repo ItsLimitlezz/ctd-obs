@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes /opt/ctd-obs self-contained (server/Dockerfile, stage "bundle"): CTD OBS, the screen in memory (Xvfb and
 # xkbcomp), Mesa's software OpenGL (llvmpipe), Qt's platform plugins, CEF and every shared library they need, glibc
-# and its loader included, so the tree runs on another distribution (Relay Pro Max's runtime is Debian 12,
+# and its loader included, so the tree runs on another distribution (Relay Max's runtime is Debian 12,
 # node:24-bookworm-slim) with nothing from its /usr but a POSIX shell, coreutils and Node.js.
 #
 #   bundle.sh <tree>          e.g. /out/opt/ctd-obs (a copy of the installed /opt/ctd-obs; it must end up at

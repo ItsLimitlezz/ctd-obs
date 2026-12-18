@@ -19,7 +19,7 @@ server, run remote". A step toward CTD Server.
   upstream OBS builds on 26.04 too). CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`,
   with the CTD plugin and vertical canvas submodules) into a relocatable `/opt/ctd-obs`. The Dockerfile's `ctd-obs`
   stage makes it a self-contained bundle (`server/bundle.sh`: every library down to glibc and its loader, Xvfb, Mesa,
-  Qt's plugins, CEF, patched to load only from `/opt/ctd-obs`) that Relay Pro Max's runtime (Debian 12,
+  Qt's plugins, CEF, patched to load only from `/opt/ctd-obs`) that Relay Max's runtime (Debian 12,
   node:24-bookworm-slim) copies in unchanged. Runtime parts (`server/runtime-packages.sh`, the one list): Xvfb (a screen in
   memory), Mesa (OpenGL on the CPU, llvmpipe; a GPU is used when one is passed in), fonts, Node.js (supervised mode);
   the standalone image adds Caddy (web server) and tini.
@@ -48,7 +48,7 @@ server, run remote". A step toward CTD Server.
 - **Run**: `docker run -d -v ctd-obs:/config -v ./recordings:/recordings -p 8080:8080 ctd-obs-server` (a compose
   file too). Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD Relay Feed sources pull
   from CTD Relay; nothing needs to reach into the container except the web page.
-- **Supervised mode (Relay Pro Max)**: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
+- **Supervised mode (Relay Max)**: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
   `/opt/ctd-obs/ctd-obs-supervised.sh` links to it)
   is what Relay Pro runs as a child: Xvfb on a free display, CTD OBS headless, and CTD OBS Web's Node server
   (`server/web-server`, `/healthz`, the page under `/obs/` behind Relay Pro's signed identity, the `/ws` proxy). No
@@ -79,7 +79,7 @@ plugin's vendor requests) over `/ws`.
   approve link to approve in CTD Relay, exactly as in the dock); pick this OBS's profile. New plugin vendor requests:
   `GetRelayStatus`, `SetRelayServer`, `StartRelayPairing`, `DisconnectRelay`, `SetRelayProfile` (plugin #76; the page
   asks `GetRelayStatus` again every 2 s while pairing, every 5 s otherwise). A code nobody approves expires by itself
-  in CTD Relay; there's no separate cancel. No token ever reaches the page. In Relay Pro Max the link is managed
+  in CTD Relay; there's no separate cancel. No token ever reaches the page. In Relay Max the link is managed
   (`managed: true`, "Linked to this server's Relay") and the changing requests answer "managed by Relay Pro".
 - **Feeds and sync**: CTD Live / CTD Relay Feed sources with their state (`GetFeeds`), reconnect; sync groups with
   Sync all and nudges (`GetSyncGroups`, `SyncGroupNow`, `NudgeSyncSource`), as in the Feeds dock.
@@ -102,7 +102,7 @@ All of it sits in the CTD Night look, and it stays easy to use on a laptop and a
 (hub `team/plans/RELAY-PRO-MAX-UI.md`).
 - **Still left out on purpose:** audio monitoring, since a server has no speakers.
 - **Serving:** the page is served from the server's own port (standalone F7, HTTPS when a domain is set), or under
-  `/obs/` behind Relay Pro's sign-in in Relay Pro Max (supervised mode, `server/web-server`).
+  `/obs/` behind Relay Pro's sign-in in Relay Max (supervised mode, `server/web-server`).
 
 ## Rules this keeps
 

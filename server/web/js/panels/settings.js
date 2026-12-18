@@ -211,7 +211,7 @@ function createSettings(root, ctx, { sections = SECTIONS, panelId = 'settings' }
     const pending = [...loaded.entries()].filter(([, s]) => s.form.dirty());
     if (!pending.length) return true;
     for (const [id, sec] of pending) {
-      const reason = sec.alwaysLocked ? 'These settings are set by Relay Pro.' : lockReason(sec);
+      const reason = sec.alwaysLocked ? 'These settings are set by Relay.' : lockReason(sec);
       const err = reason || sec.form.validate();
       if (err) {
         await open(id, true);

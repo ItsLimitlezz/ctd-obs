@@ -3,7 +3,7 @@
 // Each takes ctx = { obs, ui, store, t }.
 
 // The words for the stream output. Standalone, CTD OBS streams to the audience itself: "Start streaming",
-// "LIVE". Supervised (Relay Pro Max, /obs/), it sends Program to Relay, and Relay decides when the show is on
+// "LIVE". Supervised (Relay Max, /obs/), it sends Program to Relay, and Relay decides when the show is on
 // air (its header's LIVE pill), so the two states can differ: "Send to Relay", "SENDING" (Lester, 2026-12-16).
 export function streamWords(store, t) {
   if (store.get('supervised')) {

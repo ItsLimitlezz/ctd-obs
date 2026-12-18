@@ -1,4 +1,4 @@
-// Phone widths (360, 390, 414 px), live, as Relay Pro Max shows CTD OBS Web: supervised, inside Relay's header.
+// Phone widths (360, 390, 414 px), live, as Relay Max shows CTD OBS Web: supervised, inside Relay's header.
 // From the CTO's first real run (2026-12-16): the SENDING timer covered the scene name, and the Stats panel's
 // Dropped column was cut off. Also standalone (password, no Relay header). This suite serves the page itself: the
 // shared fake asks for a password, and the supervised page has none.
@@ -20,7 +20,7 @@ function serve(fake, supervised) {
     if (supervised && p === '/config.json') return json(res, { supervised: true });
     if (supervised && p === '/api/pro/shell') {
       return json(res, {
-        brand: 'Relay Pro Max', user: { username: 'producer', role: 'operator' },
+        brand: 'Relay Max', user: { username: 'producer', role: 'operator' },
         nav: [{ id: 'live', label: 'Live', href: '/live' }, { id: 'obs', label: 'OBS', href: '/obs/' }],
         live: { path: '/api/pro/status', everyMs: 5000 },
       });
