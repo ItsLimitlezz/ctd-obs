@@ -668,3 +668,134 @@ describe('the seam: /api/video', () => {
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
   });
 });
+
+// Relay Max's Recordings page (hub RELAY-MAX.md item V): list, download with ranges, delete, by name only
+describe('the seam: /api/recordings', () => {
+  let obs;
+  let w;
+  let rec;
+  const old = new Date(Date.now() - 3600_000);
+  // a minimal Matroska file: EBML header, Segment, Info { TimecodeScale 1 ms, Duration 12345 ms }
+  const mkv = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x15, 0x49, 0xa9, 0x66, 0x92, 0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x44, 0x89, 0x88,
+    ...(() => { const b = Buffer.alloc(8); b.writeDoubleBE(12345); return b; })(), ...Buffer.alloc(200, 7)]);
+  // an MP4 with moov at the end (as OBS writes it on stop): ftyp, mdat, moov { mvhd timescale 1000, duration 4500 }
+  const mp4 = (() => {
+    const ftyp = Buffer.alloc(16); ftyp.writeUInt32BE(16); ftyp.write('ftypisom', 4, 'latin1');
+    const mdat = Buffer.alloc(8 + 1000, 1); mdat.writeUInt32BE(1008); mdat.write('mdat', 4, 'latin1');
+    const mvhd = Buffer.alloc(108); mvhd.writeUInt32BE(108); mvhd.write('mvhd', 4, 'latin1'); mvhd.writeUInt32BE(1000, 20); mvhd.writeUInt32BE(4500, 24);
+    const moov = Buffer.concat([Buffer.alloc(8), mvhd]); moov.writeUInt32BE(moov.length); moov.write('moov', 4, 'latin1');
+    return Buffer.concat([ftyp, mdat, moov]);
+  })();
+  before(async () => {
+    const { mkdirSync, symlinkSync, utimesSync } = await import('node:fs');
+    rec = join(dir, 'recordings');
+    mkdirSync(rec);
+    writeFileSync(join(rec, '2026-12-18 01-00-00.mkv'), mkv);
+    writeFileSync(join(rec, 'show.mp4'), mp4);
+    writeFileSync(join(rec, 'notes.txt'), 'not a recording');
+    writeFileSync(join(dir, 'outside.mkv'), mkv);
+    symlinkSync(join(dir, 'outside.mkv'), join(rec, 'link.mkv'));
+    symlinkSync(secretFile, join(rec, 'key.mkv'));
+    for (const f of ['2026-12-18 01-00-00.mkv', 'show.mp4', 'notes.txt']) utimesSync(join(rec, f), old, old);
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile, CTD_OBS_RECORDINGS_DIR: rec,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const sig = (method, p, extra) => signed(method, `/obs${p}`, extra);
+  const req = (method, p, headers = {}, extra = {}) => fetch(`${w.base}/obs${p}`, { method, headers: { ...sig(method, p, extra), ...headers } });
+  const MKV = '/api/recordings/2026-12-18%2001-00-00.mkv';
+
+  it('refuses every call without the signed identity (401)', async () => {
+    assert.equal((await get(`${w.base}/obs/api/recordings`)).status, 401);
+    assert.equal((await get(`${w.base}/obs${MKV}`)).status, 401);
+    assert.equal((await fetch(`${w.base}/obs${MKV}`, { method: 'DELETE' })).status, 401);
+    // a GET's header can't delete
+    assert.equal((await fetch(`${w.base}/obs${MKV}`, { method: 'DELETE', headers: sig('GET', MKV) })).status, 401);
+  });
+
+  it('lists recordings by name, size, duration and created; never a path, a link or another file', async () => {
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.deepEqual(b.recordings.map((r) => r.name).sort(), ['2026-12-18 01-00-00.mkv', 'show.mp4']);
+    const m = b.recordings.find((r) => r.name.endsWith('.mkv'));
+    assert.equal(m.size, mkv.length);
+    assert.equal(m.duration, 12.35); // 12345 ms (rounded to 1/100 s)
+    assert.equal(b.recordings.find((r) => r.name === 'show.mp4').duration, 4.5);
+    assert.ok(!Number.isNaN(Date.parse(m.created)) && m.recording === false);
+    assert.deepEqual(Object.keys(m).sort(), ['created', 'duration', 'name', 'recording', 'size']);
+    assert.ok(!JSON.stringify(b).includes(rec), 'no folder in the answer');
+    assert.equal(typeof b.freeBytes, 'number');
+  });
+
+  it('downloads a recording whole, and in ranges (206) so big files resume', async () => {
+    let r = await req('GET', MKV);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('accept-ranges'), 'bytes');
+    assert.equal(r.headers.get('content-type'), 'video/x-matroska');
+    assert.match(r.headers.get('content-disposition'), /^attachment; filename\*=UTF-8''2026-12-18%2001-00-00\.mkv$/);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv));
+    r = await req('GET', MKV, { range: 'bytes=5-16' });
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get('content-range'), `bytes 5-16/${mkv.length}`);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(5, 17)));
+    r = await req('GET', MKV, { range: 'bytes=200-' });
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(200)));
+    r = await req('GET', MKV, { range: 'bytes=-10' });
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(mkv.length - 10)));
+    assert.equal((await req('GET', MKV, { range: `bytes=${mkv.length}-` })).status, 416);
+  });
+
+  it('refuses traversal names, paths, links out of the folder and files that are not recordings', async () => {
+    for (const p of ['/api/recordings/..%2Fidentity.key', '/api/recordings/%2e%2e', '/api/recordings/..',
+      '/api/recordings/link.mkv', '/api/recordings/key.mkv', '/api/recordings/notes.txt', '/api/recordings/nope.mkv',
+      '/api/recordings/%2e%2e%2fwrong.password', '/api/recordings/sub%5c..%5cx.mkv']) {
+      const r = await req('GET', p);
+      // 401: fetch itself resolves %2e%2e before sending, so the signed path no longer matches; refused all the same
+      assert.ok([400, 401, 404].includes(r.status), `${p}: ${r.status}`);
+      const body = await r.text();
+      assert.ok(!body.includes(secret.toString('hex')) && !body.includes('test-pass'), p);
+    }
+    assert.equal((await req('DELETE', '/api/recordings/link.mkv')).status, 404);
+    assert.ok((await import('node:fs')).existsSync(join(dir, 'outside.mkv')), 'the file a link points at is untouched');
+  });
+
+  it('a recording still being recorded is marked, and its download and delete are refused (409)', async () => {
+    writeFileSync(join(rec, 'live now.mkv'), mkv); // just written: still being written
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.equal(b.recordings.find((r) => r.name === 'live now.mkv').recording, true);
+    assert.equal(b.recordings.find((r) => r.name === 'show.mp4').recording, false);
+    let r = await req('GET', '/api/recordings/live%20now.mkv');
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).recording, true);
+    assert.equal((await req('DELETE', '/api/recordings/live%20now.mkv')).status, 409);
+    // and while OBS records, the newest file is the one being written, however old its time
+    const { utimesSync } = await import('node:fs');
+    const aMinuteAgo = new Date(Date.now() - 60_000); // newer than the others, but not "just written"
+    utimesSync(join(rec, 'live now.mkv'), aMinuteAgo, aMinuteAgo);
+    assert.equal((await req('GET', '/api/recordings/live%20now.mkv')).status, 200); // not recording: fine
+    obs.fake.state.recording = true;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === true);
+    r = await req('GET', '/api/recordings/live%20now.mkv');
+    assert.equal(r.status, 409);
+    obs.fake.state.recording = false;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === false);
+    assert.equal((await req('GET', '/api/recordings/live%20now.mkv')).status, 200);
+  });
+
+  it('deletes: admins only; the file is gone from the folder and the list', async () => {
+    assert.equal((await req('DELETE', '/api/recordings/show.mp4', {}, { role: 'operator', owner: false })).status, 403);
+    assert.equal((await req('DELETE', '/api/recordings/show.mp4')).status, 200);
+    assert.ok(!(await import('node:fs')).existsSync(join(rec, 'show.mp4')));
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.ok(!b.recordings.some((r) => r.name === 'show.mp4'));
+    assert.equal((await req('GET', '/api/recordings/show.mp4')).status, 404);
+  });
+});
