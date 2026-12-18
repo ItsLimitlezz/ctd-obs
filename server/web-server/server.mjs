@@ -10,6 +10,13 @@
 //   WS   <base>/ws           obs-websocket on loopback; in supervised mode this server answers obs-websocket's
 //                            sign-in challenge itself with the password from CTD_OBS_WS_PASSWORD_FILE, so the page
 //                            never sees the password
+//
+// The seam (Relay Max, docs/relay-pro/ONE-APP.md in Relay-Pro): calls Relay's own server makes over loopback, with
+// the same signed identity as the page. Supervised mode only (404 otherwise); never meant for the browser.
+//   POST <base>/api/record   {action: start|stop|pause|resume} → {ok, record}; 409 {error} when OBS says no,
+//                            503 {error} when CTD OBS isn't running
+//   GET  <base>/api/logs?tail=N   CTD OBS's current log (the last N lines, 1–5000, default 500), text/plain, one line
+//                            each with its time, masked with the Logs panel's rules (web/js/core/redact.js)
 // <base> is CTD_OBS_WEB_BASE_PATH (/obs). Paths without it are accepted too, in case the proxy strips the prefix.
 //
 // Environment: CTD_OBS_WEB_PORT (4860), CTD_OBS_WEB_HOST (127.0.0.1), CTD_OBS_WEB_BASE_PATH (/obs), CTD_OBS_WS_PORT
@@ -20,7 +27,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createIdentityChecker, isLoopback } from './identity.mjs';
 import { createObsLink, obsAuth } from './obs-link.mjs';
@@ -63,6 +70,11 @@ export function createWebServer(opts = {}) {
   // the password is read per connection, so Relay Pro can change it (and restart CTD OBS) without restarting us
   const password = () => readPassword(passwordFile);
   const obsLink = passwordFile ? createObsLink({ url: wsUrl, password: password(), log: logf, ...(opts.obsLink || {}) }) : null;
+  // /api/logs masks with the page's own rules (one source). If they can't be loaded the log is never sent unmasked:
+  // /api/logs answers 503 instead.
+  const redactor = import(pathToFileURL(join(webRoot, 'js', 'core', 'redact.js')).href)
+    .then((m) => (typeof m.redact === 'function' ? m.redact : null))
+    .catch(() => null);
 
   // "/obs/js/app.js" → "/js/app.js"; also takes paths the proxy already stripped
   // The request target as a path (never resolved as a URL against a base, Relay Pro's R2 rule): the part before
@@ -97,10 +109,83 @@ export function createWebServer(opts = {}) {
     res.end(body);
   };
 
+  const json = (res, status, body) => send(res, status, JSON.stringify(body), 'application/json');
+
+  // a small JSON body (the seam's POSTs): null when it isn't one
+  const readJson = (req, limit = 1024) => new Promise((ok) => {
+    const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') return ok(null);
+    let size = 0;
+    const parts = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        ok(null);
+        req.destroy();
+      } else parts.push(c);
+    });
+    req.on('end', () => {
+      try {
+        const v = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        ok(v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+      } catch {
+        ok(null);
+      }
+    });
+    req.on('error', () => ok(null));
+  });
+
+  const RECORD = { start: 'StartRecord', stop: 'StopRecord', pause: 'PauseRecord', resume: 'ResumeRecord' };
+
+  // the seam: loopback + signed identity, supervised mode only
+  async function api(req, res, path, search) {
+    if (!checkIdentity) return send(res, 404, 'Not found');
+    if (!isLoopback(req.socket.remoteAddress)) return send(res, 403, 'Forbidden');
+    if (gate(req)) return json(res, 401, { error: 'Sign in to Relay Max first.' });
+
+    if (path === '/api/record') {
+      if (req.method !== 'POST') return send(res, 405, 'Method not allowed', undefined, { allow: 'POST' });
+      const body = await readJson(req);
+      const request = body && Object.hasOwn(RECORD, body.action) ? RECORD[body.action] : null;
+      if (!request) return json(res, 400, { error: 'action is start, stop, pause or resume' });
+      if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
+      try {
+        const r = await obsLink.call(request);
+        if (request === 'StopRecord') obsLink.recorded(r.outputPath);
+      } catch (err) {
+        return json(res, 409, { error: String(err.message || 'refused').slice(0, 200) });
+      }
+      await obsLink.refresh();
+      logf('info', `recording: ${body.action} (${req.identity && req.identity.role})`);
+      return json(res, 200, { ok: true, record: obsLink.health().record || null });
+    }
+
+    if (path === '/api/logs') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD' });
+      const redact = await redactor;
+      if (!redact) return json(res, 503, { error: "The log can't be masked, so it isn't sent." });
+      const m = /[?&]tail=(\d{1,6})(?:&|$)/.exec(search);
+      const tail = Math.max(1, Math.min(5000, m ? Number(m[1]) : 500));
+      if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
+      let lines;
+      try {
+        const r = await obsLink.call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetCurrentLog', requestData: { tail } });
+        lines = (r.responseData && r.responseData.lines) || [];
+      } catch (err) {
+        return json(res, 503, { error: String(err.message || 'no log').slice(0, 200) });
+      }
+      const text = lines.slice(-tail).map((l) => redact(String(l)).replace(/[\r\n]+/g, ' ')).join('\n');
+      return send(res, 200, req.method === 'HEAD' ? '' : `${text}\n`);
+    }
+
+    return send(res, 404, 'Not found');
+  }
+
   const server = createServer(async (req, res) => {
     const url = splitTarget(req.url);
     if (!url) return send(res, 400, 'Bad request');
     const path = localPath(url.pathname);
+    if (path === '/api' || path.startsWith('/api/')) return api(req, res, path, url.search);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD' });
 
     // health: loopback only, no identity (Relay Pro's supervisor asks it); nothing secret in it
