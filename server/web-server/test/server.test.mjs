@@ -588,7 +588,11 @@ describe('the seam: /api/video', () => {
     assert.deepEqual(v.encoder, { mode: 'simple', id: 'x264', bitrateKbps: 2500, preset: 'veryfast', keyframeSec: 2 });
     assert.deepEqual(v.audio, { sampleRate: 48000, channels: 2 });
     assert.deepEqual(v.vertical, { enabled: true, warning: '', width: 1080, height: 1920 });
-    assert.deepEqual(v.recording, { format: 'mkv', quality: 'Stream' });
+    assert.equal(v.recording.format, 'mkv');
+    assert.equal(v.recording.quality, 'Stream');
+    assert.deepEqual(v.recording.formats.map((o) => o.value), ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts']);
+    assert.equal(v.recording.formats[0].label, 'Matroska (.mkv)');
+    assert.deepEqual(v.recording.qualities.map((o) => o.value), ['Stream', 'Small', 'HQ']);
     assert.deepEqual(v.sending, { landscape: false, vertical: false, recording: false });
     assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
       recording: 'stop-recording' });
@@ -833,7 +837,9 @@ describe('the seam: /api/video recording group', () => {
     const r = await put({ recording: { format: 'hybrid_mp4', quality: 'HQ' } });
     assert.equal(r.status, 200);
     assert.deepEqual((await r.json()).groups, ['recording']);
-    assert.deepEqual((await read()).recording, { format: 'hybrid_mp4', quality: 'HQ' });
+    const rec = (await read()).recording;
+    assert.equal(rec.format, 'hybrid_mp4');
+    assert.equal(rec.quality, 'HQ');
     obs.fake.plugins['supervised-health'].set(null);
   });
 
@@ -850,6 +856,7 @@ describe('the seam: /api/video recording group', () => {
     b = await r.json();
     assert.equal(r.status, 409);
     assert.equal(b.group, 'video');
+    assert.equal(b.error, 'Stop the recording to change the picture size or frame rate.'); // a recording, not a show
     await recordingNow(false);
   });
 
@@ -861,6 +868,7 @@ describe('the seam: /api/video recording group', () => {
     assert.equal(r.status, 409);
     assert.match((await r.json()).error, /Advanced output/);
     assert.equal((await read()).recording.quality, null);
+    assert.deepEqual((await read()).recording.qualities, []);
     assert.equal((await put({ recording: { format: 'mkv' } })).status, 200); // AdvOut/RecFormat2
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
   });

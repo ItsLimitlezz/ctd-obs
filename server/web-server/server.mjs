@@ -163,11 +163,18 @@ export function createWebServer(opts = {}) {
     audio: 'Stop the show to change the audio. It applies after Restart video.',
     verticalSize: 'Stop the vertical to change its size.',
     recording: 'Stop the recording to change its format or quality.',
+    videoWhileRecording: 'Stop the recording to change the picture size or frame rate.',
   };
   // what a recording is written as (OBS's RecFormat2) and, in Simple output, its quality (RecQuality: the stream's
   // own encoding, or a smaller or higher-quality file from a second encoder)
-  const REC_FORMATS = ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts'];
-  const REC_QUALITIES = ['Stream', 'Small', 'HQ'];
+  // the choices, with the words a person reads (OBS's own names), so Relay shows them without its own list
+  const REC_FORMAT_OPTIONS = [['mkv', 'Matroska (.mkv)'], ['mp4', 'MP4 (.mp4)'], ['mov', 'QuickTime (.mov)'],
+    ['hybrid_mp4', 'Hybrid MP4 (.mp4)'], ['fragmented_mp4', 'Fragmented MP4 (.mp4)'], ['mpegts', 'MPEG-TS (.ts)']];
+  const REC_QUALITY_OPTIONS = [['Stream', 'Same as stream'], ['Small', 'High quality, medium file size'],
+    ['HQ', 'Indistinguishable quality, large file size']];
+  const REC_FORMATS = REC_FORMAT_OPTIONS.map(([v]) => v);
+  const REC_QUALITIES = REC_QUALITY_OPTIONS.map(([v]) => v);
+  const options = (list) => list.map(([value, label]) => ({ value, label }));
   const CHANNELS = { Mono: 1, Stereo: 2, '2.1': 3, '4.0': 4, '4.1': 5, '5.1': 6, '7.1': 8 };
   const CHANNEL_SETUP = Object.fromEntries(Object.entries(CHANNELS).map(([k, v]) => [v, k]));
   const SAMPLE_RATES = [44100, 48000];
@@ -198,7 +205,8 @@ export function createWebServer(opts = {}) {
     const setup = (await param('Audio', 'ChannelSetup')) || 'Stereo';
     const recSection = mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
     const recording = { format: (await param(recSection, 'RecFormat2')) || 'mkv',
-      quality: mode === 'simple' ? (await param('SimpleOutput', 'RecQuality')) || 'Stream' : null };
+      quality: mode === 'simple' ? (await param('SimpleOutput', 'RecQuality')) || 'Stream' : null,
+      formats: options(REC_FORMAT_OPTIONS), qualities: mode === 'simple' ? options(REC_QUALITY_OPTIONS) : [] };
     const vs = await vertical('status').catch(() => ({}));
     const software = obsLink.health().renderer === 'software';
     return {
@@ -241,7 +249,9 @@ export function createWebServer(opts = {}) {
           return bad('fpsNum and fpsDen go together, at most 240 fps', 'video');
       }
       if (Object.keys(d).length) {
-        if (live || sending.recording) needStop.push('video'); // OBS refuses a video reset while any output runs
+        // OBS refuses a video reset while any output runs; the words say which one to stop
+        if (live) needStop.push('video');
+        else if (sending.recording) needStop.push('videoWhileRecording');
         plan.push(['video', () => call('SetVideoSettings', d)]);
       }
     }
@@ -321,7 +331,10 @@ export function createWebServer(opts = {}) {
         }]);
       }
     }
-    if (needStop.length) return { error: STOP_WORDS[needStop[0]], group: needStop[0], groups: needStop, status: 409 };
+    if (needStop.length) {
+      const groups = needStop.map((g) => (g === 'videoWhileRecording' ? 'video' : g));
+      return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };
+    }
     return { plan };
   }
 
