@@ -25,6 +25,8 @@ export const panel = {
   title: 'CTD Relay',
   icon: 'relay',
   area: 'nav',
+  // Relay Max (ONE-APP.md): hidden when supervised; Relay owns the link and the pairing
+  when: (store) => !store.get('supervised'),
   order: 60,
   mount(el, ctx) {
     const { obs, store, ui, t } = ctx;

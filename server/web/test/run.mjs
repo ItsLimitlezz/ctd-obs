@@ -642,8 +642,10 @@ async function supervisedTests(browser) {
   check(await page.isHidden('#topbar') && await page.isHidden('#relay-back') && await page.isHidden('#stream-btn') && await page.isHidden('#record-btn'),
     'supervised: our own bar is gone (Start streaming/recording, stats, connection chip, sign out, "← CTD Relay")');
   check(await page.evaluate(() => document.documentElement.classList.contains('supervised')), 'supervised: html.supervised');
-  await page.click('#rail [data-nav="relay"]');
-  check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
+  // (CTD Relay's own drawer is hidden in Relay Max: Feeds stands in for "a drawer under /obs/")
+  await page.click('#rail [data-nav="feeds"]');
+  check(await until(() => page.isVisible('#drawer-feeds')), 'supervised: drawers work under /obs/');
+  await page.keyboard.press('Escape');
   check(await page.isHidden('#pro-topbar') && !(await page.evaluate(() => document.documentElement.classList.contains('relay-shell'))),
     'supervised: Relay\'s shell not answering → no Relay header');
   check(await page.isHidden('#topbar'), 'supervised: … and our own bar stays gone even then');
@@ -705,29 +707,13 @@ async function supervisedTests(browser) {
   fake.state.streaming = false;
   await until(() => page.evaluate(() => !document.body.classList.contains('on-air')), 4000);
 
-  // per-output states from the plugin's GetSupervisedState, in Relay's words (Outputs to Relay)
-  fake.state.supervisedOutputs = {
-    landscape: { state: 'stopped', reason: '', paused_by_user: true, set: true },
-    vertical: { state: 'unset', reason: 'This profile has no vertical destination.', paused_by_user: false, set: false },
-  };
-  await page.click('#rail [data-nav="outputs-relay"]');
-  const outState = (key) => page.$eval(`#outputs-relay [data-out="${key}"] .ctd-out-state .pill`, (e) => [e.dataset.state, e.textContent]).catch(() => []);
-  const outDetail = (key) => page.textContent(`#outputs-relay [data-out="${key}"] .ctd-out-detail`).catch(() => '');
-  check(await until(async () => (await outState('landscape')).join() === 'stopped,Stopped', 6000), 'supervised state: stopped → "Stopped"');
-  check((await outDetail('landscape')).includes('Stopped by a person'), 'supervised state: stopped by a person, and it stays off');
-  check(await until(async () => (await outState('vertical')).join() === 'unset,Not set up'), 'supervised state: unset → "Not set up"');
-  check((await outDetail('vertical')).includes('no vertical destination'), 'supervised state: the reason is shown');
-  fake.state.supervisedOutputs.landscape = { state: 'error', reason: 'Relay refused the stream key.', paused_by_user: false, set: true };
-  check(await until(async () => (await outState('landscape')).join() === 'error,Error', 6000) &&
-    (await outDetail('landscape')).includes('Relay refused'), 'supervised state: error → "Error" with its reason');
-  fake.state.supervisedOutputs.landscape = { state: 'reconnecting', reason: '', paused_by_user: false, set: true };
-  check(await until(async () => (await outState('landscape')).join() === 'reconnecting,Reconnecting', 6000), 'supervised state: reconnecting');
-  fake.state.supervisedOutputs.landscape = { state: 'starting', reason: '', paused_by_user: false, set: true };
-  check(await until(async () => (await outState('landscape')).join() === 'starting,Starting', 6000), 'supervised state: starting');
-  fake.state.supervisedOutputs.landscape = { state: 'live', reason: '', paused_by_user: false, set: true };
-  check(await until(async () => (await outState('landscape')).join() === 'live,Sending', 6000), 'supervised state: live → "Sending"');
-  await page.keyboard.press('Escape');
-  fake.state.supervisedOutputs = undefined;
+  // Relay Max (ONE-APP.md, "CTD panels", "Settings", "Other panels"): what Relay owns is hidden here; the words of
+  // GetSupervisedState's per-output states are unit-tested in suites/w9-max.mjs
+  const shown = await page.$$eval('#rail [data-nav]', (els) => els.filter((e) => !e.hidden).map((e) => e.dataset.nav));
+  const hiddenMax = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs'];
+  check(hiddenMax.every((id) => !shown.includes(id)), `Relay shell: Relay's panels are hidden (${hiddenMax.filter((id) => shown.includes(id)).join(', ') || 'none left'})`);
+  check(['hotkeys', 'transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'].every((id) => shown.includes(id)),
+    `Relay shell: the Switcher's panels stay, Hotkeys their own (${shown.join(', ')})`);
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
   check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');

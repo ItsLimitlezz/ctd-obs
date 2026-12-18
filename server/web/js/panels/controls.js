@@ -38,6 +38,15 @@ export const panel = {
     bPause.hidden = true;
     bSave.hidden = true;
     bSettings.hidden = !ctx.open;
+    // Relay Max (ONE-APP.md, "Controls"), supervised only: stream time, bitrate, dropped frames and congestion move to
+    // Relay's cards and Health; Pause Recording to Relay's Record; Settings is gone. Studio Mode and the replay buffer stay.
+    let supervised = false;
+    store.on('supervised', (sup) => {
+      supervised = !!sup;
+      for (const box of [sStream, sRate, sDrop, sCong]) box.hidden = supervised;
+      bSettings.hidden = supervised || !ctx.open;
+      render();
+    });
 
     el.append(h('div', { class: 'w7 w7-controls' }, h('div', { class: 'w7-buttons' }, studio), status, timers,
       h('div', { class: 'w7-buttons' }, bPause, bReplay, bSave, bSettings)));
@@ -60,7 +69,7 @@ export const panel = {
       vCong.textContent = !s.active ? '—' : c < 0.05 ? t('None') : `${c < 0.3 ? t('Low') : c < 0.7 ? t('Medium') : t('High')} ${Math.round(c * 100)}%`;
       vCong.className = `w7-val ${s.active && c >= 0.7 ? 'bad' : s.active && c >= 0.3 ? 'warn' : ''}`;
 
-      bPause.hidden = !r.active;
+      bPause.hidden = !r.active || supervised;
       bPause.querySelector('.btn-label').textContent = r.paused ? t('Resume Recording') : t('Pause Recording');
       bReplay.querySelector('.btn-label').textContent = rp.active ? t('Stop Replay Buffer') : t('Start Replay Buffer');
       bReplay.hidden = !supported.replay;
