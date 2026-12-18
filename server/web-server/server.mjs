@@ -15,6 +15,9 @@
 // the same signed identity as the page. Supervised mode only (404 otherwise); never meant for the browser.
 //   POST <base>/api/record   {action: start|stop|pause|resume} → {ok, record}; 409 {error} when OBS says no,
 //                            503 {error} when CTD OBS isn't running
+//   GET  <base>/api/video    Settings › Video: {video, encoder, audio, vertical, sending, resetNeeded} (see video())
+//   PUT  <base>/api/video    any part of it (admin only); 409 {error, group} when that part can't change now, in
+//                            words for the person; nothing is ever stopped to apply it
 //   GET  <base>/api/logs?tail=N   CTD OBS's current log (the last N lines, 1–5000, default 500), text/plain, one line
 //                            each with its time, masked with the Logs panel's rules (web/js/core/redact.js)
 // <base> is CTD_OBS_WEB_BASE_PATH (/obs). Paths without it are accepted too, in case the proxy strips the prefix.
@@ -137,6 +140,154 @@ export function createWebServer(opts = {}) {
 
   const RECORD = { start: 'StartRecord', stop: 'StopRecord', pause: 'PauseRecord', resume: 'ResumeRecord' };
 
+  // ---------------------------------------------------------------- /api/video (Relay Max's Settings › Video)
+  // The landscape is OBS's own video (GetVideoSettings) and the profile's stream encoder; the vertical canvas has its
+  // own size (Aitum Vertical's status / set_size) and shares the landscape's encoder ("Use main OBS settings").
+  const VERTICAL = 'aitum-vertical-canvas';
+  const words = import(pathToFileURL(join(webRoot, 'js', 'core', 'vertical-canvas.js')).href).catch(() => ({}));
+  // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped,
+  // stop-vertical = the vertical stopped, restart = applies after Restart video, none = applies live
+  const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none' };
+  const STOP_WORDS = {
+    video: 'Stop the show to change the picture size or frame rate.',
+    encoder: 'Stop the show to change the encoder or bitrate.',
+    audio: 'Stop the show to change the audio. It applies after Restart video.',
+    verticalSize: 'Stop the vertical to change its size.',
+  };
+  const CHANNELS = { Mono: 1, Stereo: 2, '2.1': 3, '4.0': 4, '4.1': 5, '5.1': 6, '7.1': 8 };
+  const CHANNEL_SETUP = Object.fromEntries(Object.entries(CHANNELS).map(([k, v]) => [v, k]));
+  const SAMPLE_RATES = [44100, 48000];
+  const X264_PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow'];
+  const ON_AIR = new Set(['live', 'reconnecting', 'starting']);
+  const call = (...a) => obsLink.call(...a);
+  const param = async (parameterCategory, parameterName) => {
+    const r = await call('GetProfileParameter', { parameterCategory, parameterName });
+    return r.parameterValue ?? r.defaultParameterValue ?? null;
+  };
+  const setParam = (parameterCategory, parameterName, parameterValue) =>
+    call('SetProfileParameter', { parameterCategory, parameterName, parameterValue: String(parameterValue) });
+  const vertical = (requestType, requestData = {}) =>
+    call('CallVendorRequest', { vendorName: VERTICAL, requestType, requestData }).then((r) => r.responseData || {});
+  const sendingNow = () => {
+    const o = obsLink.health().outputs || {};
+    return { landscape: ON_AIR.has(o.landscape), vertical: ON_AIR.has(o.vertical) };
+  };
+  const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+
+  async function video() {
+    const v = await call('GetVideoSettings');
+    const mode = String((await param('Output', 'Mode')) || 'Simple').toLowerCase() === 'advanced' ? 'advanced' : 'simple';
+    const encoder = mode === 'simple'
+      ? { mode, id: (await param('SimpleOutput', 'StreamEncoder')) || 'x264', bitrateKbps: Number(await param('SimpleOutput', 'VBitrate')) || null,
+        preset: (await param('SimpleOutput', 'Preset')) || null, keyframeSec: 2 } // Simple output: keyframes every 2 s
+      : { mode, id: (await param('AdvOut', 'Encoder')) || null, bitrateKbps: null, preset: null, keyframeSec: null };
+    const setup = (await param('Audio', 'ChannelSetup')) || 'Stereo';
+    const vs = await vertical('status').catch(() => ({}));
+    const software = obsLink.health().renderer === 'software';
+    return {
+      video: { baseWidth: v.baseWidth, baseHeight: v.baseHeight, outputWidth: v.outputWidth, outputHeight: v.outputHeight,
+        fpsNum: v.fpsNumerator, fpsDen: v.fpsDenominator },
+      encoder,
+      audio: { sampleRate: Number(await param('Audio', 'SampleRate')) || 48000, channels: CHANNELS[setup] || 2 },
+      vertical: vs.success
+        ? { enabled: vs.enabled !== false, warning: software ? (await words).SOFTWARE_WARNING || '' : '', width: vs.width ?? null, height: vs.height ?? null }
+        : null, // no vertical canvas
+      sending: sendingNow(),
+      resetNeeded: RESET_NEEDED,
+    };
+  }
+
+  // check a PUT body: { plan: [[group, apply()]] } or { error, status, group }
+  function planVideo(body, current, sending) {
+    const plan = [];
+    const bad = (error, group) => ({ error, group, status: 400 });
+    const needStop = []; // groups that can't change while sending: checked after every value is (400 before 409)
+    const live = sending.landscape || sending.vertical;
+    if (body.video !== undefined) {
+      const v = body.video || {};
+      const d = {};
+      if (v.baseWidth !== undefined || v.baseHeight !== undefined) {
+        d.baseWidth = int(v.baseWidth, 64, 8192);
+        d.baseHeight = int(v.baseHeight, 64, 8192);
+        if (d.baseWidth === null || d.baseHeight === null) return bad('baseWidth and baseHeight go together, 64 to 8192', 'video');
+      }
+      if (v.outputWidth !== undefined || v.outputHeight !== undefined) {
+        d.outputWidth = int(v.outputWidth, 64, 8192);
+        d.outputHeight = int(v.outputHeight, 64, 8192);
+        if (d.outputWidth === null || d.outputHeight === null) return bad('outputWidth and outputHeight go together, 64 to 8192', 'video');
+      }
+      if (v.fpsNum !== undefined || v.fpsDen !== undefined) {
+        d.fpsNumerator = int(v.fpsNum, 1, 240000);
+        d.fpsDenominator = int(v.fpsDen, 1, 1001);
+        if (d.fpsNumerator === null || d.fpsDenominator === null || d.fpsNumerator / d.fpsDenominator > 240)
+          return bad('fpsNum and fpsDen go together, at most 240 fps', 'video');
+      }
+      if (Object.keys(d).length) {
+        if (live) needStop.push('video');
+        plan.push(['video', () => call('SetVideoSettings', d)]);
+      }
+    }
+    if (body.encoder !== undefined) {
+      const e = body.encoder || {};
+      if (e.id !== undefined && e.id !== current.encoder.id) return bad("The encoder itself can't be changed here yet.", 'encoder');
+      const steps = [];
+      if (e.bitrateKbps !== undefined) {
+        const k = int(e.bitrateKbps, 300, 50000);
+        if (k === null) return bad('bitrateKbps is 300 to 50000', 'encoder');
+        steps.push(() => setParam('SimpleOutput', 'VBitrate', k));
+      }
+      if (e.preset !== undefined) {
+        if (!X264_PRESETS.includes(e.preset) || current.encoder.id !== 'x264') return bad(`preset is one of ${X264_PRESETS.join(', ')} (x264 only)`, 'encoder');
+        steps.push(() => setParam('SimpleOutput', 'Preset', e.preset));
+      }
+      if (steps.length) {
+        if (current.encoder.mode !== 'simple') return { error: "This profile uses Advanced output; its encoder can't be changed here.", group: 'encoder', status: 409 };
+        if (live) needStop.push('encoder');
+        plan.push(['encoder', async () => { for (const f of steps) await f(); }]);
+      }
+    }
+    if (body.audio !== undefined) {
+      const a = body.audio || {};
+      const steps = [];
+      if (a.sampleRate !== undefined) {
+        if (!SAMPLE_RATES.includes(a.sampleRate)) return bad('sampleRate is 44100 or 48000', 'audio');
+        steps.push(() => setParam('Audio', 'SampleRate', a.sampleRate));
+      }
+      if (a.channels !== undefined) {
+        if (!CHANNEL_SETUP[a.channels]) return bad('channels is 1, 2, 3, 4, 5, 6 or 8', 'audio');
+        steps.push(() => setParam('Audio', 'ChannelSetup', CHANNEL_SETUP[a.channels]));
+      }
+      if (steps.length) {
+        if (live) needStop.push('audio');
+        plan.push(['audio', async () => { for (const f of steps) await f(); }]);
+      }
+    }
+    if (body.vertical !== undefined) {
+      const v = body.vertical || {};
+      if (!current.vertical && (v.enabled !== undefined || v.width !== undefined || v.height !== undefined))
+        return bad('There is no vertical canvas.', 'vertical');
+      if (v.width !== undefined || v.height !== undefined) {
+        const w = int(v.width, 64, 8192);
+        const h = int(v.height, 64, 8192);
+        if (w === null || h === null) return bad('width and height go together, 64 to 8192', 'verticalSize');
+        if (sending.vertical) needStop.push('verticalSize');
+        plan.push(['verticalSize', async () => {
+          const r = await vertical('set_size', { width: w, height: h });
+          if (!r.success) throw new Error(r.error || 'the vertical size was not set');
+        }]);
+      }
+      if (v.enabled !== undefined) {
+        if (typeof v.enabled !== 'boolean') return bad('enabled is true or false', 'verticalEnabled');
+        plan.push(['verticalEnabled', async () => {
+          const r = await vertical('set_enabled', { enabled: v.enabled });
+          if (r.success === false) throw new Error(r.error || 'the vertical was not switched');
+        }]);
+      }
+    }
+    if (needStop.length) return { error: STOP_WORDS[needStop[0]], group: needStop[0], groups: needStop, status: 409 };
+    return { plan };
+  }
+
   // the seam: loopback + signed identity, supervised mode only
   async function api(req, res, path, search) {
     if (!checkIdentity) return send(res, 404, 'Not found');
@@ -158,6 +309,37 @@ export function createWebServer(opts = {}) {
       await obsLink.refresh();
       logf('info', `recording: ${body.action} (${req.identity && req.identity.role})`);
       return json(res, 200, { ok: true, record: obsLink.health().record || null });
+    }
+
+    if (path === '/api/video') {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'PUT')
+        return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD, PUT' });
+      if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
+      if (req.method === 'PUT' && (!req.identity || req.identity.role !== 'admin'))
+        return json(res, 403, { error: 'Only an admin can change the video settings.' });
+      const body = req.method === 'PUT' ? await readJson(req, 4096) : null;
+      if (req.method === 'PUT' && !body) return json(res, 400, { error: 'The body is a JSON object.' });
+      let current;
+      try {
+        current = await video();
+      } catch (err) {
+        return json(res, 503, { error: String(err.message || 'no answer').slice(0, 200) });
+      }
+      if (req.method !== 'PUT') return json(res, 200, current);
+      const checked = planVideo(body, current, current.sending);
+      if (checked.error) return json(res, checked.status, { error: checked.error, group: checked.group, ...(checked.groups ? { groups: checked.groups } : {}) });
+      const applied = [];
+      for (const [group, apply] of checked.plan) {
+        try {
+          await apply();
+          applied.push(group);
+        } catch (err) {
+          return json(res, 409, { error: String(err.message || 'refused').slice(0, 200), group, applied });
+        }
+      }
+      if (applied.length) logf('info', `video settings changed: ${applied.join(', ')}`);
+      await obsLink.refresh();
+      return json(res, 200, { applied: true, groups: applied, restartNeeded: applied.includes('audio'), video: await video().catch(() => null) });
     }
 
     if (path === '/api/logs') {
