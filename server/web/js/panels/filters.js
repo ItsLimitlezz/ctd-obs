@@ -28,6 +28,7 @@ import { modal, confirm } from '../ui/overlay.js';
 import { toast, attempt } from '../ui/toast.js';
 import { statusPill, badge } from '../ui/badge.js';
 import { empty, skeleton } from '../ui/empty.js';
+import { words } from '../core/words.js';
 
 const ui = { h, append, icon, button, iconButton, field, list, openMenu, closeMenu, modal, confirm, toast, attempt, statusPill, badge, empty, skeleton };
 const FILTER_EVENTS = [
@@ -604,7 +605,7 @@ class FiltersWindow {
   async drawForm(host, f, missing) {
     const t = this.t;
     if (missing) {
-      host.replaceChildren(h('p', { class: 'flt-dim' }, t('Its settings stay as they are, and come back on a CTD OBS that has this filter.')));
+      host.replaceChildren(h('p', { class: 'flt-dim' }, words.filterElsewhere()));
       return;
     }
     host.replaceChildren(ui.skeleton({ lines: 3 }));

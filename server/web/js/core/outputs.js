@@ -2,6 +2,8 @@
 // Starting a stream names the service (never the address or key); stopping one needs a hold or a typed STOP.
 // Each takes ctx = { obs, ui, store, t }.
 
+import { words } from './words.js';
+
 // The words for the stream output. Standalone, CTD OBS streams to the audience itself: "Start streaming",
 // "LIVE". Supervised (Relay Max, /obs/), it sends Program to Relay, and Relay decides when the show is on
 // air (its header's LIVE pill), so the two states can differ: "Send to Relay", "SENDING" (Lester, 2026-12-16).
@@ -15,7 +17,7 @@ export function streamWords(store, t) {
       // Relay's header says the profile is live: stopping ends the show everywhere (Lester, 2026-12-16)
       stopText: store.get('relayLive')
         ? t('{profile} is live. Stopping sending ends the show on every platform after about 15 seconds.', { profile: store.get('relayLive').name || t('This profile') })
-        : t('Relay stops getting Program from CTD OBS.'),
+        : words.relayStops(),
       stopConfirm: t('Stop sending'),
     };
   }

@@ -7,6 +7,7 @@ import * as ui from '../ui/index.js';
 import { t } from '../core/i18n.js';
 import { panelContext } from './context.js';
 import { setupDockGrid } from './layout.js';
+import { words } from '../core/words.js';
 
 const { h } = ui;
 const $ = (id) => document.getElementById(id);
@@ -144,7 +145,7 @@ export function mountShell({ panels, obs, store }) {
       ...[...groups].map(([g, list]) => h('section', {}, h('h3', { class: 'section-title' }, g),
         h('dl', { class: 'shortcuts' }, ...list.filter((s) => !s.hidden).flatMap((s) => [h('dt', {}, h('kbd', {}, s.display || s.key)), h('dd', {}, s.label)])))),
       h('p', { class: 'dim note' }, t('Nothing that can cut the show — switching Program, stopping the stream or recording — has a single-key shortcut.')),
-      h('p', { class: 'dim note' }, t('CTD OBS is free software under the GNU GPL (version 2 or later), based on OBS Studio.'), ' ',
+      h('p', { class: 'dim note' }, words.licence(), ' ',
         h('a', { href: 'https://github.com/ItsLimitlezz/ctd-obs', target: '_blank', rel: 'noopener noreferrer', class: 'link' }, t('Licences and source'))));
     ui.modal({ title: t('Keyboard shortcuts'), body, size: 'md' }).el.id = 'shortcuts-dialog';
   }
