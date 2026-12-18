@@ -119,8 +119,30 @@ export default async function ({ browser, check, until, sleep }) {
           `${tag}: the Hotkeys section loads`);
         check(await page.isVisible('#drawer-hotkeys [data-action="apply"]') && await page.isVisible('#drawer-hotkeys [data-action="ok"]'),
           `${tag}: with Settings' Apply and OK`);
+        // the page's own shortcuts, the same list as the "?" dialog, under the one-line note about OBS's hotkeys
+        const keys = (root) => page.$$eval(`${root} dl.shortcuts > *`, (els) => els.map((e) => e.textContent.trim()).join('|'));
+        const panelKeys = await keys('#drawer-hotkeys .w4-shortcuts');
+        check((await page.textContent('#drawer-hotkeys .w4-pane')).includes('OBS hotkeys are keys pressed on the OBS computer'),
+          `${tag}: Hotkeys keeps the note that OBS's own hotkeys don't apply on a server`);
+        check(panelKeys.includes('?|Show keyboard shortcuts') && panelKeys.includes('Esc|'), `${tag}: Hotkeys lists the page's keyboard shortcuts (${panelKeys.slice(0, 80)}…)`);
+        check(!(await page.textContent('#drawer-hotkeys .w4-pane')).includes('anywhere to see them'), `${tag}: the list itself, not a pointer to "?"`);
         await page.keyboard.press('Escape');
         await until(async () => (await page.$('#drawer-hotkeys')) === null, 3000);
+        await page.keyboard.press('?');
+        check(await until(() => page.isVisible('#shortcuts-dialog')), `${tag}: "?" still opens the shortcuts dialog`);
+        const dialogKeys = await keys('#shortcuts-dialog');
+        check(dialogKeys === panelKeys && panelKeys.length > 0, `${tag}: the Hotkeys panel and the "?" dialog list the same shortcuts`);
+        await page.keyboard.press('Escape');
+        await until(() => page.isHidden('#shortcuts-dialog'), 3000);
+      } else {
+        // standalone: Settings › Hotkeys as before, the note and a pointer to "?"
+        await page.click('#rail [data-nav="settings"]');
+        await until(() => page.isVisible('#drawer-settings [data-section="hotkeys"]'), 6000);
+        await page.click('#drawer-settings [data-section="hotkeys"]');
+        check(await until(async () => (await page.textContent('#drawer-settings .w4-pane')).includes('anywhere to see them'), 6000)
+          && (await page.$('#drawer-settings .w4-shortcuts')) === null, `${tag}: Settings › Hotkeys as before (the note and a pointer to "?")`);
+        await page.keyboard.press('Escape');
+        await until(async () => (await page.$('#drawer-settings')) === null, 3000);
       }
 
       // Vertical: the canvas stays; its on/off switch and warning move to Relay when supervised
@@ -142,6 +164,9 @@ export default async function ({ browser, check, until, sleep }) {
         check(HIDDEN.every((id) => !more.includes(id)) && more.includes('hotkeys'), `${tag}, phone: More hides Relay's panels and has Hotkeys`);
         await phone.click('#more-nav [data-nav="hotkeys"]');
         check(await until(() => phone.isVisible('#drawer-hotkeys .w4-single .w4-pane')), `${tag}, phone: Hotkeys opens straight to its section`);
+        check(await until(() => phone.isVisible('#drawer-hotkeys .w4-shortcuts dl.shortcuts')), `${tag}, phone: with the shortcuts list`);
+        const wide = await phone.$eval('#drawer-hotkeys .w4-pane', (e) => e.scrollWidth - e.clientWidth);
+        check(wide <= 1, `${tag}, phone: the list fits the width (${wide}px over)`);
       } else {
         check(HIDDEN.filter((id) => id !== 'outputs-relay').every((id) => more.includes(id)) && !more.includes('hotkeys'), `${tag}, phone: More as before`);
       }
