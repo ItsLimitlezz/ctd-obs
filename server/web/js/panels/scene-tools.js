@@ -71,7 +71,8 @@ export function subMenu(ui, label, items, anchor, extra = {}, parent = null) {
 
 // what this CTD plugin build can do beyond obs-websocket (W5's GetCapabilities, asked once per connection):
 // sceneOrder (SetSceneIndex through CTD OBS's frontend hook), groups (CreateGroup/UngroupSceneItem),
-// options (Get/SetSceneItemOptions: scale filtering, blending method)
+// options (Get/SetSceneItemOptions: scale filtering, blending method, colour tag, show/hide transitions),
+// deinterlace (Get/SetSourceDeinterlace)
 const capsCache = new WeakMap();
 export function capabilities(obs) {
   if (!capsCache.has(obs)) {
@@ -83,6 +84,7 @@ export function capabilities(obs) {
         groups: names.has('CreateGroup') && names.has('UngroupSceneItem'),
         options: names.has('SetSceneItemOptions'),
         optionsList: names.has('GetSceneItemOptionsList'),
+        deinterlace: names.has('GetSourceDeinterlace') && names.has('SetSourceDeinterlace'),
       };
     }, () => ({})));
   }
