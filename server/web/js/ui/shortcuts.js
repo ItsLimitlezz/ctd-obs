@@ -2,6 +2,8 @@
 // Single keys only fire when no text field has focus and no dialog is open. Nothing that can cut the show
 // (switching program, stopping outputs) gets a shortcut. "?" shows them all.
 
+import { h } from './dom.js';
+
 const registry = [];
 
 export function add(shortcut) {
@@ -13,6 +15,19 @@ export function add(shortcut) {
 }
 
 export const all = () => [...registry];
+
+// The shortcuts as the help dialog shows them: one section per group, a <dl> of keys and what they do. The "?" dialog
+// and, in Relay Max, the Hotkeys panel both draw it from here. t translates the default group's name.
+export function list(t = (s) => s) {
+  const groups = new Map();
+  for (const s of all()) {
+    const g = s.group || t('General');
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(s);
+  }
+  return [...groups].map(([g, items]) => h('section', {}, h('h3', { class: 'section-title' }, g),
+    h('dl', { class: 'shortcuts' }, ...items.filter((s) => !s.hidden).flatMap((s) => [h('dt', {}, h('kbd', {}, s.display || s.key)), h('dd', {}, s.label)]))));
+}
 
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName));
 
