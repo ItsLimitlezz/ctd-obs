@@ -339,10 +339,14 @@ async function advancedTests(browser) {
   // tracks
   check((await page.$$(`${row('Mic')} .aa-chip-in`)).length === 6, 'six audio tracks');
   check(await page.isChecked(`${row('Mic')} input[aria-label^="Track 1"]`), 'track 1 is on');
-  await page.check(`${row('Mic')} input[aria-label^="Track 3"]`, { force: true });
-  check(await until(() => fake.state.inputs[0].tracks['3'] === true), 'track 3 sent');
-  await page.uncheck(`${row('Mic')} input[aria-label^="Track 1"]`, { force: true });
-  check(await until(() => fake.state.inputs[0].tracks['1'] === false), 'track 1 off sent');
+  // click, then wait for OBS and the box: OBS answers each change with InputAudioTracksChanged (every track), and that
+  // echo can redraw the boxes in the instant after a click, which made page.check/uncheck's own "did the state change"
+  // test fail now and then (CI, #122). What counts is what OBS got and what the box ends up showing.
+  const track = (n) => `${row('Mic')} input[aria-label^="Track ${n}"]`;
+  await page.click(track(3), { force: true });
+  check(await until(async () => fake.state.inputs[0].tracks['3'] === true && await page.isChecked(track(3))), 'track 3 sent');
+  await page.click(track(1), { force: true });
+  check(await until(async () => fake.state.inputs[0].tracks['1'] === false && !(await page.isChecked(track(1)))), 'track 1 off sent');
   fake.emit('InputAudioTracksChanged', { inputName: 'Mic', inputAudioTracks: { 1: true, 2: true } });
   check(await until(() => page.isChecked(`${row('Mic')} input[aria-label^="Track 2"]`, { force: true })), 'tracks changed elsewhere show');
 
