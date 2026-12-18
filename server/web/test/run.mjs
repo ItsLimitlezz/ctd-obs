@@ -551,11 +551,13 @@ async function supervisedTests(browser) {
   const relay = { shell: 'fail', logouts: 0, csrfOk: false };
   const SHELL = {
     brand: 'Relay Max',
+    edition: 'max',
+    words: { switcher: 'Switcher', video: 'video' }, // Relay-Pro #25: Relay names the page and the engine
     user: { username: 'producer', role: 'operator' },
     nav: [
       { id: 'dashboard', label: 'Dashboard', href: '/' },
       { id: 'live', label: 'Live', href: '/studio/#/live' },
-      { id: 'obs', label: 'CTD OBS', href: '/obs/' },
+      { id: 'obs', label: 'Switcher', href: '/obs/' },
       { id: 'chat', label: 'Chat <img src=x onerror=window.__xss=1>', href: '/chat' },
       { id: 'evil1', label: 'Evil 1', href: 'javascript:alert(1)' },
       { id: 'evil2', label: 'Evil 2', href: '//evil.example.invalid/' },
@@ -655,7 +657,19 @@ async function supervisedTests(browser) {
   await page.reload();
   check(await until(() => page.isVisible('#pro-topbar'), 8000), 'Relay shell: Relay Pro\'s header is drawn');
   check(await page.evaluate(() => document.documentElement.classList.contains('relay-shell')), 'Relay shell: html.relay-shell (Relay\'s look)');
-  check((await page.getAttribute('#pro-topbar [data-pro-item="obs"]', 'aria-current')) === 'page', 'Relay shell: CTD OBS is the current menu item');
+  check((await page.getAttribute('#pro-topbar [data-pro-item="obs"]', 'aria-current')) === 'page', 'Relay shell: the Switcher is the current menu item');
+  // Relay names the page and the engine (shell → words): a word changed on Relay's side reaches this page; an unusable
+  // one (markup, too long) is ignored and the default stays
+  SHELL.words = { switcher: 'Studio', video: 'engine' };
+  await page.reload();
+  check(await until(async () => (await page.title()) === 'Studio', 8000) &&
+    (await page.textContent('#app h1.sr-only')) === 'Studio', `Relay shell: Relay's words are used (title "${await page.title()}")`);
+  SHELL.words = { switcher: '<b>x</b>', video: 'v'.repeat(80) };
+  await page.reload();
+  check(await until(async () => (await page.title()) === 'Switcher', 8000), `Relay shell: unusable words are ignored (title "${await page.title()}")`);
+  SHELL.words = { switcher: 'Switcher', video: 'video' };
+  await page.reload();
+  await until(() => page.isVisible('#pro-topbar'), 8000);
   const hrefs = await page.$$eval('#pro-topbar a[href]', (as) => as.map((a) => a.getAttribute('href')));
   check(hrefs.every((x) => x.startsWith('/') && !x.startsWith('//') && !x.includes('\\') && !/[\u0000-\u001f]/.test(x)),
     `Relay shell: only same-origin paths become links (${hrefs.length})`);
