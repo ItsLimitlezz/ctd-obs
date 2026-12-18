@@ -17,6 +17,22 @@
   src: url('/fonts/SpaceMono-Bold.woff2') format('woff2');
 }
 
+/* ---- supervised (Relay Max): our own bar is gone, whether or not Relay's header answered (ONE-APP.md, "Chrome").
+   Relay's header owns going live, recording, the engine's health and the way back. html.supervised comes from
+   config.json (js/app.js); standalone CTD OBS Web never gets it. ---- */
+html.supervised {
+  --topbar-h: 0px;
+}
+html.supervised .topbar {
+  display: none;
+}
+/* phone: the More list ends with "Keyboard shortcuts" (our bar's keyboard button is gone): room under it for the tab bar */
+@media (max-width: 720px) {
+  html.supervised .app[data-view='more'] .more {
+    padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--space-3));
+  }
+}
+
 /* ---- tokens: Relay's names are ours already; these are Relay's values and type ---- */
 html.relay-shell {
   --font-body: 'Space Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -78,17 +94,8 @@ html.relay-shell {
 html.relay-shell body {
   background-image: none;
 }
-html.relay-shell body::before,
-html.relay-shell .topbar .brand,
-html.relay-shell #relay-back {
+html.relay-shell body::before {
   display: none;
-}
-html.relay-shell .topbar {
-  top: var(--pro-topbar-h);
-  height: 48px;
-}
-html.relay-shell {
-  --topbar-h: 48px;
 }
 html.relay-shell .app {
   height: calc(100dvh - var(--chrome-h));
@@ -591,12 +598,5 @@ html.relay-shell .banner {
   }
   .pro-live-summary-word {
     display: none;
-  }
-  /* our bar grows a second row for the SENDING / REC pills (shell.css): a fixed 48 px put them over Program's
-     caption and scene name */
-  html.relay-shell .topbar {
-    top: var(--pro-topbar-h);
-    height: auto;
-    min-height: 48px;
   }
 }
