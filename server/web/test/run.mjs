@@ -125,6 +125,12 @@ async function fakeTests(browser) {
 
   await signIn(page, 'test-pass');
   check(await until(() => page.isVisible('#app')), 'signed in with the right password');
+  // standalone keeps its own bar exactly as before (Relay Max only drops it in supervised mode)
+  check(await until(async () => await page.isVisible('#topbar') && await page.isVisible('#stream-btn') && await page.isVisible('#record-btn')
+    && await page.isVisible('#signout-btn') && await page.isVisible('#help-btn') && await page.isVisible('#conn .pill')),
+  'standalone: our own bar stays (Start streaming/recording, connection chip, keyboard help, sign out)');
+  check(!(await page.evaluate(() => document.documentElement.classList.contains('supervised'))) && (await page.$eval('#more-help', (e) => e.hidden)),
+    'standalone: no html.supervised, no extra "Keyboard shortcuts" in More');
   check(await until(async () => (await page.$$('#scenes li')).length === 3), 'three scenes listed');
   check(await page.isHidden('#pro-topbar') && !(await page.evaluate(() => document.documentElement.classList.contains('relay-shell'))),
     'standalone: our own header, not Relay\'s');
@@ -632,11 +638,15 @@ async function supervisedTests(browser) {
   check(await until(() => fake.state.program === 'Camera 2'), 'supervised: switching scenes works');
   check(signedRequests > 3, `supervised: every request signed (${signedRequests})`);
   check(await page.$eval('.wordmark', (e) => e.complete && e.naturalWidth > 0), 'supervised: assets load under /obs/');
-  check(await page.isVisible('#relay-back') && (await page.$eval('#relay-back', (e) => e.href)) === `${base}/`, 'supervised: "← CTD Relay" goes back to Relay');
+  // Relay Max (ONE-APP.md, "Chrome"): our own bar is gone, the "← CTD Relay" link with it; Relay's header does it all
+  check(await page.isHidden('#topbar') && await page.isHidden('#relay-back') && await page.isHidden('#stream-btn') && await page.isHidden('#record-btn'),
+    'supervised: our own bar is gone (Start streaming/recording, stats, connection chip, sign out, "← CTD Relay")');
+  check(await page.evaluate(() => document.documentElement.classList.contains('supervised')), 'supervised: html.supervised');
   await page.click('#rail [data-nav="relay"]');
   check(await until(() => page.isVisible('#relay-link')), 'supervised: drawers work under /obs/');
   check(await page.isHidden('#pro-topbar') && !(await page.evaluate(() => document.documentElement.classList.contains('relay-shell'))),
-    'supervised: Relay\'s shell not answering → our own header stays');
+    'supervised: Relay\'s shell not answering → no Relay header');
+  check(await page.isHidden('#topbar'), 'supervised: … and our own bar stays gone even then');
 
   // Relay answers its shell: the page wears Relay Pro's header and look
   relay.shell = 'ok';
@@ -655,7 +665,17 @@ async function supervisedTests(browser) {
   check(await page.$eval('#pro-topbar [data-pro-status]', (e) => e.classList.contains('is-live')), 'Relay shell: on air is the magenta pill');
   check(await until(() => page.isVisible('.pro-pairing-banner')) && (await page.getAttribute('.pro-pairing-banner a', 'href')) === '/settings/api?pair=pr1',
     'Relay shell: the pairing banner');
-  check(await page.isVisible('#stream-btn') && await page.isVisible('#record-btn'), 'Relay shell: our Start streaming and recording stay');
+  check(await page.isHidden('#topbar') && await page.isHidden('#stream-btn') && await page.isHidden('#record-btn') && await page.isHidden('#stats')
+    && await page.isHidden('#conn'), 'Relay shell: our bar is gone under Relay\'s header (no Start streaming/recording, stats, connection chip)');
+  // what sits above the page now: Relay's header and its banners (pairing), then the page, with no room left for our bar
+  const gap = await page.evaluate(() => {
+    const app = document.querySelector('#app');
+    const above = [...document.body.children].filter((e) => e !== app && e.offsetParent !== null && (e.compareDocumentPosition(app) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && getComputedStyle(e).position !== 'fixed' && !e.classList.contains('skip-link'));
+    const bottom = Math.max(...above.map((e) => e.getBoundingClientRect().bottom), document.querySelector('#pro-topbar').getBoundingClientRect().bottom);
+    return { gap: Math.round(app.getBoundingClientRect().top - bottom), above: above.map((e) => e.id || e.className).join(', ') };
+  });
+  check(Math.abs(gap.gap) <= 1, `Relay shell: the page starts right under Relay's header and banners, no gap where our bar was (${gap.gap}px under ${gap.above})`);
   check(!(await page.textContent('#pro-topbar')).includes('null'), 'Relay shell: no stray "null" in the header');
   // 1280 under Relay's header: nothing past the window's right edge (W8)
   const fit = await page.evaluate(() => ({
@@ -663,32 +683,27 @@ async function supervisedTests(browser) {
     docks: [...document.querySelectorAll('#docks > .dock, #center .monitor, .pe-toolbar')].map((d) => Math.round(d.getBoundingClientRect().right)),
   }));
   check(fit.sw <= fit.W && fit.docks.every((r) => r <= fit.W), `Relay shell: fits at 1280 (scroll ${fit.sw}, right edges ${Math.max(...fit.docks)})`);
-  // under /obs/ our stream control sends to Relay (Lester): Relay's header pill says when the show is on air
-  check((await page.textContent('#stream-btn')) === 'Send to Relay', 'Relay shell: "Send to Relay"');
-  await page.click('#stream-btn');
-  check(await until(async () => (await page.textContent('.modal.confirm .modal-title').catch(() => '')) === 'Send to Relay?'), 'Relay shell: confirm "Send to Relay?"');
-  await answer(page, true);
-  check(await until(() => fake.state.streaming), 'Relay shell: sending starts');
-  check(await until(async () => (await page.textContent('#live-pill').catch(() => '')).startsWith('SENDING')), 'Relay shell: our chip says SENDING, not LIVE');
-  check(await until(async () => (await page.textContent('#stream-btn')) === 'Stop sending'), 'Relay shell: "Stop sending"');
-  await page.click('#stream-btn');
-  check(await until(async () => (await page.textContent('.modal.confirm').catch(() => '')).includes('Hold to stop sending')), 'Relay shell: "Hold to stop sending"');
-  check((await page.textContent('.modal.confirm')).includes('Main is live. Stopping sending ends the show on every platform after about 15 seconds.'),
-    'Relay shell: while Relay is live, the stop confirm says the show ends everywhere');
-  await answer(page, true);
-  check(await until(() => !fake.state.streaming), 'Relay shell: sending stops');
-  // Relay not live: today's words
-  STATUS.profiles[0].status = 'offline';
-  check(await until(async () => (await page.textContent('#pro-topbar [data-pro-status]').catch(() => '')).startsWith('Offline'), 6000), 'Relay shell: Relay offline');
-  await page.click('#stream-btn');
-  await answer(page, true);
-  await until(() => fake.state.streaming);
-  await page.click('#stream-btn');
-  check(await until(async () => (await page.textContent('.modal.confirm').catch(() => '')).includes('Relay stops getting Program')) &&
-    !(await page.textContent('.modal.confirm')).includes('every platform'), 'Relay shell: not live, the stop confirm keeps its usual words');
-  await answer(page, true);
-  await until(() => !fake.state.streaming);
-  STATUS.profiles[0].status = 'live';
+  // the keyboard help stays, as a Switcher control: the rail's Help and the "?" key
+  check(await page.isVisible('#rail .rail-item[aria-label="Keyboard shortcuts"]'), 'Relay shell: keyboard help in the rail');
+  await page.locator('body').click({ position: { x: 700, y: 400 } }).catch(() => {});
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('?');
+  check(await until(() => page.isVisible('#shortcuts-dialog')), 'Relay shell: "?" still opens the keyboard shortcuts');
+  await page.keyboard.press('Escape');
+  await until(async () => (await page.$('#shortcuts-dialog')) === null);
+  // focus: after "Skip to Program", Tab goes into Relay's header, then the page; nothing lands on our hidden bar
+  await page.focus('.skip-link');
+  const order = [];
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    order.push(await page.evaluate(() => (document.activeElement.closest('#topbar') ? 'bar' : document.activeElement.closest('#pro-topbar') ? 'relay' : 'page')));
+  }
+  check(!order.includes('bar') && order.includes('relay') && order.includes('page'), `Relay shell: focus order skips the hidden bar (${[...new Set(order)].join(' → ')})`);
+  // going on air is Relay's now; the page still knows it: PROGRAM turns magenta while the engine sends
+  fake.state.streaming = true;
+  check(await until(() => page.evaluate(() => document.body.classList.contains('on-air')), 4000), 'Relay shell: on air still marks Program (body.on-air) without our bar');
+  fake.state.streaming = false;
+  await until(() => page.evaluate(() => !document.body.classList.contains('on-air')), 4000);
 
   // per-output states from the plugin's GetSupervisedState, in Relay's words (Outputs to Relay)
   fake.state.supervisedOutputs = {
