@@ -3,6 +3,8 @@
 // Vendor requests: GetFeeds, ReconnectFeed, GetSyncGroups, SyncGroupNow, NudgeSyncSource;
 // events FeedStateChanged, SyncStatusChanged.
 
+import { words } from '../core/words.js';
+
 const FEED_STATE = {
   LIVE: ['ok', 'Receiving'], // a feed arriving, not on air: "Live" is kept for what goes out (W8 B-9)
   CONNECTING: ['warn', 'Connecting'],
@@ -152,7 +154,7 @@ export const panel = {
       } catch {
         if (feedSig !== 'missing') {
           feedSig = 'missing';
-          feedsBox.replaceChildren(ui.empty({ icon: 'feeds', title: t('No feeds'), text: t('This CTD OBS has no CTD plugin.') }));
+          feedsBox.replaceChildren(ui.empty({ icon: 'feeds', title: t('No feeds'), text: words.noPlugin() }));
         }
       }
       try {

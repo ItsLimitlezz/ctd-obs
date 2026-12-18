@@ -16,8 +16,10 @@ import { panels } from './panels/index.js';
 import { mountShell } from './shell/shell.js';
 import { mountTopbar } from './shell/topbar.js';
 import { mountRelayShell } from './shell/relay-shell.js';
+import { bindWords } from './core/words.js';
 
 const store = createStore({ connection: 'offline', signedIn: false, supervised: false, studio: false, program: '', preview: '', scenes: [] });
+bindWords(store); // the words follow supervised mode: no "CTD OBS" inside Relay Max (core/words.js)
 const connection = createConnection(store);
 const { obs } = connection;
 syncObsState({ obs, store });
