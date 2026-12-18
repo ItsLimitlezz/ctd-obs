@@ -548,3 +548,123 @@ describe('the seam outside supervised mode', () => {
     }
   });
 });
+
+// Relay Max's Settings › Video (Relay-Pro docs/relay-pro/ONE-APP.md): GET/PUT /api/video
+describe('the seam: /api/video', () => {
+  let obs;
+  let w;
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const health = obs => obs.fake.plugins['supervised-health'];
+  const put = (body, extra = {}) => fetch(`${w.base}/obs/api/video`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', ...signed('PUT', '/obs/api/video', extra) }, body: JSON.stringify(body),
+  });
+  const read = async () => (await get(`${w.base}/obs/api/video`, signed('GET', '/obs/api/video'))).json();
+  const sending = async (landscape, vertical) => {
+    health(obs).set({ landscape, vertical });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).outputs.landscape === landscape);
+  };
+
+  it('refuses a request without the signed identity (401), and a PUT signed as GET', async () => {
+    assert.equal((await get(`${w.base}/obs/api/video`)).status, 401);
+    const r = await fetch(`${w.base}/obs/api/video`, { method: 'PUT', headers: { 'content-type': 'application/json', ...signed('GET', '/obs/api/video') }, body: '{}' });
+    assert.equal(r.status, 401);
+  });
+
+  it('GET: the landscape, the encoder, audio, the vertical canvas, what is sending, and what each group needs', async () => {
+    const v = await read();
+    assert.deepEqual(v.video, { baseWidth: 1920, baseHeight: 1080, outputWidth: 1280, outputHeight: 720, fpsNum: 30, fpsDen: 1 });
+    assert.deepEqual(v.encoder, { mode: 'simple', id: 'x264', bitrateKbps: 2500, preset: 'veryfast', keyframeSec: 2 });
+    assert.deepEqual(v.audio, { sampleRate: 48000, channels: 2 });
+    assert.deepEqual(v.vertical, { enabled: true, warning: '', width: 1080, height: 1920 });
+    assert.deepEqual(v.sending, { landscape: false, vertical: false });
+    assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none' });
+  });
+
+  it('GET: the no-GPU warning (the page\'s own words) only on software rendering', async () => {
+    health(obs).set({ landscape: 'stopped', vertical: 'stopped' }, { renderer: 'software', rendererName: 'llvmpipe' });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).renderer === 'software');
+    assert.match((await read()).vertical.warning, /720p camera is the supported setup/);
+    health(obs).set(null);
+  });
+
+  it('PUT while stopped: size, frame rate, bitrate, preset, audio and the vertical size apply', async () => {
+    const r = await put({ video: { baseWidth: 1280, baseHeight: 720, fpsNum: 25, fpsDen: 1 }, encoder: { bitrateKbps: 3500, preset: 'superfast' },
+      audio: { sampleRate: 44100, channels: 1 }, vertical: { width: 720, height: 1280 } });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.deepEqual(b.groups, ['video', 'encoder', 'audio', 'verticalSize']);
+    assert.equal(b.restartNeeded, true); // audio applies after Restart video
+    const v = await read();
+    assert.equal(v.video.baseWidth, 1280);
+    assert.equal(v.video.fpsNum, 25);
+    assert.equal(v.encoder.bitrateKbps, 3500);
+    assert.equal(v.encoder.preset, 'superfast');
+    assert.deepEqual(v.audio, { sampleRate: 44100, channels: 1 });
+    assert.equal(v.vertical.width, 720);
+  });
+
+  it('PUT while the show is on: 409 in words naming what needs the stop, and nothing changes or stops', async () => {
+    await sending('live', 'live');
+    const before = await read();
+    for (const [body, group, words] of [
+      [{ video: { fpsNum: 50, fpsDen: 1 } }, 'video', /frame rate/],
+      [{ encoder: { bitrateKbps: 6000 } }, 'encoder', /bitrate/],
+      [{ audio: { sampleRate: 48000 } }, 'audio', /audio/],
+      [{ vertical: { width: 1080, height: 1920 } }, 'verticalSize', /vertical/],
+    ]) {
+      const r = await put(body);
+      assert.equal(r.status, 409, group);
+      const b = await r.json();
+      assert.equal(b.group, group);
+      assert.match(b.error, words);
+      assert.match(b.error, /^Stop the /);
+    }
+    // every value is checked before the stop rule: a bad one in the same request is 400, not 409
+    assert.equal((await put({ encoder: { bitrateKbps: 6000 }, audio: { channels: 7 } })).status, 400);
+    const both = await (await put({ encoder: { bitrateKbps: 6000 }, audio: { sampleRate: 48000 } })).json();
+    assert.deepEqual(both.groups, ['encoder', 'audio']);
+    assert.deepEqual(await read(), before); // nothing changed
+    assert.equal((await (await get(`${w.base}/healthz`)).json()).outputs.landscape, 'live'); // nothing stopped
+    health(obs).set(null);
+  });
+
+  it('PUT: the vertical switch applies while live (no stop needed); its size needs only the vertical stopped', async () => {
+    await sending('live', 'stopped');
+    assert.equal((await put({ vertical: { enabled: false } })).status, 200);
+    assert.equal(obs.fake.state.verticalEnabled, false);
+    assert.equal((await put({ vertical: { enabled: true, width: 1080, height: 1920 } })).status, 200);
+    assert.equal(obs.fake.state.verticalWidth, 1080);
+    health(obs).set(null);
+  });
+
+  it('PUT: bad values are 400 and nothing is applied; only an admin may change; Advanced output is read-only', async () => {
+    await sending('stopped', 'stopped');
+    for (const body of [{ video: { baseWidth: 10, baseHeight: 10 } }, { video: { baseWidth: 1280 } }, { video: { fpsNum: 1000, fpsDen: 1 } },
+      { encoder: { bitrateKbps: 99 } }, { encoder: { preset: 'placebo' } }, { encoder: { id: 'nvenc' } }, { audio: { sampleRate: 22050 } },
+      { audio: { channels: 7 } }, { vertical: { enabled: 'yes' } }, { vertical: { width: 720 } }]) {
+      assert.equal((await put(body)).status, 400, JSON.stringify(body));
+    }
+    const before = await read();
+    assert.equal((await put({ encoder: { bitrateKbps: 4000 }, audio: { channels: 7 } })).status, 400); // checked before any is applied
+    assert.equal((await read()).encoder.bitrateKbps, before.encoder.bitrateKbps);
+    assert.equal((await put({ encoder: { bitrateKbps: 4000 } }, { role: 'operator', owner: false })).status, 403);
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Advanced';
+    const r = await put({ encoder: { bitrateKbps: 4000 } });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /Advanced output/);
+    assert.equal((await read()).encoder.mode, 'advanced');
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+});
