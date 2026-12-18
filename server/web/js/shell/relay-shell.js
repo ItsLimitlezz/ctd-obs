@@ -1,4 +1,4 @@
-// Relay Pro's header in CTD OBS Web (supervised mode only: Relay Pro Max serves this page under /obs/).
+// Relay Pro's header in CTD OBS Web (supervised mode only: Relay Max serves this page under /obs/).
 // Relay is asked for its shell, GET /api/pro/shell at the origin's root (its session cookie goes with it;
 // CTD OBS Web's server never sees it), and the page draws Relay's header from it: brand, menu (the "obs"
 // item current), the account menu with Log out, and the live side (profile switcher, live pills, pairing
@@ -93,7 +93,7 @@ export function readShell(body) {
   const nav = items(body.nav, 40);
   if (!username || !nav.length) return undefined;
   return {
-    brand: str(body.brand, 60) || 'Relay Pro',
+    brand: str(body.brand, 60) || 'Relay Max',
     user: { username, role: str(body.user.role, 20) || '' },
     nav,
     account: items(body.account, 8),
@@ -171,7 +171,7 @@ async function fetchStatus(path) {
 
 // Signs out of Relay as its web UI does: the CSRF token from Relay, then the sign-out. Throws in words.
 export async function signOut(logout) {
-  const failed = new Error('Relay Pro could not sign you out. Check the connection and try again.');
+  const failed = new Error('Relay could not sign you out. Check the connection and try again.');
   const headers = { accept: 'application/json' };
   try {
     if (logout.csrf) {

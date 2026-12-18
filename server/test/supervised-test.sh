@@ -1,5 +1,5 @@
 #!/bin/bash
-# CTD OBS supervised mode test (server/ctd-obs-supervised.sh, Relay Pro Max): runs the image the way Relay Pro runs
+# CTD OBS supervised mode test (server/ctd-obs-supervised.sh, Relay Max): runs the image the way Relay Pro runs
 # its child (as a plain user, no capabilities, no-new-privileges, loopback ports, the files Relay Pro writes) and
 # checks: /healthz answers 200; obs-websocket with the password from the file (server/test/e2e.py); the page loads
 # with a signed identity header and is refused without one; stdout is JSON lines only and never shows the password;
@@ -7,7 +7,7 @@
 #
 #   server/test/supervised-test.sh <image>      (PYTHON: a python3 with `websockets`; default python3)
 #
-# RUN_UID=568: run as that user instead of the caller (Relay Pro Max's runtime user); the test files are handed to it
+# RUN_UID=568: run as that user instead of the caller (Relay Max's runtime user); the test files are handed to it
 # and read back through the image, and the recording file itself isn't looked at.
 set -euo pipefail
 

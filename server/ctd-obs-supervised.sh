@@ -1,5 +1,5 @@
 #!/bin/bash
-# CTD OBS supervised mode: what Relay Pro (Relay Pro Max) runs as a child process, the way it runs Overlay
+# CTD OBS supervised mode: what Relay (in Relay Max) runs as a child process, the way it runs Overlay
 # (Relay-Pro docs/relay-pro/MAX-INTEGRATION.md; hub team/plans/RELAY-PRO-MAX.md, "Build contract"). Installed as
 # /opt/ctd-obs/bin/ctd-obs-server (Relay Pro's RELAY_PRO_OBS_CMD: run with no arguments), with
 # /opt/ctd-obs/ctd-obs-supervised.sh a link to it.
@@ -108,7 +108,7 @@ else
 	obs_bin="$(command -v obs || true)"
 fi
 { [ -n "$obs_bin" ] && [ -x "$obs_bin" ]; } || fail "CTD OBS (obs) not found: set CTD_OBS_OBS_BIN"
-# The self-contained bundle (server/bundle.sh, Relay Pro Max's image): its own loader, libraries, Xvfb and data
+# The self-contained bundle (server/bundle.sh, Relay Max's image): its own loader, libraries, Xvfb and data
 xvfb_bin=Xvfb
 xkb_args=()
 if [ -x "${prefix}/lib/ld-linux-x86-64.so.2" ] && [ -x "${prefix}/bin/Xvfb" ]; then

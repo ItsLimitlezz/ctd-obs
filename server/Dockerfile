@@ -167,7 +167,7 @@ RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
 # ---------------------------------------------------------------------------------------------------------------------
 # The self-contained bundle (server/bundle.sh): /opt/ctd-obs with Xvfb, Mesa, Qt's plugins, CEF and every library down
 # to glibc and its loader, patched to load only from /opt/ctd-obs, so it runs on another distribution as it is
-# (Relay Pro Max's runtime: node:24-bookworm-slim). Plus the licence notices in /usr/share/doc/ctd-obs.
+# (Relay Max's runtime: node:24-bookworm-slim). Plus the licence notices in /usr/share/doc/ctd-obs.
 FROM ${UBUNTU_IMAGE} AS bundle
 ARG DEBIAN_FRONTEND=noninteractive
 COPY server/runtime-packages.sh /tmp/runtime-packages.sh
@@ -185,7 +185,7 @@ RUN bash /tmp/bundle.sh /out/opt/ctd-obs \
 FROM scratch AS ctd-obs
 COPY --from=bundle /out/ /out/
 
-# CI only (.github/workflows/ctd-server.yaml): the bundle on Relay Pro Max's runtime base, exactly as it runs there
+# CI only (.github/workflows/ctd-server.yaml): the bundle on Relay Max's runtime base, exactly as it runs there
 FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS bookworm-test
 COPY --from=ctd-obs /out/ /
 
