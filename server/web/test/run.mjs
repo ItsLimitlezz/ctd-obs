@@ -504,6 +504,16 @@ async function phoneTests(phone) {
     li.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, clientX: r.x + 60, clientY: r.y + 10 }));
   });
   check(await until(() => phone.isVisible('.menu'), 2000), 'phone: long press opens the source menu');
+  // the full Sources menu is taller than a phone: it stays inside the window and scrolls (W1 found it ending at 1124 px)
+  await phone.waitForTimeout(300); // after the opening animation
+  const fit = await phone.$eval('.menu', (m) => {
+    const r = m.getBoundingClientRect();
+    m.scrollTop = m.scrollHeight;
+    const last = [...m.querySelectorAll('.menu-item')].pop().getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, vh: window.innerHeight, lastBottom: last.bottom };
+  });
+  check(fit.top >= 0 && fit.bottom <= fit.vh && fit.lastBottom <= fit.vh + 0.5,
+    `phone: the source menu fits the window and its last item can be reached (${JSON.stringify(fit)})`);
   await phone.mouse.click(5, 300);
   // touch targets
   const small = await phone.$$eval('button, [role=tab], input[type=checkbox], select, input', (els) => els
