@@ -112,7 +112,10 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
   - 200 `{ok, record}`;
   - 409 `{error}` when OBS says no;
   - 503 when CTD OBS isn't running.
-- `GET <base>/api/video` → `{video, encoder, audio, vertical, sending, resetNeeded}`.
+- `GET <base>/api/video` → `{video, encoder, audio, recording, vertical, sending, resetNeeded}`.
+  - `recording` is `{format, quality}`: format is OBS's RecFormat2, and quality (Simple output only) is `Stream`,
+    `Small` or `HQ`. It needs only no recording running (`stop-recording`).
+  - `sending.recording` says whether one is.
   - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
   - The vertical canvas has its own size and shares that encoder.
   - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,

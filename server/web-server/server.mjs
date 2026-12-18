@@ -153,14 +153,21 @@ export function createWebServer(opts = {}) {
   const VERTICAL = 'aitum-vertical-canvas';
   const words = import(pathToFileURL(join(webRoot, 'js', 'core', 'vertical-canvas.js')).href).catch(() => ({}));
   // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped,
-  // stop-vertical = the vertical stopped, restart = applies after Restart video, none = applies live
-  const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none' };
+  // stop-vertical = the vertical stopped, stop-recording = no recording running, restart = applies after Restart video,
+  // none = applies live
+  const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
+    recording: 'stop-recording' };
   const STOP_WORDS = {
     video: 'Stop the show to change the picture size or frame rate.',
     encoder: 'Stop the show to change the encoder or bitrate.',
     audio: 'Stop the show to change the audio. It applies after Restart video.',
     verticalSize: 'Stop the vertical to change its size.',
+    recording: 'Stop the recording to change its format or quality.',
   };
+  // what a recording is written as (OBS's RecFormat2) and, in Simple output, its quality (RecQuality: the stream's
+  // own encoding, or a smaller or higher-quality file from a second encoder)
+  const REC_FORMATS = ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts'];
+  const REC_QUALITIES = ['Stream', 'Small', 'HQ'];
   const CHANNELS = { Mono: 1, Stereo: 2, '2.1': 3, '4.0': 4, '4.1': 5, '5.1': 6, '7.1': 8 };
   const CHANNEL_SETUP = Object.fromEntries(Object.entries(CHANNELS).map(([k, v]) => [v, k]));
   const SAMPLE_RATES = [44100, 48000];
@@ -177,7 +184,7 @@ export function createWebServer(opts = {}) {
     call('CallVendorRequest', { vendorName: VERTICAL, requestType, requestData }).then((r) => r.responseData || {});
   const sendingNow = () => {
     const o = obsLink.health().outputs || {};
-    return { landscape: ON_AIR.has(o.landscape), vertical: ON_AIR.has(o.vertical) };
+    return { landscape: ON_AIR.has(o.landscape), vertical: ON_AIR.has(o.vertical), recording: !!(obsLink.health().record || {}).active };
   };
   const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 
@@ -189,6 +196,9 @@ export function createWebServer(opts = {}) {
         preset: (await param('SimpleOutput', 'Preset')) || null, keyframeSec: 2 } // Simple output: keyframes every 2 s
       : { mode, id: (await param('AdvOut', 'Encoder')) || null, bitrateKbps: null, preset: null, keyframeSec: null };
     const setup = (await param('Audio', 'ChannelSetup')) || 'Stereo';
+    const recSection = mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
+    const recording = { format: (await param(recSection, 'RecFormat2')) || 'mkv',
+      quality: mode === 'simple' ? (await param('SimpleOutput', 'RecQuality')) || 'Stream' : null };
     const vs = await vertical('status').catch(() => ({}));
     const software = obsLink.health().renderer === 'software';
     return {
@@ -199,6 +209,7 @@ export function createWebServer(opts = {}) {
       vertical: vs.success
         ? { enabled: vs.enabled !== false, warning: software ? (await words).SOFTWARE_WARNING || '' : '', width: vs.width ?? null, height: vs.height ?? null }
         : null, // no vertical canvas
+      recording,
       sending: sendingNow(),
       resetNeeded: RESET_NEEDED,
     };
@@ -230,7 +241,7 @@ export function createWebServer(opts = {}) {
           return bad('fpsNum and fpsDen go together, at most 240 fps', 'video');
       }
       if (Object.keys(d).length) {
-        if (live) needStop.push('video');
+        if (live || sending.recording) needStop.push('video'); // OBS refuses a video reset while any output runs
         plan.push(['video', () => call('SetVideoSettings', d)]);
       }
     }
@@ -267,6 +278,25 @@ export function createWebServer(opts = {}) {
       if (steps.length) {
         if (live) needStop.push('audio');
         plan.push(['audio', async () => { for (const f of steps) await f(); }]);
+      }
+    }
+    if (body.recording !== undefined) {
+      const r = body.recording || {};
+      const steps = [];
+      const section = current.encoder.mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
+      if (r.format !== undefined) {
+        if (!REC_FORMATS.includes(r.format)) return bad(`format is one of ${REC_FORMATS.join(', ')}`, 'recording');
+        steps.push(() => setParam(section, 'RecFormat2', r.format));
+      }
+      if (r.quality !== undefined) {
+        if (!REC_QUALITIES.includes(r.quality)) return bad(`quality is one of ${REC_QUALITIES.join(', ')}`, 'recording');
+        if (current.encoder.mode !== 'simple')
+          return { error: "This profile uses Advanced output; its recording quality can't be changed here.", group: 'recording', status: 409 };
+        steps.push(() => setParam('SimpleOutput', 'RecQuality', r.quality));
+      }
+      if (steps.length) {
+        if (sending.recording) needStop.push('recording'); // streaming doesn't matter: the next recording uses it
+        plan.push(['recording', async () => { for (const f of steps) await f(); }]);
       }
     }
     if (body.vertical !== undefined) {
