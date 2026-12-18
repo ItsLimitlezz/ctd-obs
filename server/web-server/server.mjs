@@ -206,9 +206,12 @@ export function createWebServer(opts = {}) {
       : { mode, id: (await param('AdvOut', 'Encoder')) || null, bitrateKbps: null, preset: null, keyframeSec: null };
     const setup = (await param('Audio', 'ChannelSetup')) || 'Stereo';
     const recSection = mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
-    const recording = { format: (await param(recSection, 'RecFormat2')) || 'mkv',
+    // Advanced output's "Custom Output (FFmpeg)" recording writes AdvOut/FFExtension, not RecFormat2: no format to show
+    // or set here (format null, no choices)
+    const ffmpeg = mode === 'advanced' && String((await param('AdvOut', 'RecType')) || 'Standard') === 'FFmpeg';
+    const recording = { format: ffmpeg ? null : (await param(recSection, 'RecFormat2')) || 'mkv',
       quality: mode === 'simple' ? (await param('SimpleOutput', 'RecQuality')) || 'Stream' : null,
-      formats: options(REC_FORMAT_OPTIONS), qualities: mode === 'simple' ? options(REC_QUALITY_OPTIONS) : [] };
+      formats: ffmpeg ? [] : options(REC_FORMAT_OPTIONS), qualities: mode === 'simple' ? options(REC_QUALITY_OPTIONS) : [] };
     const vs = await vertical('status').catch(() => ({}));
     const software = obsLink.health().renderer === 'software';
     return {
@@ -230,6 +233,8 @@ export function createWebServer(opts = {}) {
     const plan = [];
     const bad = (error, group) => ({ error, group, status: 400 });
     const needStop = []; // groups that can't change while sending: checked after every value is (400 before 409)
+    let conflict = null; // the profile's mode can't take a change: also returned only after every value is checked
+    const refuse = (error, group) => { conflict = conflict || { error, group, status: 409 }; };
     const live = sending.landscape || sending.vertical;
     if (body.video !== undefined) {
       const v = body.video || {};
@@ -271,7 +276,7 @@ export function createWebServer(opts = {}) {
         steps.push(() => setParam('SimpleOutput', 'Preset', e.preset));
       }
       if (steps.length) {
-        if (current.encoder.mode !== 'simple') return { error: "This profile uses Advanced output; its encoder can't be changed here.", group: 'encoder', status: 409 };
+        if (current.encoder.mode !== 'simple') refuse("This profile uses Advanced output; its encoder can't be changed here.", 'encoder');
         // a recording can share the stream's encoder ("Same as stream"): a change written while it runs would reach that
         // encoder when the stream next starts, mid-recording. So a recording holds the encoder too.
         if (live) needStop.push('encoder');
@@ -301,12 +306,14 @@ export function createWebServer(opts = {}) {
       const section = current.encoder.mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
       if (r.format !== undefined) {
         if (!REC_FORMATS.includes(r.format)) return bad(`format is one of ${REC_FORMATS.join(', ')}`, 'recording');
+        if (!current.recording.formats.length)
+          refuse("This profile records with Custom Output (FFmpeg); its format can't be changed here.", 'recording');
         steps.push(() => setParam(section, 'RecFormat2', r.format));
       }
       if (r.quality !== undefined) {
         if (!REC_QUALITIES.includes(r.quality)) return bad(`quality is one of ${REC_QUALITIES.join(', ')}`, 'recording');
         if (current.encoder.mode !== 'simple')
-          return { error: "This profile uses Advanced output; its recording quality can't be changed here.", group: 'recording', status: 409 };
+          refuse("This profile uses Advanced output; its recording quality can't be changed here.", 'recording');
         steps.push(() => setParam('SimpleOutput', 'RecQuality', r.quality));
       }
       if (steps.length) {
@@ -336,6 +343,7 @@ export function createWebServer(opts = {}) {
         }]);
       }
     }
+    if (conflict) return conflict;
     if (needStop.length) {
       const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder' })[g] || g);
       return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };

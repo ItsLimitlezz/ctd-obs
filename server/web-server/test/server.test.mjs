@@ -2,12 +2,14 @@
 //   cd server/web-server && npm ci && (cd ../web/test && npm ci) && npm test
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { createFakeObs } from '../../web/test/fake-obs.mjs';
 import { createIdentityChecker, isLoopback, signIdentity } from '../identity.mjs';
@@ -671,6 +673,10 @@ describe('the seam: /api/video', () => {
     assert.equal(r.status, 409);
     assert.match((await r.json()).error, /Advanced output/);
     assert.equal((await read()).encoder.mode, 'advanced');
+    // a bad value in a later group is still 400: the Advanced-mode 409 waits until every value is checked
+    const later = await put({ encoder: { bitrateKbps: 4000 }, audio: { channels: 7 } });
+    assert.equal(later.status, 400);
+    assert.equal((await later.json()).group, 'audio');
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
   });
 });
@@ -876,6 +882,44 @@ describe('the seam: /api/video recording group', () => {
     assert.equal((await read()).recording.quality, null);
     assert.deepEqual((await read()).recording.qualities, []);
     assert.equal((await put({ recording: { format: 'mkv' } })).status, 200); // AdvOut/RecFormat2
+    assert.equal((await put({ recording: { quality: 'Small', format: 'avi' } })).status, 400); // 400 before the 409
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+
+  it('Advanced output with Custom Output (FFmpeg): no format to show or set (it is AdvOut/FFExtension)', async () => {
+    const profile = obs.fake.state.profiles[obs.fake.state.profile];
+    profile['Output/Mode'] = 'Advanced';
+    profile['AdvOut/RecType'] = 'FFmpeg';
+    profile['AdvOut/RecFormat2'] = 'mkv';
+    try {
+      const rec = (await read()).recording;
+      assert.equal(rec.format, null);
+      assert.deepEqual(rec.formats, []);
+      const r = await put({ recording: { format: 'mp4' } });
+      assert.equal(r.status, 409);
+      const b = await r.json();
+      assert.equal(b.group, 'recording');
+      assert.match(b.error, /FFmpeg/);
+      assert.equal(profile['AdvOut/RecFormat2'], 'mkv'); // nothing written
+      assert.equal((await put({ recording: { format: 'avi' } })).status, 400);
+      profile['AdvOut/RecType'] = 'Standard';
+      assert.equal((await read()).recording.format, 'mkv');
+    } finally {
+      delete profile['AdvOut/RecType'];
+      profile['Output/Mode'] = 'Simple';
+    }
+  });
+});
+
+// the page's modules the server imports (redact.js for /api/logs, vertical-canvas.js for /api/video's words) load as
+// ES modules on Node 20 too, which has no syntax detection: server/web/js/package.json gives them "type": "module"
+describe("the page's modules load as ES modules without syntax detection", () => {
+  const flag = '--no-experimental-detect-module';
+  it('redact.js and vertical-canvas.js', { skip: !process.allowedNodeEnvironmentFlags.has(flag) && 'no such flag here' }, () => {
+    const core = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'js', 'core');
+    const code = `Promise.all(${JSON.stringify(['redact.js', 'vertical-canvas.js'].map((f) => pathToFileURL(join(core, f)).href))}`
+      + '.map((u) => import(u))).then(([r]) => { if (typeof r.redact !== "function") process.exit(2); }, (e) => { console.error(e.message); process.exit(1); })';
+    const run = spawnSync(process.execPath, [flag, '--input-type=module', '-e', code], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
   });
 });
