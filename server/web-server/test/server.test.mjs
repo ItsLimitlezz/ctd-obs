@@ -115,7 +115,8 @@ describe('supervised server', () => {
       const b = r.status === 200 ? await r.json() : null;
       return b && b.ok ? b : null;
     });
-    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
+    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(),
+      ['cpu', 'encodeLagged', 'fps', 'memoryMb', 'obs', 'ok', 'outputs', 'record', 'renderLagged', 'renderTimeMs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
     assert.equal(body.ok, true);
     assert.equal(body.obs, 'running');
     // whatever the fake's GetStats says (other lanes extend the fake), but numbers and from CTD OBS
@@ -433,5 +434,117 @@ describe('standalone (no identity file)', () => {
     await w.web.close();
     obs.fake.close();
     obs.http.close();
+  });
+});
+
+// The seam Relay Max calls (Relay-Pro docs/relay-pro/ONE-APP.md): loopback, the signed identity, supervised only
+describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
+  let obs;
+  let w;
+  const FAKE_KEY = 'live_8f3k2l9q0w1e2r3t4y5u6i7o8p9a0s1d';
+  const FAKE_PUBLIC = '203.0.113.45';
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+
+  const post = (path, body, headers = {}) => fetch(`${w.base}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), redirect: 'manual',
+  });
+
+  it('each call refuses a request without the signed identity (401)', async () => {
+    assert.equal((await post('/obs/api/record', { action: 'start' })).status, 401);
+    assert.equal((await get(`${w.base}/obs/api/logs?tail=10`)).status, 401);
+    // a header for another request (GET signed, POST sent; another path) is refused too
+    assert.equal((await post('/obs/api/record', { action: 'start' }, signed('GET', '/obs/api/record'))).status, 401);
+    assert.equal((await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=11'))).status, 401);
+    // a header signed with another secret
+    const other = { 'x-relaypro-identity': signIdentity(randomBytes(32), { method: 'GET', path: '/obs/api/logs' }) };
+    assert.equal((await get(`${w.base}/obs/api/logs`, other)).status, 401);
+    // and nothing happened: no recording was started
+    assert.equal(obs.fake.state.recording, false);
+  });
+
+  it('POST /api/record: start, pause, resume, stop; the last file by name only', async () => {
+    let r = await post('/obs/api/record', { action: 'start' }, signed('POST', '/obs/api/record'));
+    assert.equal(r.status, 200);
+    assert.equal(obs.fake.state.recording, true);
+    assert.equal((await r.json()).record.active, true);
+    r = await post('/obs/api/record', { action: 'pause' }, signed('POST', '/obs/api/record'));
+    assert.equal((await r.json()).record.paused, true);
+    r = await post('/obs/api/record', { action: 'resume' }, signed('POST', '/obs/api/record'));
+    assert.equal((await r.json()).record.paused, false);
+    r = await post('/obs/api/record', { action: 'stop' }, signed('POST', '/obs/api/record'));
+    const b = await r.json();
+    assert.equal(b.record.active, false);
+    assert.equal(b.record.lastFile, 'test.mkv'); // not /recordings/test.mkv
+    const h = await (await get(`${w.base}/healthz`)).json();
+    assert.equal(h.record.lastFile, 'test.mkv');
+  });
+
+  it('POST /api/record: anything but the four actions is refused; GET is 405', async () => {
+    assert.equal((await post('/obs/api/record', { action: 'delete' }, signed('POST', '/obs/api/record'))).status, 400);
+    assert.equal((await post('/obs/api/record', { action: 'constructor' }, signed('POST', '/obs/api/record'))).status, 400);
+    const notJson = await fetch(`${w.base}/obs/api/record`, { method: 'POST', headers: { 'content-type': 'text/plain', ...signed('POST', '/obs/api/record') }, body: 'start' });
+    assert.equal(notJson.status, 400);
+    assert.equal((await get(`${w.base}/obs/api/record`, signed('GET', '/obs/api/record'))).status, 405);
+  });
+
+  it('GET /api/logs masks keys and addresses with the Logs panel\'s rules', async () => {
+    obs.fake.state.vendorLog = true;
+    obs.fake.state.log = [
+      '12:00:01.100: [CTD] Send stream: srt://' + FAKE_PUBLIC + ':9000?streamid=publish:cam1:key=' + FAKE_KEY,
+      '12:00:01.200: [rtmp stream: \'adv_stream\'] connecting to rtmp://' + FAKE_PUBLIC + '/live/' + FAKE_KEY,
+      '12:00:01.300: stream key: ' + FAKE_KEY,
+      '12:00:01.400: peer ' + FAKE_PUBLIC + ':4455 connected',
+      '12:00:02.000: [x264 encoder: \'simple_video_stream\'] bitrate: 4500',
+    ];
+    const r = await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=10'));
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/plain/);
+    const text = await r.text();
+    assert.ok(!text.includes(FAKE_KEY), text);
+    assert.ok(!text.includes(FAKE_PUBLIC), text);
+    const lines = text.trimEnd().split('\n');
+    assert.equal(lines.length, 5);
+    for (const l of lines) assert.match(l, /^\d\d:\d\d:\d\d\.\d{3}: /); // each line keeps its time
+    assert.ok(lines[4].includes('bitrate: 4500')); // and what isn't secret stays readable
+  });
+
+  it('GET /api/logs?tail=N: the last N lines, 1 to 5000', async () => {
+    obs.fake.state.log = Array.from({ length: 20 }, (_, i) => `12:00:${String(i).padStart(2, '0')}.000: line ${i}`);
+    const text = await (await get(`${w.base}/obs/api/logs?tail=3`, signed('GET', '/obs/api/logs?tail=3'))).text();
+    assert.deepEqual(text.trimEnd().split('\n').map((l) => l.split(': ')[1]), ['line 17', 'line 18', 'line 19']);
+  });
+
+  it('/healthz has render time, lags, memory and the recording', async () => {
+    const h = await (await get(`${w.base}/healthz`)).json();
+    for (const k of ['renderTimeMs', 'renderLagged', 'encodeLagged', 'memoryMb']) assert.equal(typeof h[k], 'number', k);
+    assert.deepEqual(Object.keys(h.record).filter((k) => k !== 'lastFile').sort(), ['active', 'paused', 'timecode']);
+  });
+});
+
+describe('the seam outside supervised mode', () => {
+  it('is not there at all (404), signed or not', async () => {
+    const obs = await startFakeObs();
+    const w = await startWeb({ CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile });
+    try {
+      assert.equal((await get(`${w.base}/obs/api/logs`)).status, 404);
+      assert.equal((await fetch(`${w.base}/obs/api/record`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"action":"start"}' })).status, 404);
+      assert.equal(obs.fake.state.recording, false);
+    } finally {
+      await w.web.close();
+      obs.fake.close();
+      obs.http.close();
+    }
   });
 });
