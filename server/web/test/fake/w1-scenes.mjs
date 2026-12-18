@@ -272,7 +272,7 @@ export default ({ state: st, emit }) => {
       },
       GetSceneItemOptionsList: (d) => ok({
         items: ordered(listOf(d.sceneName)).map((it) => ({ sceneItemId: it.sceneItemId, sourceName: it.sourceName, scaleFilter: 'disable',
-          blendingMethod: 'default', colorTag: { preset: 0 }, showTransition: null, hideTransition: null, ...(it.options || {}) })),
+          blendingMethod: 'default', colorTag: { preset: 0 }, showTransition: { kind: '', duration: 0 }, hideTransition: { kind: '', duration: 0 }, ...(it.options || {}) })),
       }),
       // deinterlacing is a source setting, for async video sources only (W5 #82)
       GetSourceDeinterlace: (d) => {
@@ -290,6 +290,11 @@ export default ({ state: st, emit }) => {
       SetSceneItemOptions: (d) => {
         const it = find(d.sceneName, d.sceneItemId);
         const { sceneName, sceneItemId, ...change } = d;
+        // like the plugin: a null show/hide transition is "not given" (no change, still ok); { kind: '' } removes it
+        for (const f of ['showTransition', 'hideTransition']) {
+          if (change[f] === null) delete change[f];
+          else if (change[f] && !change[f].kind) change[f] = { kind: '', duration: 0 };
+        }
         it.options = { ...(it.options || {}), ...change };
         return ok();
       },

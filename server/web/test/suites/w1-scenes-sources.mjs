@@ -242,6 +242,16 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await page.selectOption('.modal select[name=kind]', 'swipe_transition');
     await page.click('.modal [data-save]');
     check(await until(() => ((item('Camera 1', 'Lower third').options || {}).hideTransition || {}).kind === 'swipe_transition'), 'W1 sources: hide transition');
+    // None removes it the plugin's way ({ kind: '' }; null would be ignored)
+    await sourceMenu('Lower third');
+    await page.click(mi('Hide transition…'));
+    await page.waitForSelector('.modal select[name=kind]');
+    check((await page.$$eval('.modal select[name=kind] option', (o) => o.map((x) => x.value))).every((v) => !/stinger/.test(v)), 'W1 sources: stingers (need a file) are not offered');
+    await page.selectOption('.modal select[name=kind]', '');
+    await page.click('.modal [data-save]');
+    check(await until(() => ((item('Camera 1', 'Lower third').options || {}).hideTransition || {}).kind === ''), 'W1 sources: None removes the hide transition ({ kind: "" })');
+    check(asked('CallVendorRequest').filter((c) => c.requestData.requestType === 'SetSceneItemOptions').every((c) => c.requestData.requestData.hideTransition !== null && c.requestData.requestData.showTransition !== null),
+      'W1 sources: never sends null for a transition');
 
     // deinterlacing: refused for an image, offered for a camera feed (W5 Get/SetSourceDeinterlace)
     await sourceMenu('Lower third');

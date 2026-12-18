@@ -101,7 +101,8 @@ export const panel = {
       if (!transitionKinds) {
         const r = await ui.attempt(() => obs.call('GetTransitionKindList'), t('Transitions'));
         if (!r) return;
-        transitionKinds = r.transitionKinds || [];
+        // stingers do nothing without their settings (a video file), which this dialog doesn't set: left out
+        transitionKinds = (r.transitionKinds || []).filter((k) => !/stinger/.test(k));
       }
       const cur = opt(i)[field] || null;
       const label = (k) => k.replace(/_transition$/, '').replace(/^obs_/, '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -127,7 +128,8 @@ export const panel = {
         onclose: () => {
           if (!go) return;
           const d = Math.max(0, Math.min(20000, Number(dur.value) || 0));
-          setOption(i, { [field]: sel.value ? { kind: sel.value, duration: d } : null }, which === 'show' ? t('Show transition') : t('Hide transition'));
+          // the plugin ignores null ("not given"): { kind: '' } is how a transition is removed (Lucia's review of #117)
+          setOption(i, { [field]: sel.value ? { kind: sel.value, duration: d } : { kind: '' } }, which === 'show' ? t('Show transition') : t('Hide transition'));
         },
       });
     }

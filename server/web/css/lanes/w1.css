@@ -6,7 +6,11 @@
    900 px desktop) screen, so they scroll instead of running off the bottom. Labels: "<row> actions", "Source actions". */
 .menu[aria-label$=" actions"],
 .menu[aria-label="Source actions"],
-.menu[aria-label="Scene actions"] {
+.menu[aria-label="Scene actions"],
+/* W1's submenus (Codex on #117): */
+.menu[aria-label="Set Color"], .menu[aria-label="Deinterlacing"], .menu[aria-label="Scale filtering"],
+.menu[aria-label="Blending method"], .menu[aria-label="Blending mode"], .menu[aria-label="Order"],
+.menu[aria-label="Transform"], .menu[aria-label="Add"], .menu[aria-label="Add source"] {
   max-height: calc(100dvh - var(--space-4));
   overflow-y: auto;
   overscroll-behavior: contain;
