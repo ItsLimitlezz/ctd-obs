@@ -3,6 +3,8 @@
 // One requestAnimationFrame loop draws every meter; nothing is read from the layout while it runs.
 // Styles: css/panels/audio.css (linked from index.html; tokens only). Also exports the helpers advanced-audio.js shares.
 
+import { words } from '../core/words.js';
+
 export const DB_MIN = -100; // obs-websocket's floor: shown as -inf
 export const DB_MAX = 26;
 const METER_FLOOR = -60;
@@ -774,7 +776,7 @@ function mount(el, ctx) {
       }
       mixer.wake();
     }),
-    listen(obs, '@disconnected', () => mixer.say(tr('Connection lost. Meters are paused until CTD OBS Web reconnects.'), true)),
+    listen(obs, '@disconnected', () => mixer.say(words.metersPaused(), true)),
   ];
   const onDecay = () => (mixer.decay = DECAY[prefs.get('decay', 'medium')] || DECAY.medium);
   window.addEventListener('ctd-audio-prefs', onDecay);
