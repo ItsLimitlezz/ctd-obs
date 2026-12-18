@@ -1,10 +1,13 @@
 // The web server's own obs-websocket connection (loopback, with the password from CTD_OBS_WS_PASSWORD_FILE), for
-// /healthz: is CTD OBS up, what are its outputs doing, fps, CPU, skipped frames. It reconnects by itself.
+// /healthz (is CTD OBS up, what are its outputs doing, fps, CPU, skipped frames, render time, recording) and for the
+// seam Relay Max calls (server.mjs: /api/record, /api/logs). It reconnects by itself.
 
 import { createHash } from 'node:crypto';
 import WebSocket from 'ws';
 
 const b64sha = (s) => createHash('sha256').update(s).digest('base64');
+// a recording's file name only, never its folder (the folder is the server's; Relay shows the name)
+const baseName = (p) => (typeof p === 'string' ? p.split(/[\\/]/).pop().replace(/[^\x20-\x7e]/g, '').slice(0, 200) : '');
 
 export function obsAuth(password, { challenge, salt }) {
   return b64sha(b64sha(password + salt) + challenge);
@@ -19,6 +22,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
   let nextId = 1;
   const pending = new Map();
   let health = { fps: 0, cpu: 0, skippedFrames: 0, outputs: { landscape: 'stopped', vertical: 'stopped' } };
+  let lastFile = ''; // the last recording's file name (RecordStateChanged / StopRecord)
   let pollTimer = null;
   let retryTimer = null;
   let supervisedSeen = false; // the plugin has answered GetSupervisedState as supervised
@@ -58,8 +62,20 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
         fps: Math.round((stats.activeFps || 0) * 100) / 100,
         cpu: Math.round((stats.cpuUsage || 0) * 10) / 10,
         skippedFrames: (stats.renderSkippedFrames || 0) + (stats.outputSkippedFrames || 0),
+        // Relay Max's health view: what OBS takes to draw a frame, frames it couldn't draw in time (render lag) or
+        // encode in time (encode lag), and its memory
+        renderTimeMs: Math.round((stats.averageFrameRenderTime || 0) * 100) / 100,
+        renderLagged: stats.renderSkippedFrames || 0,
+        encodeLagged: stats.outputSkippedFrames || 0,
+        memoryMb: Math.round(stats.memoryUsage || 0),
         outputs: { ...health.outputs },
       };
+      try {
+        const r = await call('GetRecordStatus');
+        next.record = { active: !!r.outputActive, paused: !!r.outputPaused, timecode: typeof r.outputTimecode === 'string' ? r.outputTimecode.slice(0, 16) : '' };
+      } catch {
+        // left out
+      }
       // the frame rate OBS is set to (fps above is what it really draws): Relay compares the two
       try {
         const v = await call('GetVideoSettings');
@@ -123,8 +139,9 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
         return;
       }
       if (msg.op === 0) {
-        // Vendors (1 << 9) only: the vertical canvas's enabled_changed makes /healthz follow its switch at once
-        const d = { rpcVersion: 1, eventSubscriptions: 1 << 9 };
+        // Outputs (1 << 6): a recording's start/stop and its file; Vendors (1 << 9): the vertical canvas's
+        // enabled_changed makes /healthz follow its switch at once
+        const d = { rpcVersion: 1, eventSubscriptions: (1 << 6) | (1 << 9) };
         if (msg.d.authentication) d.authentication = obsAuth(password, msg.d.authentication);
         ws.send(JSON.stringify({ op: 1, d }));
       } else if (msg.op === 2) {
@@ -133,6 +150,10 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
         everUp = true;
         poll();
         pollTimer = setInterval(poll, pollMs);
+      } else if (msg.op === 5 && msg.d && msg.d.eventType === 'RecordStateChanged') {
+        const e = msg.d.eventData || {};
+        if (e.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED' && e.outputPath) lastFile = baseName(e.outputPath);
+        if (identified) poll();
       } else if (msg.op === 5) {
         // the vertical canvas switched on or off: read it now, not at the next poll (Relay Pro makes or stops its
         // own vertical from /healthz verticalCanvas)
@@ -172,12 +193,27 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
       const body = { ok: obs === 'running', obs, outputs: health.outputs, fps: identified ? health.fps : 0,
         cpu: identified ? health.cpu : 0, skippedFrames: health.skippedFrames };
       if (typeof health.verticalCanvas === 'boolean') body.verticalCanvas = health.verticalCanvas; // absent: on (older)
+      if (identified) {
+        body.renderTimeMs = health.renderTimeMs || 0;
+        body.renderLagged = health.renderLagged || 0;
+        body.encodeLagged = health.encodeLagged || 0;
+        body.memoryMb = health.memoryMb || 0;
+        if (health.record) body.record = { ...health.record, ...(lastFile ? { lastFile } : {}) };
+      }
       if (identified && health.fpsTarget) body.fpsTarget = health.fpsTarget;
       if (health.renderer) { // only once the plugin has said (missing: unknown, Relay shows nothing)
         body.renderer = health.renderer;
         body.rendererName = health.rendererName;
       }
       return body;
+    },
+    // one obs-websocket request (rejects when CTD OBS isn't connected); for the seam in server.mjs
+    call,
+    connected: () => identified,
+    // after a request that changes what /healthz says (a recording started or stopped): read it again now
+    refresh: () => (identified ? poll() : Promise.resolve()),
+    recorded: (path) => {
+      if (path) lastFile = baseName(path);
     },
     stop() {
       stopped = true;

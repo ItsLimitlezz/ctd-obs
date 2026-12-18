@@ -102,6 +102,41 @@ crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healt
 the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
 capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
 
+**The seam (Relay Max).** In supervised mode the web server also answers calls from Relay's own server, never from
+the browser. Each needs loopback and the same signed identity as `/obs/`; outside supervised mode they don't exist
+(404). Relay-Pro `docs/relay-pro/ONE-APP.md` has the contract.
+
+- `GET /healthz`, which also gives `renderTimeMs`, `renderLagged`, `encodeLagged`, `memoryMb` and
+  `record: {active, paused, timecode, lastFile?}`. `lastFile` is the last recording's name, never its folder.
+- `POST <base>/api/record` with `{"action": "start" | "stop" | "pause" | "resume"}`:
+  - 200 `{ok, record}`;
+  - 409 `{error}` when OBS says no;
+  - 503 when CTD OBS isn't running.
+- `GET <base>/api/video` → `{video, encoder, audio, vertical, sending, resetNeeded}`.
+  - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
+  - The vertical canvas has its own size and shares that encoder.
+  - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,
+    `restart` (applies after Restart video) or `none`.
+- `PUT <base>/api/video` takes any part of that (admin only). Every value is checked first (400), then:
+  - 409 `{error, group, groups}` names, in words, what needs the show stopped. Nothing is ever stopped to apply a
+    change.
+  - Changing the vertical switch needs no stop.
+  - In Advanced output mode the encoder is read-only.
+- **Recordings** (Relay Max's Recordings page): the files in `CTD_OBS_RECORDINGS_DIR`, by name only, never a path.
+  - `GET <base>/api/recordings` → `{recordings: [{name, size, duration, created, recording}], freeBytes, totalBytes}`.
+    - Only regular files with a recording's extension are listed; links and other files are left out.
+    - `duration` is read from the file (Matroska, MP4), or null.
+    - `recording: true` marks the file still being written: the newest one while OBS records, or one written in
+      the last 5 s.
+  - `GET <base>/api/recordings/<name>`: the file, with single byte ranges (206/416), so downloads resume.
+  - `DELETE <base>/api/recordings/<name>`: admin only.
+  - A name is accepted only if the folder lists it right now, and its real path must stay inside the folder.
+    Anything else is 404.
+  - A file still being recorded can't be downloaded or deleted (409).
+- `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
+  time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
+  it answers 503 rather than sending anything unmasked.
+
 **GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
 VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
 logs the render node it found. Compositing stays on Mesa llvmpipe in this version: Xvfb has no DRI3, so EGL on its
