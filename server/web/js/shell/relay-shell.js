@@ -11,6 +11,7 @@
 // the page keeps its own header.
 
 import { h, svg } from '../ui/dom.js';
+import { setRelayWords } from '../core/words.js';
 
 export const SHELL_PATH = '/api/pro/shell';
 const HOME = '/';
@@ -100,6 +101,8 @@ export function readShell(body) {
     logout: logoutOf(body.logout),
     live: liveOf(body.live),
     version: versionOf(body.version),
+    // Relay Max's two words (Switcher, video), checked in core/words.js before they are used
+    words: body.words && typeof body.words === 'object' && !Array.isArray(body.words) ? body.words : null,
   };
 }
 
@@ -466,6 +469,7 @@ export function header(shell, { onLogout, onLive, watch = true } = {}) {
 export async function mountRelayShell({ ui, store }) {
   const shell = await fetchShell();
   if (!shell) return false;
+  setRelayWords(shell.words);
   const pro = header(shell, {
     // whether Relay says the profile on screen is live: the stop-sending confirm warns while it is
     onLive: (live, name) => store && store.set('relayLive', live ? { name } : null),
