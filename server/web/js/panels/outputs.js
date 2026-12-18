@@ -14,6 +14,8 @@ export const panel = {
   title: 'Outputs',
   icon: 'signal',
   area: 'nav',
+  // Relay Max (ONE-APP.md): hidden when supervised; going live and recording are Relay's
+  when: (store) => !store.get('supervised'),
   order: 65,
   mount(el, ctx) {
     ensureCss();

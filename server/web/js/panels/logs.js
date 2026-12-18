@@ -12,6 +12,8 @@ export const panel = {
   title: 'Logs',
   icon: 'logs',
   area: 'nav',
+  // Relay Max (ONE-APP.md): hidden when supervised; Relay's Settings › Health and logs is the one log view
+  when: (store) => !store.get('supervised'),
   order: 70,
   mount(el, ctx) {
     ensureCss();

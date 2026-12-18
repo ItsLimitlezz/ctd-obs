@@ -25,7 +25,7 @@ export const panel = {
   icon: 'vertical',
   area: 'nav',
   order: 80,
-  mount(el, { obs, ui, t }) {
+  mount(el, { obs, store, ui, t }) {
     const T = (s) => t(s);
     const { h } = ui;
     const name = h('span', { id: 'vertical-name', class: 'monitor-scene' });
@@ -81,6 +81,11 @@ export const panel = {
 
     // null: the canvas can't say (older canvas): behave as on, no switch
     let enabled = null;
+    let supervised = !!(store && store.get('supervised'));
+    store?.on('supervised', (sup) => {
+      supervised = !!sup;
+      render();
+    }, { now: false });
     const isOff = () => enabled === false;
     const render = () => {
       const shown = !!vertical || isOff();
@@ -88,7 +93,8 @@ export const panel = {
       side.hidden = !shown;
       none.hidden = shown;
       name.textContent = vertical && !isOff() ? vertical.scene : '';
-      swBox.hidden = enabled === null;
+      // Relay Max: the on/off switch and its warning move to Relay's Settings › Video (supervised only)
+      swBox.hidden = enabled === null || supervised;
       swInput.checked = enabled === true;
       swHint.textContent = isOff()
         ? T('Off: Relay makes the vertical from the landscape picture. Scenes and sources stay editable.')

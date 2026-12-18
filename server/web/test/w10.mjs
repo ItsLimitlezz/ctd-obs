@@ -348,58 +348,14 @@ async function supervised(browser) {
   const vend = (type) => fake.calls.filter((c) => c.requestData.requestType === type).map((c) => c.requestData.requestData || {});
   const { page, errors } = await open(browser, base, { password: null });
 
-  await openNav(page, 'relay');
-  check(await until(async () => (await pill(page, '#relay-link')).word === "Linked to this server's Relay"), "supervised: Linked to this server's Relay");
-  check((await page.$('#relay-server')) === null && (await page.$('#relay-pair')) === null, 'supervised: no address, no Pair');
-  check((await page.$('#relay-disconnect')) === null && (await page.$('#relay-repair')) === null, 'supervised: no Unpair or Re-pair');
-  check((await page.$('#relay-profile')) === null, 'supervised: no profile picker (Relay Pro sets it)');
-  check(await until(async () => (await text(page, '#relay-profile-name')) === 'Sunday service · live'), 'supervised: the profile name, read-only');
+  // Relay Max (ONE-APP.md, "CTD panels"): CTD Relay and Outputs to Relay are Relay's own now, hidden in supervised mode.
+  // Their content still shows where only the plugin says managed (managedOnly below), with the same card.
+  const navShown = (id) => page.$$eval(`[data-nav="${id}"]`, (els) => els.some((e) => !e.hidden && e.offsetParent !== null));
+  check(!(await navShown('relay')) && !(await navShown('outputs-relay')), 'supervised: no CTD Relay or Outputs to Relay entry (Relay owns the link)');
+  check(await navShown('feeds') && await navShown('vertical'), 'supervised: Feeds and Vertical stay');
   check(['StartRelayPairing', 'SetRelayServer', 'DisconnectRelay', 'SetRelayProfile'].every((t) => vend(t).length === 0),
     'supervised: never asks a changing CTD Relay request');
-
-  check(await until(() => page.isVisible('#relay-open-outputs')), 'supervised: the Relay drawer links to Outputs to Relay');
-  check((await page.$('#relay-outputs')) === null, 'supervised: no duplicate card in the Relay drawer');
-  check(await page.isVisible('#rail [data-nav="outputs-relay"]'), 'supervised: Outputs to Relay has its own rail entry (panel.when)');
-  await page.click('#relay-open-outputs');
-  await page.waitForSelector('#drawer-outputs-relay', { timeout: 3000 });
-  check(await until(() => page.isVisible('#outrelay-head')), "supervised: Outputs to Relay says they go to this server's Relay");
-  const land = '#relay-outputs [data-out="landscape"]';
-  const vert = '#relay-outputs [data-out="vertical"]';
-  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending'), 'supervised: landscape sending to Relay');
-  check(await until(async () => /\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 4000), 'supervised: landscape bitrate');
-  check((await text(page, `${land} [data-stat="dropped"]`)) === '3 (0.2%)', 'supervised: landscape dropped frames');
-  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Sending'), 'supervised: vertical sending to Relay');
-  check(await until(async () => /b\/s/.test(await text(page, `${vert} [data-stat="bitrate"]`)), 4000), 'supervised: vertical bitrate');
-  check((await text(page, `${vert} [data-stat="dropped"]`)) === '30 (2.0%)', 'supervised: vertical dropped frames');
-  check(await page.$eval(`${vert} [data-stat="dropped"]`, (el) => el.classList.contains('ctd-warn-text')), 'supervised: over 1% dropped is flagged');
-  check(vend('GetRelaySendStatus').length === 0 && vend('SendStreamToRelay').length === 0, 'supervised: reads output status only (no stub, never re-points the outputs)');
-  await page.screenshot({ path: join(testDir, 'out-w10-supervised.png') }).catch(() => {});
-  fake.plugins['w10-ctd'].setVerticalStream('stopped');
-  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Off air', 2000), 'supervised: vertical off air');
-
-  // the plugin's GetSupervisedState (W0, js/core/supervised-state.js): when it answers, its state wins; bitrate and
-  // dropped frames still come from the outputs. Fake values only.
-  const detail = (sel) => page.$eval(`${sel} .ctd-out-detail`, (el) => (el.hidden ? '' : el.textContent)).catch(() => '');
-  fake.state.supervisedOutputs = {
-    landscape: { state: 'live', reason: '', paused_by_user: false, set: true },
-    vertical: { state: 'stopped', reason: '', paused_by_user: true, set: true },
-  };
-  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Sending' && p.kind === 'pill-live' && p.icon; }, 3000),
-    'supervised state: landscape "Sending" (magenta, icon + word)');
-  check(/\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 'supervised state: bitrate still shown');
-  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Stopped' && (await detail(vert)).includes('Stopped by a person'), 3000),
-    'supervised state: vertical stopped by a person, and says it stays off');
-  fake.state.supervisedOutputs = {
-    landscape: { state: 'error', reason: 'Relay refused the stream', paused_by_user: false, set: true },
-    vertical: { state: 'unset', reason: '', paused_by_user: false, set: false },
-  };
-  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Error' && p.kind === 'pill-error'; }, 3000)
-    && (await detail(land)) === 'Relay refused the stream', 'supervised state: an error shows its reason');
-  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Not set up' && (await detail(vert)).length > 0, 3000),
-    'supervised state: vertical not set up, with a plain-language line');
-  fake.state.supervisedOutputs = undefined;
-  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending' && (await detail(land)) === '', 4000),
-    'supervised state: an older plugin (no answer) falls back to the outputs, same words');
+  await openNav(page, 'feeds');
   const small = await targets(page);
   check(small.length === 0, `supervised: 44 px targets${small.length ? `: ${JSON.stringify(small.slice(0, 4))}` : ''}`);
   const low = await contrastFailures(page);
@@ -414,6 +370,9 @@ async function supervised(browser) {
 async function managedOnly(browser) {
   const fake = createFakeObs({ password: PASSWORD });
   fake.plugins['w10-ctd'].linkSupervised();
+  fake.state.streaming = true;
+  fake.state.verticalStream = 'live';
+  const vend = (type) => fake.calls.filter((c) => c.requestData.requestType === type).map((c) => c.requestData.requestData || {});
   const server = await serve(fake);
   const base = `http://127.0.0.1:${server.address().port}/`;
   const { page, errors } = await open(browser, base);
@@ -422,6 +381,43 @@ async function managedOnly(browser) {
   check((await page.$('#relay-pair')) === null && (await page.$('#relay-disconnect')) === null, 'managed: no pairing controls');
   check(await until(async () => (await text(page, '#relay-profile-name')) === 'Sunday service · live'), 'managed: profile read-only');
   check(await until(() => page.isVisible('#relay-outputs #outrelay-head')), 'managed only: the Outputs to Relay card sits in the Relay drawer');
+  const land = '#relay-outputs [data-out="landscape"]';
+  const vert = '#relay-outputs [data-out="vertical"]';
+  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending'), 'managed: landscape sending to Relay');
+  check(await until(async () => /\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 4000), 'managed: landscape bitrate');
+  check((await text(page, `${land} [data-stat="dropped"]`)) === '3 (0.2%)', 'managed: landscape dropped frames');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Sending'), 'managed: vertical sending to Relay');
+  check(await until(async () => /b\/s/.test(await text(page, `${vert} [data-stat="bitrate"]`)), 4000), 'managed: vertical bitrate');
+  check((await text(page, `${vert} [data-stat="dropped"]`)) === '30 (2.0%)', 'managed: vertical dropped frames');
+  check(await page.$eval(`${vert} [data-stat="dropped"]`, (el) => el.classList.contains('ctd-warn-text')), 'managed: over 1% dropped is flagged');
+  check(vend('GetRelaySendStatus').length === 0 && vend('SendStreamToRelay').length === 0, 'managed: reads output status only (no stub, never re-points the outputs)');
+  await page.screenshot({ path: join(testDir, 'out-w10-managed.png') }).catch(() => {});
+  fake.plugins['w10-ctd'].setVerticalStream('stopped');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Off air', 2000), 'managed: vertical off air');
+
+  // the plugin's GetSupervisedState (W0, js/core/supervised-state.js): when it answers, its state wins; bitrate and
+  // dropped frames still come from the outputs. Fake values only.
+  const detail = (sel) => page.$eval(`${sel} .ctd-out-detail`, (el) => (el.hidden ? '' : el.textContent)).catch(() => '');
+  fake.state.supervisedOutputs = {
+    landscape: { state: 'live', reason: '', paused_by_user: false, set: true },
+    vertical: { state: 'stopped', reason: '', paused_by_user: true, set: true },
+  };
+  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Sending' && p.kind === 'pill-live' && p.icon; }, 3000),
+    'managed, supervised state: landscape "Sending" (magenta, icon + word)');
+  check(/\d(\.\d)? [kM]b\/s/.test(await text(page, `${land} [data-stat="bitrate"]`)), 'managed, supervised state: bitrate still shown');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Stopped' && (await detail(vert)).includes('Stopped by a person'), 3000),
+    'managed, supervised state: vertical stopped by a person, and says it stays off');
+  fake.state.supervisedOutputs = {
+    landscape: { state: 'error', reason: 'Relay refused the stream', paused_by_user: false, set: true },
+    vertical: { state: 'unset', reason: '', paused_by_user: false, set: false },
+  };
+  check(await until(async () => { const p = await pill(page, `${land} .pill`); return p.word === 'Error' && p.kind === 'pill-error'; }, 3000)
+    && (await detail(land)) === 'Relay refused the stream', 'managed, supervised state: an error shows its reason');
+  check(await until(async () => (await pill(page, `${vert} .pill`)).word === 'Not set up' && (await detail(vert)).length > 0, 3000),
+    'managed, supervised state: vertical not set up, with a plain-language line');
+  fake.state.supervisedOutputs = undefined;
+  check(await until(async () => (await pill(page, `${land} .pill`)).word === 'Sending' && (await detail(land)) === '', 4000),
+    'managed, supervised state: an older plugin (no answer) falls back to the outputs, same words');
   check(errors.length === 0, `managed: no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
   await page.close();
   fake.close();
