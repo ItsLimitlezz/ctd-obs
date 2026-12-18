@@ -102,3 +102,17 @@ All W9 PRs are merged: #73 (dialog and editor), #81 (live chip, lane test layout
 - **Off while on air:** it confirms first with any renderer ("Switch off" / "Keep it on", "Keep it on" the default).
 - **Other cases:** an older canvas shows no switch, and a refusal is shown in a toast.
 - **Tests and CI:** `test/fake/w9-vertical.mjs` and `test/suites/w9-vertical.mjs`. W0's fake gained `vendors` and slow (Promise) answers, with W0's OK. run.mjs: 1186 passed, 0 failed; CI was green on both PRs.
+
+## Relay Max, item O (supervised mode only; standalone unchanged): 2 PRs open, waiting for the Runner's gate and the CTO (2026-12-18)
+- **PR 1 "drop the bar", #122:**
+  - **Head:** `f40343286625ae1702b31bf9e3a59e01113250aa`, base ctd/main.
+  - **What it does:** in supervised mode our own bar is gone (start buttons, stats, connection, sign out, back link). Relay's header stays as is. The `?` help stays: the rail Help button, plus a "Keyboard shortcuts" item in More.
+  - **Results:** run.mjs 1250/0, w10 105/0, web-server 24/0.
+- **PR 2 "hide what the tables hide", #124:**
+  - **Head:** `d21079ec0cc66b5d1747e4bf3f7e3d4dd8a8207c`, stacked on #122.
+  - **Hidden with panel.when:** CTD Relay, Outputs to Relay, Settings, Profiles, Scene Collections, Stats, Logs and Outputs.
+  - **Controls:** no stream time, bitrate, dropped, congestion, Pause or Settings button.
+  - **Vertical:** the on/off switch is gone.
+  - **Hotkeys:** a Switcher panel that reuses the Settings component.
+  - **Tests:** the new `suites/w9-max.mjs`. run.mjs 1276/0, w10 98/0, web-server 24/0, ux-audit 0 serious.
+- **Screenshots:** desktop 1440×900 and phone 390×844, before and after, on the orphan branch `screens/web-max` (never merged).
