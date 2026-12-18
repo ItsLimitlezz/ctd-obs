@@ -116,8 +116,15 @@ export default async function ({ browser, check, until, sleep }) {
           const sideways = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
           check(sideways <= 0, `W2 ${tag}: no sideways scrolling (${sideways}px)`);
 
-          // (b) the Stats panel's Outputs table: every column, Dropped included, fully on screen
+          // (b) the Stats panel's Outputs table: every column, Dropped included, fully on screen. Relay Max hides Stats
+          // when supervised (Relay's Settings › Health and logs has it): there, More lists what stays
           await p.click('#tabbar [data-view="more"]');
+          if (supervised) {
+            const more = await p.$$eval('#more-nav [data-nav]', (els) => els.filter((e) => !e.hidden).map((e) => e.dataset.nav));
+            check(['stats', 'logs', 'outputs', 'relay', 'outputs-relay', 'settings', 'profiles', 'collections'].every((id) => !more.includes(id))
+              && more.includes('hotkeys'), `W2 ${tag}: More hides Relay's panels, and has Hotkeys (${more.join(', ')})`);
+            continue;
+          }
           await p.click('#more-nav [data-nav="stats"]');
           await until(async () => (await p.$$('.w7-statspanel [data-output]')).length === 2, 8000);
           // on a phone each output stacks: its name, then Bitrate and Dropped, each with its label

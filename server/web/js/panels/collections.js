@@ -13,6 +13,8 @@ export const panel = {
   title: 'Scene Collections',
   icon: 'scenes',
   area: 'nav',
+  // Relay Max (ONE-APP.md): hidden when supervised; they follow Relay's profiles (the plugin binds them)
+  when: (store) => !store.get('supervised'),
   order: 12,
   mount(el, ctx) {
     inst = createNamedList(el, ctx, {

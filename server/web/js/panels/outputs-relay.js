@@ -141,7 +141,9 @@ export const panel = {
   icon: 'signal',
   area: 'nav',
   order: 65,
-  when: (store) => !!store.get('supervised'),
+  // shown only when supervised, and Relay Max hides it there too (ONE-APP.md: Relay owns the link and the destinations).
+  // Kept registered: the CTD Relay drawer's managed-mode card (standalone, plugin says managed) still opens it.
+  when: () => false,
   mount(el, ctx) {
     const { el: card } = mountOutputsToRelay(ctx);
     // the drawer already says "Outputs to Relay": the card's own heading only labels it for assistive tech here
