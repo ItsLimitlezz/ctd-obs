@@ -857,6 +857,12 @@ describe('the seam: /api/video recording group', () => {
     assert.equal(r.status, 409);
     assert.equal(b.group, 'video');
     assert.equal(b.error, 'Stop the recording to change the picture size or frame rate.'); // a recording, not a show
+    // the encoder too: with "Same as stream" the recording shares it
+    r = await put({ encoder: { bitrateKbps: 3000 } });
+    b = await r.json();
+    assert.equal(r.status, 409);
+    assert.equal(b.group, 'encoder');
+    assert.equal(b.error, 'Stop the recording to change the encoder or bitrate.');
     await recordingNow(false);
   });
 

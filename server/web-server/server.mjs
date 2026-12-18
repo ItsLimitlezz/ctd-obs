@@ -152,7 +152,8 @@ export function createWebServer(opts = {}) {
   // own size (Aitum Vertical's status / set_size) and shares the landscape's encoder ("Use main OBS settings").
   const VERTICAL = 'aitum-vertical-canvas';
   const words = import(pathToFileURL(join(webRoot, 'js', 'core', 'vertical-canvas.js')).href).catch(() => ({}));
-  // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped,
+  // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped and no recording
+  // running,
   // stop-vertical = the vertical stopped, stop-recording = no recording running, restart = applies after Restart video,
   // none = applies live
   const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
@@ -164,6 +165,7 @@ export function createWebServer(opts = {}) {
     verticalSize: 'Stop the vertical to change its size.',
     recording: 'Stop the recording to change its format or quality.',
     videoWhileRecording: 'Stop the recording to change the picture size or frame rate.',
+    encoderWhileRecording: 'Stop the recording to change the encoder or bitrate.',
   };
   // what a recording is written as (OBS's RecFormat2) and, in Simple output, its quality (RecQuality: the stream's
   // own encoding, or a smaller or higher-quality file from a second encoder)
@@ -270,7 +272,10 @@ export function createWebServer(opts = {}) {
       }
       if (steps.length) {
         if (current.encoder.mode !== 'simple') return { error: "This profile uses Advanced output; its encoder can't be changed here.", group: 'encoder', status: 409 };
+        // a recording can share the stream's encoder ("Same as stream"): a change written while it runs would reach that
+        // encoder when the stream next starts, mid-recording. So a recording holds the encoder too.
         if (live) needStop.push('encoder');
+        else if (sending.recording) needStop.push('encoderWhileRecording');
         plan.push(['encoder', async () => { for (const f of steps) await f(); }]);
       }
     }
@@ -332,7 +337,7 @@ export function createWebServer(opts = {}) {
       }
     }
     if (needStop.length) {
-      const groups = needStop.map((g) => (g === 'videoWhileRecording' ? 'video' : g));
+      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder' })[g] || g);
       return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };
     }
     return { plan };

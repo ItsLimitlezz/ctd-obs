@@ -117,6 +117,9 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     - format is OBS's RecFormat2, and quality (Simple output only) is `Stream`, `Small` or `HQ`.
     - The choices come with labels a person reads (`[{value, label}]`).
     - It needs only no recording running (`stop-recording`).
+  - `stop` (picture, encoder) means nothing sending and no recording running. A recording can share the stream's
+    encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
+    to stop the recording.
   - `sending.recording` says whether one is.
   - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
   - The vertical canvas has its own size and shares that encoder.
