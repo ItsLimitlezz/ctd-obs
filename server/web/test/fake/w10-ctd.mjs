@@ -1,5 +1,5 @@
 // Lane W10's fake CTD requests: CTD Relay as shipped in ctd-obs-plugin #76 (no cancel, no event; managed: true in
-// Relay Pro Max refuses the changing requests), feeds and F6 sync groups with nudges, the vertical canvas and its
+// Relay Max refuses the changing requests), feeds and F6 sync groups with nudges, the vertical canvas and its
 // stream output, and stream byte counters that move so bitrate can be measured. Fake values only: no real
 // addresses, codes or tokens.
 
@@ -115,7 +115,7 @@ export default ({ state: st, vendorEvent }) => {
 
     // tests: fake.plugins['w10-ctd'].<helper>()
     helpers: {
-      // Relay Pro Max: the server linked OBS to its own Relay (no pairing on the page)
+      // Relay Max: the server linked OBS to its own Relay (no pairing on the page)
       linkSupervised() {
         Object.assign(st.relay, {
           managed: true, profileId: 'p1', link: 'connected', server: 'relay.internal.invalid', message: 'Connected',

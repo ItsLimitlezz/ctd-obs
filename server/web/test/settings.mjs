@@ -310,12 +310,12 @@ export async function settingsTests(browser, { check, until, shots }) {
     await axe(shell, 'profiles in the shell drawer (desktop)');
     await shell.close();
 
-    // ------------------------------------------------------------ Relay Pro Max: the stream target is Relay's
+    // ------------------------------------------------------------ Relay Max: the stream target is Relay's
     const sup = await newPage({ width: 1100, height: 800 });
     await open(sup, 'settings', '&supervised=1');
     await sup.click('#w4-tab-stream');
-    check(await until(async () => (await sup.textContent('.w4-pane')).includes('Relay Pro Max')), 'Relay Pro Max: explains where the stream goes');
-    check((await sup.$$(field('stream-server'))).length === 0 && (await sup.$$(field('stream-key'))).length === 0, 'Relay Pro Max: no server or key to edit');
+    check(await until(async () => (await sup.textContent('.w4-pane')).includes('Relay Max')), 'Relay Max: explains where the stream goes');
+    check((await sup.$$(field('stream-server'))).length === 0 && (await sup.$$(field('stream-key'))).length === 0, 'Relay Max: no server or key to edit');
     await sup.close();
 
     // ------------------------------------------------------------ phone: list → detail

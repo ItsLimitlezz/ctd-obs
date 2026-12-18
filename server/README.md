@@ -75,9 +75,9 @@ Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD R
 Nothing needs to reach into the container but the web page. With a GPU and drivers passed in (NVIDIA Container
 Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the CPU (Mesa llvmpipe, x264).
 
-## Supervised mode (Relay Pro Max)
+## Supervised mode (Relay Max)
 
-In Relay Pro Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
+In Relay Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
 `/opt/ctd-obs/ctd-obs-supervised.sh` links to it), source `server/ctd-obs-supervised.sh`. It starts a screen in memory on a free
 display, CTD OBS in headless mode and CTD OBS Web's server (`node web-server/server.mjs`: the page, `/healthz`, the
 signed identity check, the `/ws` proxy). No Caddy and no tini; it can be exec'd.
@@ -124,7 +124,7 @@ The Dockerfile's `ctd-obs` stage (`FROM scratch`) is CTD OBS as a **self-contain
   server). It must sit at `/opt/ctd-obs`.
 - `/out/usr/share/doc/ctd-obs`: the licence notices and source list (`server/NOTICES.md`, `write-notices.sh`).
 
-CI runs it on Relay Pro Max's runtime base, `node:24.21.0-bookworm-slim` (Debian 12, glibc 2.36), unchanged, as
+CI runs it on Relay Max's runtime base, `node:24.21.0-bookworm-slim` (Debian 12, glibc 2.36), unchanged, as
 uid 568 (stage `bookworm-test`, `RUN_UID=568 server/test/supervised-test.sh`).
 
 From the product repository (ctd-live-server-pro, ctd-obs as a submodule at `ctd-obs/`):

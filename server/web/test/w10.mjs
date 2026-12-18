@@ -1,6 +1,6 @@
 // Lane W10 tests: the CTD panels in the real shell (js/panels/relay.js with the Outputs to Relay card, feeds.js,
 // vertical.js) against the fake obs-websocket (fake-obs.mjs).
-//   node w10.mjs     standalone, Relay Pro Max (config.json supervised), managed-only, desktop 1440×900 and phone 390×844
+//   node w10.mjs     standalone, Relay Max (config.json supervised), managed-only, desktop 1440×900 and phone 390×844
 // Fake values only. The pairing code is masked in every screenshot and must never reach the console.
 
 import { readFile } from 'node:fs/promises';
@@ -45,7 +45,7 @@ const TYPES = {
   '.woff2': 'font/woff2',
 };
 
-// the page's files and /ws, like Caddy; supervised: a config.json like CTD OBS Web's server (Relay Pro Max)
+// the page's files and /ws, like Caddy; supervised: a config.json like CTD OBS Web's server (Relay Max)
 function serve(fake, { supervised = false } = {}) {
   const server = createServer(async (req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
@@ -195,7 +195,7 @@ async function standalone(browser) {
   const p0 = await pill(page, '#relay-link');
   check(p0.word === 'Not paired' && p0.icon && p0.kind === 'pill-idle', 'relay: status is colour + icon + word');
   check((await page.$('#relay-code')) === null, 'relay: no pairing code while not pairing');
-  check((await page.$('#relay-outputs')) === null, 'relay: no Outputs to Relay card outside Relay Pro Max');
+  check((await page.$('#relay-outputs')) === null, 'relay: no Outputs to Relay card outside Relay Max');
   check((await page.$('#rail [data-nav="outputs-relay"]')) === null || await page.isHidden('#rail [data-nav="outputs-relay"]'),
     'standalone: no Outputs to Relay entry in the rail (panel.when)');
   check(await page.$eval('#relay-pair', (b) => b.classList.contains('btn-primary')), 'relay: Pair is the shared primary button');
@@ -337,7 +337,7 @@ async function standalone(browser) {
   server.close();
 }
 
-// Relay Pro Max: config.json says supervised; the server answers obs-websocket's challenge, so the page sees none
+// Relay Max: config.json says supervised; the server answers obs-websocket's challenge, so the page sees none
 async function supervised(browser) {
   const fake = createFakeObs({ auth: false });
   fake.plugins['w10-ctd'].linkSupervised();

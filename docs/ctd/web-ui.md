@@ -221,7 +221,7 @@ server. Every panel needs checks there. Tests never stream to a real audience.
 
 ## Supervised mode: Relay Pro's header and look
 
-Under Relay Pro Max (`config.json` → `supervised: true`, served at `/obs/`), CTD OBS Web wears Relay Pro's header,
+Under Relay Max (`config.json` → `supervised: true`, served at `/obs/`), CTD OBS Web wears Relay Pro's header,
 menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD OBS Web (its own port) is unchanged.
 
 - **Shell:** `js/shell/relay-shell.js` asks `GET /api/pro/shell`, at the origin's root and with Relay's session cookie

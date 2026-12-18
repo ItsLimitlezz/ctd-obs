@@ -1,4 +1,4 @@
-// Relay Pro Max: CTD OBS Web trusts who Relay Pro says is signed in, as Overlay's managed mode does
+// Relay Max: CTD OBS Web trusts who Relay Pro says is signed in, as Overlay's managed mode does
 // (Relay-Pro overlay/src/auth/relay-identity.js and relay/server/src/studio/identity.ts). Same header, same checks:
 //
 //   x-relaypro-identity: v1.<payload>.<mac>

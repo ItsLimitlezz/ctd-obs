@@ -2,7 +2,7 @@
   "name": "ctd-obs-web-server",
   "private": true,
   "type": "module",
-  "description": "CTD OBS Web's server for supervised mode (Relay Pro Max): the page, /healthz, the signed identity check and the obs-websocket proxy",
+  "description": "CTD OBS Web's server for supervised mode (Relay Max): the page, /healthz, the signed identity check and the obs-websocket proxy",
   "license": "GPL-2.0-or-later",
   "engines": {
     "node": ">=20"

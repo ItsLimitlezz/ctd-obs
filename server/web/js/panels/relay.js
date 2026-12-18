@@ -4,7 +4,7 @@
 // in Relay; a re-pair keeps the old token until the new code is approved) and no status event, so GetRelayStatus is
 // polled every 2 s while pairing and every 5 s otherwise.
 //
-// Relay Pro Max (supervised): store.supervised (config.json) or GetRelayStatus managed: true. OBS is already linked to
+// Relay Max (supervised): store.supervised (config.json) or GetRelayStatus managed: true. OBS is already linked to
 // this server's Relay: "Linked to this server's Relay", the profile read-only, and the outputs going to that Relay.
 // No changing request is sent there (the plugin refuses them: "managed by Relay Pro").
 //
@@ -44,7 +44,7 @@ export const panel = {
     };
     const linkPill = (kind, text, link) => ui.statusPill(kind, text, { id: 'relay-link', 'data-link': link });
 
-    // ---- Relay Pro Max: linked by the server itself, read-only
+    // ---- Relay Max: linked by the server itself, read-only
     function managedView() {
       const s = status;
       const linked = s.link === 'connected';
@@ -56,12 +56,12 @@ export const panel = {
         h('div', { class: 'row' }, linked
           ? linkPill('ok', t("Linked to this server's Relay"), s.link)
           : linkPill(s.link === 'error' ? 'error' : 'warn', t("Linking to this server's Relay…"), s.link)),
-        h('p', { class: 'dim' }, t("This OBS runs inside Relay Pro Max, so it's already linked to this server's Relay. There's nothing to pair.")),
+        h('p', { class: 'dim' }, t("This OBS runs inside Relay Max, so it's already linked to this server's Relay. There's nothing to pair.")),
         linked ? h('div', { class: 'field' },
           h('span', { class: 'field-label', id: 'relay-profile-label' }, t("This OBS's profile")),
           h('output', { class: 'ctd-readonly', id: 'relay-profile-name', 'aria-labelledby': 'relay-profile-label' },
             p ? `${p.name}${p.live ? ` · ${t('live')}` : ''}` : t('Not chosen yet')),
-          h('span', { class: 'field-hint' }, t('Relay Pro picks this profile. Change it in Relay Pro.'))) : null,
+          h('span', { class: 'field-hint' }, t('Relay picks this profile. Change it in Relay.'))) : null,
         !linked && s.message ? h('p', { class: 'dim', id: 'relay-message' }, s.message) : null,
         supervised
           ? ui.button({ id: 'relay-open-outputs', icon: 'signal', label: t('Outputs to Relay'), onclick: () => (ctx.openPanel || ctx.open)('outputs-relay') })

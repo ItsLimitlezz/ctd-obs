@@ -68,7 +68,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
       } catch {
         // left out
       }
-      // Relay Pro Max: the CTD plugin's own state per output when it reports one (GetSupervisedState, plugin #84):
+      // Relay Max: the CTD plugin's own state per output when it reports one (GetSupervisedState, plugin #84):
       // live | reconnecting | starting | stopped (by a person) | unset | error, as Relay's card reads them
       let supervised = null;
       try {

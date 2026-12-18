@@ -1,4 +1,4 @@
-// The CTD plugin's GetSupervisedState (Relay Pro Max): per output, what it is doing and why.
+// The CTD plugin's GetSupervisedState (Relay Max): per output, what it is doing and why.
 //   { outputs: { landscape: { state, reason, paused_by_user, set }, vertical: { … } } }
 //   state: live | reconnecting | starting | stopped | unset | error
 //   "stopped" means stopped by a person (paused_by_user) and stays stopped after a restart.

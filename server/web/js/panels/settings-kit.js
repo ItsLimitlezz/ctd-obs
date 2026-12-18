@@ -230,7 +230,7 @@ export function liveWords(live) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || '';
 }
 
-// Relay Pro Max: CTD OBS runs under Relay Pro and its outputs go to the CTD Relay next to it
+// Relay Max: CTD OBS runs under Relay Pro and its outputs go to the CTD Relay next to it
 export async function isSupervised(ctx) {
   const s = ctx.store && typeof ctx.store.get === 'function' ? ctx.store.get('supervised') : undefined;
   if (typeof s === 'boolean') return s;
