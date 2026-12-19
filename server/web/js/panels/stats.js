@@ -10,6 +10,8 @@ export const panel = {
   title: 'Stats',
   icon: 'cpu',
   area: 'nav',
+  // Relay Max (ONE-APP.md): hidden when supervised; Relay's Settings › Health and logs has them
+  when: (store) => !store.get('supervised'),
   order: 60,
   mount(el, ctx) {
     ensureCss();

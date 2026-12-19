@@ -28,6 +28,9 @@ export const panel = {
   area: 'nav',
   order: 10,
   drawerSize: 'wide',
+  // Relay Max (ONE-APP.md, "Settings"): hidden when supervised; Relay's Settings › Video takes what moves, and Hotkeys
+  // become their own Switcher panel (hotkeysPanel below)
+  when: (store) => !store.get('supervised'),
   mount(el, ctx) {
     useShellUi(ctx.ui);
     inst = createSettings(el, ctx);
@@ -42,7 +45,31 @@ export const panel = {
   beforeLeave: () => (inst ? inst.beforeLeave() : Promise.resolve(true)),
 };
 
-function createSettings(root, ctx) {
+// Relay Max, supervised only: Settings › Hotkeys as its own Switcher panel. The same window with one section (the same
+// form, Apply / OK / Cancel and the unsaved-changes guard), not a copy.
+let hotkeysInst = null;
+export const hotkeysPanel = {
+  id: 'hotkeys',
+  title: 'Hotkeys',
+  icon: 'keyboard',
+  area: 'nav',
+  order: 12,
+  when: (store) => !!store.get('supervised'),
+  mount(el, ctx) {
+    useShellUi(ctx.ui);
+    hotkeysInst = createSettings(el, ctx, { sections: SECTIONS.filter((x) => x.id === 'hotkeys'), panelId: 'hotkeys' });
+  },
+  unmount() {
+    hotkeysInst?.destroy();
+    hotkeysInst = null;
+  },
+  dirty: () => !!hotkeysInst?.dirty(),
+  beforeLeave: () => (hotkeysInst ? hotkeysInst.beforeLeave() : Promise.resolve(true)),
+};
+
+// sections: which of SECTIONS this window shows (one section: no list, just that section); panelId: the drawer it closes
+function createSettings(root, ctx, { sections = SECTIONS, panelId = 'settings' } = {}) {
+  const single = sections.length === 1;
   const loaded = new Map(); // id -> section { form, el, apply, lockWhile, alwaysLocked }
   const env = { supervised: false, onChange: () => updateChrome() };
   let current = null;
@@ -50,7 +77,7 @@ function createSettings(root, ctx) {
 
   const navButtons = new Map();
   const nav = h('nav', { class: 'w4-nav', role: 'tablist', 'aria-label': 'Settings sections', 'aria-orientation': 'vertical' },
-    SECTIONS.map((s) => {
+    sections.map((s) => {
       const b = h('button', {
         type: 'button', role: 'tab', class: 'w4-nav-item', id: `w4-tab-${s.id}`, 'data-section': s.id,
         'aria-controls': 'w4-pane', 'aria-selected': 'false', onclick: () => open(s.id, true),
@@ -59,7 +86,7 @@ function createSettings(root, ctx) {
       return b;
     }));
   nav.addEventListener('keydown', (e) => {
-    const ids = SECTIONS.map((s) => s.id);
+    const ids = sections.map((s) => s.id);
     const i = ids.indexOf(document.activeElement?.dataset?.section);
     if (i < 0) return;
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -80,7 +107,7 @@ function createSettings(root, ctx) {
   const okBtn = h('button', { type: 'button', class: 'w4-btn primary', 'data-action': 'ok', onclick: () => ok() }, 'OK');
   const actions = h('footer', { class: 'w4-actions' }, status, h('div', { class: 'w4-action-buttons' }, cancelBtn, applyBtn, okBtn));
   const detail = h('section', { class: 'w4-detail' }, h('header', { class: 'w4-detail-head' }, back, title), banner, pane);
-  const wrap = h('div', { class: 'w4-settings', 'data-view': 'list' }, h('div', { class: 'w4-body' }, nav, detail), actions);
+  const wrap = h('div', { class: single ? 'w4-settings w4-single' : 'w4-settings', 'data-view': 'list' }, h('div', { class: 'w4-body' }, nav, detail), actions);
   root.replaceChildren(wrap);
 
   const watcher = watchLive(ctx.obs, (l) => {
@@ -98,8 +125,8 @@ function createSettings(root, ctx) {
 
   isSupervised(ctx).then((s) => {
     env.supervised = s;
-    // phones start on the list; desktops on the first section
-    open(isPhone() ? null : 'general', false);
+    // phones start on the list; desktops on the first section; one section opens straight away
+    open(single ? sections[0].id : isPhone() ? null : sections[0].id, false);
   });
 
   // narrow (a phone, or a narrow drawer): one column, list then section
@@ -109,7 +136,7 @@ function createSettings(root, ctx) {
 
   async function load(id) {
     if (loaded.has(id)) return loaded.get(id);
-    const def = SECTIONS.find((s) => s.id === id);
+    const def = sections.find((s) => s.id === id);
     const sec = await def.build(ctx, env);
     loaded.set(id, sec);
     return sec;
@@ -125,7 +152,7 @@ function createSettings(root, ctx) {
       b.setAttribute('aria-selected', sid === id ? 'true' : 'false');
       b.tabIndex = sid === id ? 0 : -1;
     }
-    title.textContent = SECTIONS.find((s) => s.id === id).title;
+    title.textContent = sections.find((s) => s.id === id).title;
     wrap.dataset.view = 'detail';
     wrap.dataset.section = id;
     pane.replaceChildren(h('p', { class: 'w4-help' }, 'Loading…'));
@@ -144,7 +171,8 @@ function createSettings(root, ctx) {
 
   function showList() {
     wrap.dataset.view = 'list';
-    const b = navButtons.get(current || 'general');
+    if (single) return; // one section: there is no list to go back to
+    const b = navButtons.get(current || sections[0].id);
     b?.focus();
   }
 
@@ -202,7 +230,7 @@ function createSettings(root, ctx) {
           sec.form.commit();
         } catch (err) {
           await open(id, true);
-          status.textContent = `${SECTIONS.find((s) => s.id === id).title}: ${err.message}`;
+          status.textContent = `${sections.find((s) => s.id === id).title}: ${err.message}`;
           status.classList.add('bad');
           return false;
         }
@@ -224,7 +252,7 @@ function createSettings(root, ctx) {
   }
 
   function close() {
-    if (ctx.ui && typeof ctx.ui.closePanel === 'function') ctx.ui.closePanel('settings');
+    if (ctx.ui && typeof ctx.ui.closePanel === 'function') ctx.ui.closePanel(panelId);
     else if (isPhone()) showList();
   }
 
