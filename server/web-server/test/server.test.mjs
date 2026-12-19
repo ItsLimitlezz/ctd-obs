@@ -520,6 +520,23 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
     assert.ok(lines[4].includes('bitrate: 4500')); // and what isn't secret stays readable
   });
 
+  it('GET /api/logs asks the plugin its real way ({maxBytes}) and reads its text', async () => {
+    obs.fake.calls.length = 0;
+    obs.fake.state.log = ['12:00:00.000: first', '12:00:01.000: second'];
+    const text = await (await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=10'))).text();
+    assert.equal(text, '12:00:00.000: first\n12:00:01.000: second\n');
+    const asked = obs.fake.calls.filter((c) => c.requestType === 'CallVendorRequest' && c.requestData.requestType === 'GetCurrentLog');
+    assert.ok(asked.length && asked.every((c) => typeof c.requestData.requestData.maxBytes === 'number'), 'maxBytes, not tail');
+  });
+
+  it('GET /api/logs: no log file is a 503 with the reason, not an empty 200', async () => {
+    obs.fake.state.logMissing = true;
+    const r = await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=10'));
+    assert.equal(r.status, 503);
+    assert.match((await r.json()).error, /no log file/);
+    obs.fake.state.logMissing = false;
+  });
+
   it('GET /api/logs?tail=N: the last N lines, 1 to 5000', async () => {
     obs.fake.state.log = Array.from({ length: 20 }, (_, i) => `12:00:${String(i).padStart(2, '0')}.000: line ${i}`);
     const text = await (await get(`${w.base}/obs/api/logs?tail=3`, signed('GET', '/obs/api/logs?tail=3'))).text();

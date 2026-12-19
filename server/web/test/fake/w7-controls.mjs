@@ -104,6 +104,13 @@ export default ({ state, emit }) => {
   vendor: {
     GetCurrentLog: (d) => {
       if (!state.vendorLog) throw [100, 'No such vendor request'];
+      // asked the plugin's real way ({maxBytes}): its real answer, {ok, fileName, text, truncated}, or {ok: false, error}
+      if (d.maxBytes !== undefined) {
+        if (state.logMissing) return { ok: false, error: 'no log file' };
+        const text = state.log.map((l) => `${l}\n`).join('');
+        const cut = text.length > d.maxBytes ? text.slice(text.indexOf('\n', text.length - d.maxBytes) + 1) : text;
+        return { ok: true, fileName: '2026-12-19 12-00-00.txt', text: cut, truncated: cut.length < text.length };
+      }
       if (d.sinceOffset !== undefined) return { lines: state.log.slice(d.sinceOffset), offset: state.log.length };
       return { lines: state.log.slice(-(d.tail || 500)), offset: state.log.length };
     },

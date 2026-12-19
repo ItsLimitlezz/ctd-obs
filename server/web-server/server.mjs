@@ -452,10 +452,18 @@ export function createWebServer(opts = {}) {
       const m = /[?&]tail=(\d{1,6})(?:&|$)/.exec(search);
       const tail = Math.max(1, Math.min(5000, m ? Number(m[1]) : 500));
       if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
+      // the plugin's GetCurrentLog {maxBytes} → {ok, fileName, text, truncated} (the end of OBS's newest log, from a
+      // whole line), or {ok: false, error} (e.g. "no log file"). About 400 bytes a line, within its 1 KiB to 1 MiB.
       let lines;
       try {
-        const r = await obsLink.call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetCurrentLog', requestData: { tail } });
-        lines = (r.responseData && r.responseData.lines) || [];
+        const maxBytes = Math.max(1024, Math.min(1024 * 1024, tail * 400));
+        const r = await obsLink.call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetCurrentLog', requestData: { maxBytes } });
+        const d = r.responseData || {};
+        if (d.ok === false) return json(res, 503, { error: `The video log can't be read (${String(d.error || 'no reason given').slice(0, 120)}).` });
+        if (Array.isArray(d.lines)) lines = d.lines; // an older answer shape
+        else if (typeof d.text === 'string') lines = d.text.split(/\r?\n/);
+        else return json(res, 503, { error: "The video log can't be read (no text in the answer)." });
+        while (lines.length && lines[lines.length - 1] === '') lines.pop();
       } catch (err) {
         return json(res, 503, { error: String(err.message || 'no log').slice(0, 200) });
       }
