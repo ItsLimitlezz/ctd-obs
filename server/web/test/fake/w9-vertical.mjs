@@ -3,16 +3,18 @@
 //   setCanvas({ switchable, enabled })  switchable false = an older canvas without get_enabled
 //   setRenderer('software' | 'gpu' | null), slowOff(ms), refuseNext(error), flip(enabled)
 // API as in ctd-vertical-canvas PR #24: get_enabled → {enabled, success}; set_enabled {enabled} → {success, error};
-// event enabled_changed {enabled, width, height}
+// event enabled_changed {enabled, width, height}; as in ctd-vertical-canvas PR #30: status also gives width and height,
+// set_size {width, height} → {success, error} (64–8192, refused while the canvas streams)
 export default ({ state, emit }) => {
   const changed = () => emit('VendorEvent', {
-    vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: state.verticalEnabled, width: 1080, height: 1920 },
+    vendorName: 'aitum-vertical-canvas', eventType: 'enabled_changed', eventData: { enabled: state.verticalEnabled, width: state.verticalWidth, height: state.verticalHeight },
   });
   const need = () => {
     if (!state.verticalSwitchable) throw [100, 'No such vendor request'];
   };
   return {
-    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', verticalOffDelayMs: 0, verticalCanvasStreaming: false, renderer: null },
+    state: { verticalSwitchable: true, verticalEnabled: true, verticalRefuse: '', verticalOffDelayMs: 0, verticalCanvasStreaming: false, renderer: null,
+      verticalWidth: 1080, verticalHeight: 1920 },
     vendors: {
       'aitum-vertical-canvas': {
         get_enabled: () => {
@@ -38,7 +40,16 @@ export default ({ state, emit }) => {
           }
           return done();
         },
-        status: () => ({ enabled: state.verticalEnabled, streaming: !!state.verticalCanvasStreaming }),
+        status: () => ({ success: true, enabled: state.verticalEnabled, streaming: !!state.verticalCanvasStreaming,
+          width: state.verticalWidth, height: state.verticalHeight }),
+        set_size: (d) => {
+          const ok = (n) => Number.isInteger(n) && n >= 64 && n <= 8192;
+          if (!ok(d.width) || !ok(d.height)) return { success: false, error: 'the size must be between 64 and 8192' };
+          if (state.verticalCanvasStreaming) return { success: false, error: "busy: stop the vertical canvas's outputs first" };
+          state.verticalWidth = d.width;
+          state.verticalHeight = d.height;
+          return { success: true, error: '' };
+        },
       },
     },
     vendor: {

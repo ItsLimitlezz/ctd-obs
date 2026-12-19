@@ -112,6 +112,16 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
   - 200 `{ok, record}`;
   - 409 `{error}` when OBS says no;
   - 503 when CTD OBS isn't running.
+- `GET <base>/api/video` → `{video, encoder, audio, vertical, sending, resetNeeded}`.
+  - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
+  - The vertical canvas has its own size and shares that encoder.
+  - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,
+    `restart` (applies after Restart video) or `none`.
+- `PUT <base>/api/video` takes any part of that (admin only). Every value is checked first (400), then:
+  - 409 `{error, group, groups}` names, in words, what needs the show stopped. Nothing is ever stopped to apply a
+    change.
+  - Changing the vertical switch needs no stop.
+  - In Advanced output mode the encoder is read-only.
 - `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
   time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
   it answers 503 rather than sending anything unmasked.
