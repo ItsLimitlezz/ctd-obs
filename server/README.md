@@ -102,6 +102,20 @@ crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healt
 the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
 capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
 
+**The seam (Relay Max).** In supervised mode the web server also answers calls from Relay's own server, never from
+the browser. Each needs loopback and the same signed identity as `/obs/`; outside supervised mode they don't exist
+(404). Relay-Pro `docs/relay-pro/ONE-APP.md` has the contract.
+
+- `GET /healthz`, which also gives `renderTimeMs`, `renderLagged`, `encodeLagged`, `memoryMb` and
+  `record: {active, paused, timecode, lastFile?}`. `lastFile` is the last recording's name, never its folder.
+- `POST <base>/api/record` with `{"action": "start" | "stop" | "pause" | "resume"}`:
+  - 200 `{ok, record}`;
+  - 409 `{error}` when OBS says no;
+  - 503 when CTD OBS isn't running.
+- `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
+  time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
+  it answers 503 rather than sending anything unmasked.
+
 **GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
 VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
 logs the render node it found. Compositing stays on Mesa llvmpipe in this version: Xvfb has no DRI3, so EGL on its
