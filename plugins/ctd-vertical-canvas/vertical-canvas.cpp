@@ -861,19 +861,82 @@ void vendor_request_get_scenes(obs_data_t *request_data, obs_data_t *response_da
 	obs_data_set_bool(response_data, "success", read);
 }
 
+/* CTD: what status answers, read on the UI thread: CtdSetCanvasSize and the settings dialog write the size there, and
+ * canvas_docks changes there, while obs-websocket calls vendor requests on its own threads. Waits at most 2 s, like
+ * ctd_read_scenes; false when the UI thread didn't answer in time. */
+struct CtdStatusInfo {
+	bool found = false;
+	bool streaming = false;
+	bool recording = false;
+	bool backtrack = false;
+	bool virtual_camera = false;
+	bool enabled = false;
+	uint32_t width = 0;
+	uint32_t height = 0;
+};
+
+static bool ctd_read_status(long long width, long long height, CtdStatusInfo &out)
+{
+	auto info = std::make_shared<CtdStatusInfo>();
+	auto read = [info, width, height]() {
+		for (const auto &it : canvas_docks) {
+			if ((width && it->GetCanvasWidth() != width) || (height && it->GetCanvasHeight() != height)) {
+				continue;
+			}
+			info->found = true;
+			info->streaming = it->StreamingActive();
+			info->recording = it->RecordingActive();
+			info->backtrack = it->BacktrackActive();
+			info->virtual_camera = it->VirtualCameraActive();
+			info->enabled = it->CtdEnabled();
+			info->width = it->GetCanvasWidth();
+			info->height = it->GetCanvasHeight();
+			break;
+		}
+	};
+	QObject *app = QCoreApplication::instance();
+	if (!app) {
+		return false;
+	}
+	if (QThread::currentThread() == app->thread()) {
+		read();
+	} else {
+		auto done = std::make_shared<std::promise<void>>();
+		std::future<void> ready = done->get_future();
+		QMetaObject::invokeMethod(
+			app,
+			[read, done]() {
+				read();
+				done->set_value();
+			},
+			Qt::QueuedConnection);
+		if (ready.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+			return false; /* the task still runs later, on its own copy */
+		}
+	}
+	out = *info;
+	return true;
+}
+
 void vendor_request_status(obs_data_t *request_data, obs_data_t *response_data, void *)
 {
 	const auto width = obs_data_get_int(request_data, "width");
 	const auto height = obs_data_get_int(request_data, "height");
-	for (const auto &it : canvas_docks) {
-		if ((width && it->GetCanvasWidth() != width) || (height && it->GetCanvasHeight() != height)) {
-			continue;
-		}
-		obs_data_set_bool(response_data, "streaming", it->StreamingActive());
-		obs_data_set_bool(response_data, "recording", it->RecordingActive());
-		obs_data_set_bool(response_data, "backtrack", it->BacktrackActive());
-		obs_data_set_bool(response_data, "virtual_camera", it->VirtualCameraActive());
-		obs_data_set_bool(response_data, "enabled", it->CtdEnabled()); /* CTD: the on/off switch */
+	CtdStatusInfo info;
+	if (!ctd_read_status(width, height, info)) {
+		obs_data_set_string(response_data, "error", "the UI thread is busy");
+		obs_data_set_bool(response_data, "success", false);
+		return;
+	}
+	if (info.found) {
+		obs_data_set_bool(response_data, "streaming", info.streaming);
+		obs_data_set_bool(response_data, "recording", info.recording);
+		obs_data_set_bool(response_data, "backtrack", info.backtrack);
+		obs_data_set_bool(response_data, "virtual_camera", info.virtual_camera);
+		obs_data_set_bool(response_data, "enabled", info.enabled); /* CTD: the on/off switch */
+		/* CTD: its size (Relay Max's Settings › Video shows it; set_size changes it) */
+		obs_data_set_int(response_data, "width", info.width);
+		obs_data_set_int(response_data, "height", info.height);
 		obs_data_set_bool(response_data, "success", true);
 		return;
 	}
@@ -957,6 +1020,70 @@ void vendor_request_set_enabled(obs_data_t *request_data, obs_data_t *response_d
 	if (!result->success) {
 		blog(LOG_WARNING, "[CTD] vertical: not switched %s: %s", on ? "on" : "off", result->error.c_str());
 	}
+	obs_data_set_string(response_data, "error", result->error.c_str());
+	obs_data_set_bool(response_data, "success", result->success);
+}
+
+/* CTD: vendor request set_size {width, height} -> {success, error}
+ * The vertical canvas's size, as ctd_vertical_set_video sets it (64 to 8192; refused while any of its outputs runs;
+ * saved in config.json), for obs-websocket clients (Relay Max's Settings › Video, through CTD OBS Web's server).
+ * Runs on the UI thread; waits for it at most 15 s, like set_enabled. */
+void vendor_request_set_size(obs_data_t *request_data, obs_data_t *response_data, void *)
+{
+	if (!obs_data_has_user_value(request_data, "width") || !obs_data_has_user_value(request_data, "height")) {
+		obs_data_set_string(response_data, "error", "'width' and 'height' are required");
+		obs_data_set_bool(response_data, "success", false);
+		return;
+	}
+	const long long w = obs_data_get_int(request_data, "width");
+	const long long h = obs_data_get_int(request_data, "height");
+	if (w < 64 || h < 64 || w > 8192 || h > 8192) {
+		obs_data_set_string(response_data, "error", "the size must be between 64 and 8192");
+		obs_data_set_bool(response_data, "success", false);
+		return;
+	}
+	struct Result {
+		bool success = false;
+		std::string error;
+	};
+	auto result = std::make_shared<Result>();
+	auto work = [result, w, h]() {
+		CanvasDock *dock = ctd_vertical_dock();
+		if (!dock) {
+			result->error = "no vertical canvas";
+			return;
+		}
+		if (!dock->CtdSetCanvasSize((uint32_t)w, (uint32_t)h, result->error))
+			return;
+		result->success = true;
+		if (!save_canvas())
+			result->error = "set, but config.json couldn't be saved, so it won't survive a restart";
+	};
+	QObject *app = QCoreApplication::instance();
+	if (!app) {
+		result->error = "CTD OBS is quitting";
+	} else if (QThread::currentThread() == app->thread()) {
+		work();
+	} else {
+		auto done = std::make_shared<std::promise<void>>();
+		std::future<void> ready = done->get_future();
+		QMetaObject::invokeMethod(
+			app,
+			[work, done]() {
+				work();
+				done->set_value();
+			},
+			Qt::QueuedConnection);
+		if (ready.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+			obs_data_set_string(response_data, "error", "still setting the size (the UI thread is busy)");
+			obs_data_set_bool(response_data, "success", false);
+			return; /* the task still runs later, on its own copy */
+		}
+	}
+	if (result->success)
+		blog(LOG_INFO, "[CTD] vertical: size set to %lldx%lld (vendor request)", w, h);
+	else
+		blog(LOG_WARNING, "[CTD] vertical: size not set: %s", result->error.c_str());
 	obs_data_set_string(response_data, "error", result->error.c_str());
 	obs_data_set_bool(response_data, "success", result->success);
 }
@@ -1249,6 +1376,7 @@ void obs_module_post_load(void)
 	obs_websocket_vendor_register_request(vendor, "unpause_recording", vendor_request_unpause_recording, nullptr);
 	obs_websocket_vendor_register_request(vendor, "get_enabled", vendor_request_get_enabled, nullptr);
 	obs_websocket_vendor_register_request(vendor, "set_enabled", vendor_request_set_enabled, nullptr);
+	obs_websocket_vendor_register_request(vendor, "set_size", vendor_request_set_size, nullptr);
 }
 
 void obs_module_unload(void)
@@ -1277,6 +1405,7 @@ void obs_module_unload(void)
 		obs_websocket_vendor_unregister_request(vendor, "unpause_recording");
 		obs_websocket_vendor_unregister_request(vendor, "get_enabled");
 		obs_websocket_vendor_unregister_request(vendor, "set_enabled");
+		obs_websocket_vendor_unregister_request(vendor, "set_size");
 	}
 	obs_frontend_remove_event_callback(frontend_event, nullptr);
 }
