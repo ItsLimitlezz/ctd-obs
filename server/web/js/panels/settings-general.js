@@ -149,6 +149,10 @@ export async function buildHotkeys(ctx, env) {
   const form = new Form(env.onChange);
   const body = h('div', { class: 'w4-section-body' },
     note('Not on a server: OBS hotkeys are keys pressed on the OBS computer, and a server has no keyboard.', 'info'),
-    h('p', { class: 'w4-help' }, 'This page has its own keyboard shortcuts: press ', h('kbd', {}, '?'), ' anywhere to see them.'));
+    // Relay Max (supervised): this is the Switcher's Hotkeys panel, so it lists the page's own shortcuts (the same list
+    // as the "?" dialog); standalone keeps the pointer to "?"
+    ctx.store?.get('supervised') && ctx.ui?.shortcuts?.list
+      ? h('div', { class: 'w4-shortcuts stack' }, ...ctx.ui.shortcuts.list(ctx.t))
+      : h('p', { class: 'w4-help' }, 'This page has its own keyboard shortcuts: press ', h('kbd', {}, '?'), ' anywhere to see them.'));
   return { form, el: body, apply: async () => {}, lockWhile: () => false };
 }

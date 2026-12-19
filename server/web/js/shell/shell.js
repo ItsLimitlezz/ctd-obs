@@ -140,15 +140,8 @@ export function mountShell({ panels, obs, store }) {
   }
 
   function showHelp() {
-    const groups = new Map();
-    for (const s of ui.shortcuts.all()) {
-      const g = s.group || t('General');
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(s);
-    }
     const body = h('div', { class: 'stack' },
-      ...[...groups].map(([g, list]) => h('section', {}, h('h3', { class: 'section-title' }, g),
-        h('dl', { class: 'shortcuts' }, ...list.filter((s) => !s.hidden).flatMap((s) => [h('dt', {}, h('kbd', {}, s.display || s.key)), h('dd', {}, s.label)])))),
+      ...ui.shortcuts.list(t),
       h('p', { class: 'dim note' }, t('Nothing that can cut the show — switching Program, stopping the stream or recording — has a single-key shortcut.')),
       h('p', { class: 'dim note' }, words.licence(), ' ',
         h('a', { href: 'https://github.com/ItsLimitlezz/ctd-obs', target: '_blank', rel: 'noopener noreferrer', class: 'link' }, t('Licences and source'))));
