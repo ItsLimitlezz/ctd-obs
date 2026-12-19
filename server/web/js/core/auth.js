@@ -1,6 +1,8 @@
 // Sign-in: the obs-websocket password (kept for this tab only, in sessionStorage), or none in supervised mode
 // (Relay Max: Relay Pro signs people in and CTD OBS Web's server answers obs-websocket's challenge).
 
+import { words } from './words.js';
+
 const PASSWORD_KEY = 'ctd-obs-web.password';
 const $ = (id) => document.getElementById(id);
 
@@ -17,7 +19,7 @@ export function createAuth({ connection, store, ui, t, onSignedIn }) {
     } catch (err) {
       $('signin-btn').disabled = false;
       if (supervised) {
-        ui.toast(t("CTD OBS isn't answering yet ({message}): trying again…", { message: err.message }), 'error');
+        ui.toast(words.notAnswering(err.message), 'error');
         retry = setTimeout(() => signIn(''), 3000);
         return;
       }
@@ -40,7 +42,7 @@ export function createAuth({ connection, store, ui, t, onSignedIn }) {
   }
 
   connection.obs.on('@disconnected', () => {
-    ui.toast(t('Connection to CTD OBS lost: reconnecting…'), 'error');
+    ui.toast(words.connectionLost(), 'error');
     retry = setTimeout(() => signIn(supervised ? '' : sessionStorage.getItem(PASSWORD_KEY) || ''), 2000);
   });
 

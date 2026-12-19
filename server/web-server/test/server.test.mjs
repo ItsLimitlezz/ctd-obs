@@ -2,12 +2,14 @@
 //   cd server/web-server && npm ci && (cd ../web/test && npm ci) && npm test
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { createFakeObs } from '../../web/test/fake-obs.mjs';
 import { createIdentityChecker, isLoopback, signIdentity } from '../identity.mjs';
@@ -115,7 +117,8 @@ describe('supervised server', () => {
       const b = r.status === 200 ? await r.json() : null;
       return b && b.ok ? b : null;
     });
-    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(), ['cpu', 'fps', 'obs', 'ok', 'outputs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
+    assert.deepEqual(Object.keys(body).filter((k) => k !== 'fpsTarget').sort(),
+      ['cpu', 'encodeLagged', 'fps', 'memoryMb', 'obs', 'ok', 'outputs', 'record', 'renderLagged', 'renderTimeMs', 'skippedFrames']); // fpsTarget: optional (GetVideoSettings)
     assert.equal(body.ok, true);
     assert.equal(body.obs, 'running');
     // whatever the fake's GetStats says (other lanes extend the fake), but numbers and from CTD OBS
@@ -433,5 +436,490 @@ describe('standalone (no identity file)', () => {
     await w.web.close();
     obs.fake.close();
     obs.http.close();
+  });
+});
+
+// The seam Relay Max calls (Relay-Pro docs/relay-pro/ONE-APP.md): loopback, the signed identity, supervised only
+describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
+  let obs;
+  let w;
+  const FAKE_KEY = 'live_8f3k2l9q0w1e2r3t4y5u6i7o8p9a0s1d';
+  const FAKE_PUBLIC = '203.0.113.45';
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+
+  const post = (path, body, headers = {}) => fetch(`${w.base}${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), redirect: 'manual',
+  });
+
+  it('each call refuses a request without the signed identity (401)', async () => {
+    assert.equal((await post('/obs/api/record', { action: 'start' })).status, 401);
+    assert.equal((await get(`${w.base}/obs/api/logs?tail=10`)).status, 401);
+    // a header for another request (GET signed, POST sent; another path) is refused too
+    assert.equal((await post('/obs/api/record', { action: 'start' }, signed('GET', '/obs/api/record'))).status, 401);
+    assert.equal((await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=11'))).status, 401);
+    // a header signed with another secret
+    const other = { 'x-relaypro-identity': signIdentity(randomBytes(32), { method: 'GET', path: '/obs/api/logs' }) };
+    assert.equal((await get(`${w.base}/obs/api/logs`, other)).status, 401);
+    // and nothing happened: no recording was started
+    assert.equal(obs.fake.state.recording, false);
+  });
+
+  it('POST /api/record: start, pause, resume, stop; the last file by name only', async () => {
+    let r = await post('/obs/api/record', { action: 'start' }, signed('POST', '/obs/api/record'));
+    assert.equal(r.status, 200);
+    assert.equal(obs.fake.state.recording, true);
+    assert.equal((await r.json()).record.active, true);
+    r = await post('/obs/api/record', { action: 'pause' }, signed('POST', '/obs/api/record'));
+    assert.equal((await r.json()).record.paused, true);
+    r = await post('/obs/api/record', { action: 'resume' }, signed('POST', '/obs/api/record'));
+    assert.equal((await r.json()).record.paused, false);
+    r = await post('/obs/api/record', { action: 'stop' }, signed('POST', '/obs/api/record'));
+    const b = await r.json();
+    assert.equal(b.record.active, false);
+    assert.equal(b.record.lastFile, 'test.mkv'); // not /recordings/test.mkv
+    const h = await (await get(`${w.base}/healthz`)).json();
+    assert.equal(h.record.lastFile, 'test.mkv');
+  });
+
+  it('POST /api/record: anything but the four actions is refused; GET is 405', async () => {
+    assert.equal((await post('/obs/api/record', { action: 'delete' }, signed('POST', '/obs/api/record'))).status, 400);
+    assert.equal((await post('/obs/api/record', { action: 'constructor' }, signed('POST', '/obs/api/record'))).status, 400);
+    const notJson = await fetch(`${w.base}/obs/api/record`, { method: 'POST', headers: { 'content-type': 'text/plain', ...signed('POST', '/obs/api/record') }, body: 'start' });
+    assert.equal(notJson.status, 400);
+    assert.equal((await get(`${w.base}/obs/api/record`, signed('GET', '/obs/api/record'))).status, 405);
+  });
+
+  it('GET /api/logs masks keys and addresses with the Logs panel\'s rules', async () => {
+    obs.fake.state.vendorLog = true;
+    obs.fake.state.log = [
+      '12:00:01.100: [CTD] Send stream: srt://' + FAKE_PUBLIC + ':9000?streamid=publish:cam1:key=' + FAKE_KEY,
+      '12:00:01.200: [rtmp stream: \'adv_stream\'] connecting to rtmp://' + FAKE_PUBLIC + '/live/' + FAKE_KEY,
+      '12:00:01.300: stream key: ' + FAKE_KEY,
+      '12:00:01.400: peer ' + FAKE_PUBLIC + ':4455 connected',
+      '12:00:02.000: [x264 encoder: \'simple_video_stream\'] bitrate: 4500',
+    ];
+    const r = await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=10'));
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/plain/);
+    const text = await r.text();
+    assert.ok(!text.includes(FAKE_KEY), text);
+    assert.ok(!text.includes(FAKE_PUBLIC), text);
+    const lines = text.trimEnd().split('\n');
+    assert.equal(lines.length, 5);
+    for (const l of lines) assert.match(l, /^\d\d:\d\d:\d\d\.\d{3}: /); // each line keeps its time
+    assert.ok(lines[4].includes('bitrate: 4500')); // and what isn't secret stays readable
+  });
+
+  it('GET /api/logs?tail=N: the last N lines, 1 to 5000', async () => {
+    obs.fake.state.log = Array.from({ length: 20 }, (_, i) => `12:00:${String(i).padStart(2, '0')}.000: line ${i}`);
+    const text = await (await get(`${w.base}/obs/api/logs?tail=3`, signed('GET', '/obs/api/logs?tail=3'))).text();
+    assert.deepEqual(text.trimEnd().split('\n').map((l) => l.split(': ')[1]), ['line 17', 'line 18', 'line 19']);
+  });
+
+  it('/healthz has render time, lags, memory and the recording', async () => {
+    const h = await (await get(`${w.base}/healthz`)).json();
+    for (const k of ['renderTimeMs', 'renderLagged', 'encodeLagged', 'memoryMb']) assert.equal(typeof h[k], 'number', k);
+    assert.deepEqual(Object.keys(h.record).filter((k) => k !== 'lastFile').sort(), ['active', 'paused', 'timecode']);
+  });
+});
+
+describe('the seam outside supervised mode', () => {
+  it('is not there at all (404), signed or not', async () => {
+    const obs = await startFakeObs();
+    const w = await startWeb({ CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile });
+    try {
+      assert.equal((await get(`${w.base}/obs/api/logs`)).status, 404);
+      assert.equal((await fetch(`${w.base}/obs/api/record`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"action":"start"}' })).status, 404);
+      assert.equal(obs.fake.state.recording, false);
+    } finally {
+      await w.web.close();
+      obs.fake.close();
+      obs.http.close();
+    }
+  });
+});
+
+// Relay Max's Settings › Video (Relay-Pro docs/relay-pro/ONE-APP.md): GET/PUT /api/video
+describe('the seam: /api/video', () => {
+  let obs;
+  let w;
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const health = obs => obs.fake.plugins['supervised-health'];
+  const put = (body, extra = {}) => fetch(`${w.base}/obs/api/video`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', ...signed('PUT', '/obs/api/video', extra) }, body: JSON.stringify(body),
+  });
+  const read = async () => (await get(`${w.base}/obs/api/video`, signed('GET', '/obs/api/video'))).json();
+  const sending = async (landscape, vertical) => {
+    health(obs).set({ landscape, vertical });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).outputs.landscape === landscape);
+  };
+
+  it('refuses a request without the signed identity (401), and a PUT signed as GET', async () => {
+    assert.equal((await get(`${w.base}/obs/api/video`)).status, 401);
+    const r = await fetch(`${w.base}/obs/api/video`, { method: 'PUT', headers: { 'content-type': 'application/json', ...signed('GET', '/obs/api/video') }, body: '{}' });
+    assert.equal(r.status, 401);
+  });
+
+  it('GET: the landscape, the encoder, audio, the vertical canvas, what is sending, and what each group needs', async () => {
+    const v = await read();
+    assert.deepEqual(v.video, { baseWidth: 1920, baseHeight: 1080, outputWidth: 1280, outputHeight: 720, fpsNum: 30, fpsDen: 1 });
+    assert.deepEqual(v.encoder, { mode: 'simple', id: 'x264', bitrateKbps: 2500, preset: 'veryfast', keyframeSec: 2 });
+    assert.deepEqual(v.audio, { sampleRate: 48000, channels: 2 });
+    assert.deepEqual(v.vertical, { enabled: true, warning: '', width: 1080, height: 1920 });
+    assert.equal(v.recording.format, 'mkv');
+    assert.equal(v.recording.quality, 'Stream');
+    assert.deepEqual(v.recording.formats.map((o) => o.value), ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts']);
+    assert.equal(v.recording.formats[0].label, 'Matroska (.mkv)');
+    assert.deepEqual(v.recording.qualities.map((o) => o.value), ['Stream', 'Small', 'HQ']);
+    assert.deepEqual(v.sending, { landscape: false, vertical: false, recording: false });
+    assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
+      recording: 'stop-recording' });
+  });
+
+  it('GET: the no-GPU warning (the page\'s own words) only on software rendering', async () => {
+    health(obs).set({ landscape: 'stopped', vertical: 'stopped' }, { renderer: 'software', rendererName: 'llvmpipe' });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).renderer === 'software');
+    assert.match((await read()).vertical.warning, /720p camera is the supported setup/);
+    health(obs).set(null);
+  });
+
+  it('PUT while stopped: size, frame rate, bitrate, preset, audio and the vertical size apply', async () => {
+    const r = await put({ video: { baseWidth: 1280, baseHeight: 720, fpsNum: 25, fpsDen: 1 }, encoder: { bitrateKbps: 3500, preset: 'superfast' },
+      audio: { sampleRate: 44100, channels: 1 }, vertical: { width: 720, height: 1280 } });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.deepEqual(b.groups, ['video', 'encoder', 'audio', 'verticalSize']);
+    assert.equal(b.restartNeeded, true); // audio applies after Restart video
+    const v = await read();
+    assert.equal(v.video.baseWidth, 1280);
+    assert.equal(v.video.fpsNum, 25);
+    assert.equal(v.encoder.bitrateKbps, 3500);
+    assert.equal(v.encoder.preset, 'superfast');
+    assert.deepEqual(v.audio, { sampleRate: 44100, channels: 1 });
+    assert.equal(v.vertical.width, 720);
+  });
+
+  it('PUT while the show is on: 409 in words naming what needs the stop, and nothing changes or stops', async () => {
+    await sending('live', 'live');
+    const before = await read();
+    for (const [body, group, words] of [
+      [{ video: { fpsNum: 50, fpsDen: 1 } }, 'video', /frame rate/],
+      [{ encoder: { bitrateKbps: 6000 } }, 'encoder', /bitrate/],
+      [{ audio: { sampleRate: 48000 } }, 'audio', /audio/],
+      [{ vertical: { width: 1080, height: 1920 } }, 'verticalSize', /vertical/],
+    ]) {
+      const r = await put(body);
+      assert.equal(r.status, 409, group);
+      const b = await r.json();
+      assert.equal(b.group, group);
+      assert.match(b.error, words);
+      assert.match(b.error, /^Stop the /);
+    }
+    // every value is checked before the stop rule: a bad one in the same request is 400, not 409
+    assert.equal((await put({ encoder: { bitrateKbps: 6000 }, audio: { channels: 7 } })).status, 400);
+    const both = await (await put({ encoder: { bitrateKbps: 6000 }, audio: { sampleRate: 48000 } })).json();
+    assert.deepEqual(both.groups, ['encoder', 'audio']);
+    assert.deepEqual(await read(), before); // nothing changed
+    assert.equal((await (await get(`${w.base}/healthz`)).json()).outputs.landscape, 'live'); // nothing stopped
+    health(obs).set(null);
+  });
+
+  it('PUT: the vertical switch applies while live (no stop needed); its size needs only the vertical stopped', async () => {
+    await sending('live', 'stopped');
+    assert.equal((await put({ vertical: { enabled: false } })).status, 200);
+    assert.equal(obs.fake.state.verticalEnabled, false);
+    assert.equal((await put({ vertical: { enabled: true, width: 1080, height: 1920 } })).status, 200);
+    assert.equal(obs.fake.state.verticalWidth, 1080);
+    health(obs).set(null);
+  });
+
+  it('PUT: bad values are 400 and nothing is applied; only an admin may change; Advanced output is read-only', async () => {
+    await sending('stopped', 'stopped');
+    for (const body of [{ video: { baseWidth: 10, baseHeight: 10 } }, { video: { baseWidth: 1280 } }, { video: { fpsNum: 1000, fpsDen: 1 } },
+      { encoder: { bitrateKbps: 99 } }, { encoder: { preset: 'placebo' } }, { encoder: { id: 'nvenc' } }, { audio: { sampleRate: 22050 } },
+      { audio: { channels: 7 } }, { vertical: { enabled: 'yes' } }, { vertical: { width: 720 } }]) {
+      assert.equal((await put(body)).status, 400, JSON.stringify(body));
+    }
+    const before = await read();
+    assert.equal((await put({ encoder: { bitrateKbps: 4000 }, audio: { channels: 7 } })).status, 400); // checked before any is applied
+    assert.equal((await read()).encoder.bitrateKbps, before.encoder.bitrateKbps);
+    assert.equal((await put({ encoder: { bitrateKbps: 4000 } }, { role: 'operator', owner: false })).status, 403);
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Advanced';
+    const r = await put({ encoder: { bitrateKbps: 4000 } });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /Advanced output/);
+    assert.equal((await read()).encoder.mode, 'advanced');
+    // a bad value in a later group is still 400: the Advanced-mode 409 waits until every value is checked
+    const later = await put({ encoder: { bitrateKbps: 4000 }, audio: { channels: 7 } });
+    assert.equal(later.status, 400);
+    assert.equal((await later.json()).group, 'audio');
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+});
+
+// Relay Max's Recordings page (hub RELAY-MAX.md item V): list, download with ranges, delete, by name only
+describe('the seam: /api/recordings', () => {
+  let obs;
+  let w;
+  let rec;
+  const old = new Date(Date.now() - 3600_000);
+  // a minimal Matroska file: EBML header, Segment, Info { TimecodeScale 1 ms, Duration 12345 ms }
+  const mkv = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x15, 0x49, 0xa9, 0x66, 0x92, 0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x44, 0x89, 0x88,
+    ...(() => { const b = Buffer.alloc(8); b.writeDoubleBE(12345); return b; })(), ...Buffer.alloc(200, 7)]);
+  // an MP4 with moov at the end (as OBS writes it on stop): ftyp, mdat, moov { mvhd timescale 1000, duration 4500 }
+  const mp4 = (() => {
+    const ftyp = Buffer.alloc(16); ftyp.writeUInt32BE(16); ftyp.write('ftypisom', 4, 'latin1');
+    const mdat = Buffer.alloc(8 + 1000, 1); mdat.writeUInt32BE(1008); mdat.write('mdat', 4, 'latin1');
+    const mvhd = Buffer.alloc(108); mvhd.writeUInt32BE(108); mvhd.write('mvhd', 4, 'latin1'); mvhd.writeUInt32BE(1000, 20); mvhd.writeUInt32BE(4500, 24);
+    const moov = Buffer.concat([Buffer.alloc(8), mvhd]); moov.writeUInt32BE(moov.length); moov.write('moov', 4, 'latin1');
+    return Buffer.concat([ftyp, mdat, moov]);
+  })();
+  before(async () => {
+    const { mkdirSync, symlinkSync, utimesSync } = await import('node:fs');
+    rec = join(dir, 'recordings');
+    mkdirSync(rec);
+    writeFileSync(join(rec, '2026-12-18 01-00-00.mkv'), mkv);
+    writeFileSync(join(rec, 'show.mp4'), mp4);
+    writeFileSync(join(rec, 'notes.txt'), 'not a recording');
+    writeFileSync(join(dir, 'outside.mkv'), mkv);
+    symlinkSync(join(dir, 'outside.mkv'), join(rec, 'link.mkv'));
+    symlinkSync(secretFile, join(rec, 'key.mkv'));
+    for (const f of ['2026-12-18 01-00-00.mkv', 'show.mp4', 'notes.txt']) utimesSync(join(rec, f), old, old);
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile, CTD_OBS_RECORDINGS_DIR: rec,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const sig = (method, p, extra) => signed(method, `/obs${p}`, extra);
+  const req = (method, p, headers = {}, extra = {}) => fetch(`${w.base}/obs${p}`, { method, headers: { ...sig(method, p, extra), ...headers } });
+  const MKV = '/api/recordings/2026-12-18%2001-00-00.mkv';
+
+  it('refuses every call without the signed identity (401)', async () => {
+    assert.equal((await get(`${w.base}/obs/api/recordings`)).status, 401);
+    assert.equal((await get(`${w.base}/obs${MKV}`)).status, 401);
+    assert.equal((await fetch(`${w.base}/obs${MKV}`, { method: 'DELETE' })).status, 401);
+    // a GET's header can't delete
+    assert.equal((await fetch(`${w.base}/obs${MKV}`, { method: 'DELETE', headers: sig('GET', MKV) })).status, 401);
+  });
+
+  it('lists recordings by name, size, duration and created; never a path, a link or another file', async () => {
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.deepEqual(b.recordings.map((r) => r.name).sort(), ['2026-12-18 01-00-00.mkv', 'show.mp4']);
+    const m = b.recordings.find((r) => r.name.endsWith('.mkv'));
+    assert.equal(m.size, mkv.length);
+    assert.equal(m.duration, 12.35); // 12345 ms (rounded to 1/100 s)
+    assert.equal(b.recordings.find((r) => r.name === 'show.mp4').duration, 4.5);
+    assert.ok(!Number.isNaN(Date.parse(m.created)) && m.recording === false);
+    assert.deepEqual(Object.keys(m).sort(), ['created', 'duration', 'name', 'recording', 'size']);
+    assert.ok(!JSON.stringify(b).includes(rec), 'no folder in the answer');
+    assert.equal(typeof b.freeBytes, 'number');
+  });
+
+  it('downloads a recording whole, and in ranges (206) so big files resume', async () => {
+    let r = await req('GET', MKV);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('accept-ranges'), 'bytes');
+    assert.equal(r.headers.get('content-type'), 'video/x-matroska');
+    assert.match(r.headers.get('content-disposition'), /^attachment; filename\*=UTF-8''2026-12-18%2001-00-00\.mkv$/);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv));
+    r = await req('GET', MKV, { range: 'bytes=5-16' });
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get('content-range'), `bytes 5-16/${mkv.length}`);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(5, 17)));
+    r = await req('GET', MKV, { range: 'bytes=200-' });
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(200)));
+    r = await req('GET', MKV, { range: 'bytes=-10' });
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(mkv.subarray(mkv.length - 10)));
+    assert.equal((await req('GET', MKV, { range: `bytes=${mkv.length}-` })).status, 416);
+  });
+
+  it('refuses traversal names, paths, links out of the folder and files that are not recordings', async () => {
+    for (const p of ['/api/recordings/..%2Fidentity.key', '/api/recordings/%2e%2e', '/api/recordings/..',
+      '/api/recordings/link.mkv', '/api/recordings/key.mkv', '/api/recordings/notes.txt', '/api/recordings/nope.mkv',
+      '/api/recordings/%2e%2e%2fwrong.password', '/api/recordings/sub%5c..%5cx.mkv']) {
+      const r = await req('GET', p);
+      // 401: fetch itself resolves %2e%2e before sending, so the signed path no longer matches; refused all the same
+      assert.ok([400, 401, 404].includes(r.status), `${p}: ${r.status}`);
+      const body = await r.text();
+      assert.ok(!body.includes(secret.toString('hex')) && !body.includes('test-pass'), p);
+    }
+    assert.equal((await req('DELETE', '/api/recordings/link.mkv')).status, 404);
+    assert.ok((await import('node:fs')).existsSync(join(dir, 'outside.mkv')), 'the file a link points at is untouched');
+  });
+
+  it('a recording still being recorded is marked, and its download and delete are refused (409)', async () => {
+    writeFileSync(join(rec, 'live now.mkv'), mkv); // just written: still being written
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.equal(b.recordings.find((r) => r.name === 'live now.mkv').recording, true);
+    assert.equal(b.recordings.find((r) => r.name === 'show.mp4').recording, false);
+    let r = await req('GET', '/api/recordings/live%20now.mkv');
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).recording, true);
+    assert.equal((await req('DELETE', '/api/recordings/live%20now.mkv')).status, 409);
+    // and while OBS records, the newest file is the one being written, however old its time
+    const { utimesSync } = await import('node:fs');
+    const aMinuteAgo = new Date(Date.now() - 60_000); // newer than the others, but not "just written"
+    utimesSync(join(rec, 'live now.mkv'), aMinuteAgo, aMinuteAgo);
+    assert.equal((await req('GET', '/api/recordings/live%20now.mkv')).status, 200); // not recording: fine
+    obs.fake.state.recording = true;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === true);
+    r = await req('GET', '/api/recordings/live%20now.mkv');
+    assert.equal(r.status, 409);
+    obs.fake.state.recording = false;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === false);
+    assert.equal((await req('GET', '/api/recordings/live%20now.mkv')).status, 200);
+  });
+
+  it('deletes: admins only; the file is gone from the folder and the list', async () => {
+    assert.equal((await req('DELETE', '/api/recordings/show.mp4', {}, { role: 'operator', owner: false })).status, 403);
+    assert.equal((await req('DELETE', '/api/recordings/show.mp4')).status, 200);
+    assert.ok(!(await import('node:fs')).existsSync(join(rec, 'show.mp4')));
+    const b = await (await req('GET', '/api/recordings')).json();
+    assert.ok(!b.recordings.some((r) => r.name === 'show.mp4'));
+    assert.equal((await req('GET', '/api/recordings/show.mp4')).status, 404);
+  });
+});
+
+describe('the seam: /api/video recording group', () => {
+  let obs;
+  let w;
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const put = (body) => fetch(`${w.base}/obs/api/video`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', ...signed('PUT', '/obs/api/video') }, body: JSON.stringify(body),
+  });
+  const read = async () => (await get(`${w.base}/obs/api/video`, signed('GET', '/obs/api/video'))).json();
+  const recordingNow = async (on) => {
+    obs.fake.state.recording = on;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === on);
+  };
+
+  it('format and quality apply while not recording, even while streaming', async () => {
+    obs.fake.plugins['supervised-health'].set({ landscape: 'live', vertical: 'live' });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).outputs.landscape === 'live');
+    const r = await put({ recording: { format: 'hybrid_mp4', quality: 'HQ' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).groups, ['recording']);
+    const rec = (await read()).recording;
+    assert.equal(rec.format, 'hybrid_mp4');
+    assert.equal(rec.quality, 'HQ');
+    obs.fake.plugins['supervised-health'].set(null);
+  });
+
+  it('while recording: 409 in words, nothing changes; a video reset is refused too', async () => {
+    await recordingNow(true);
+    assert.equal((await read()).sending.recording, true);
+    let r = await put({ recording: { format: 'mkv' } });
+    assert.equal(r.status, 409);
+    let b = await r.json();
+    assert.equal(b.group, 'recording');
+    assert.equal(b.error, 'Stop the recording to change its format or quality.');
+    assert.equal((await read()).recording.format, 'hybrid_mp4');
+    r = await put({ video: { fpsNum: 25, fpsDen: 1 } });
+    b = await r.json();
+    assert.equal(r.status, 409);
+    assert.equal(b.group, 'video');
+    assert.equal(b.error, 'Stop the recording to change the picture size or frame rate.'); // a recording, not a show
+    // the encoder too: with "Same as stream" the recording shares it
+    r = await put({ encoder: { bitrateKbps: 3000 } });
+    b = await r.json();
+    assert.equal(r.status, 409);
+    assert.equal(b.group, 'encoder');
+    assert.equal(b.error, 'Stop the recording to change the encoder or bitrate.');
+    await recordingNow(false);
+  });
+
+  it('bad values are 400; Advanced output has no quality to set', async () => {
+    assert.equal((await put({ recording: { format: 'avi' } })).status, 400);
+    assert.equal((await put({ recording: { quality: 'Lossless' } })).status, 400);
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Advanced';
+    const r = await put({ recording: { quality: 'Small' } });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /Advanced output/);
+    assert.equal((await read()).recording.quality, null);
+    assert.deepEqual((await read()).recording.qualities, []);
+    assert.equal((await put({ recording: { format: 'mkv' } })).status, 200); // AdvOut/RecFormat2
+    assert.equal((await put({ recording: { quality: 'Small', format: 'avi' } })).status, 400); // 400 before the 409
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+
+  it('Advanced output with Custom Output (FFmpeg): no format to show or set (it is AdvOut/FFExtension)', async () => {
+    const profile = obs.fake.state.profiles[obs.fake.state.profile];
+    profile['Output/Mode'] = 'Advanced';
+    profile['AdvOut/RecType'] = 'FFmpeg';
+    profile['AdvOut/RecFormat2'] = 'mkv';
+    try {
+      const rec = (await read()).recording;
+      assert.equal(rec.format, null);
+      assert.deepEqual(rec.formats, []);
+      const r = await put({ recording: { format: 'mp4' } });
+      assert.equal(r.status, 409);
+      const b = await r.json();
+      assert.equal(b.group, 'recording');
+      assert.match(b.error, /FFmpeg/);
+      assert.equal(profile['AdvOut/RecFormat2'], 'mkv'); // nothing written
+      assert.equal((await put({ recording: { format: 'avi' } })).status, 400);
+      profile['AdvOut/RecType'] = 'Standard';
+      assert.equal((await read()).recording.format, 'mkv');
+    } finally {
+      delete profile['AdvOut/RecType'];
+      profile['Output/Mode'] = 'Simple';
+    }
+  });
+});
+
+// the page's modules the server imports (redact.js for /api/logs, vertical-canvas.js for /api/video's words) load as
+// ES modules on Node 20 too, which has no syntax detection: server/web/js/package.json gives them "type": "module"
+describe("the page's modules load as ES modules without syntax detection", () => {
+  const flag = '--no-experimental-detect-module';
+  it('redact.js and vertical-canvas.js', { skip: !process.allowedNodeEnvironmentFlags.has(flag) && 'no such flag here' }, () => {
+    const core = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'js', 'core');
+    const code = `Promise.all(${JSON.stringify(['redact.js', 'vertical-canvas.js'].map((f) => pathToFileURL(join(core, f)).href))}`
+      + '.map((u) => import(u))).then(([r]) => { if (typeof r.redact !== "function") process.exit(2); }, (e) => { console.error(e.message); process.exit(1); })';
+    const run = spawnSync(process.execPath, [flag, '--input-type=module', '-e', code], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
   });
 });

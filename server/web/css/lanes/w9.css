@@ -18,3 +18,13 @@
 }
 @keyframes ctd-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ctd-spinner { animation: none; border-top-color: var(--border-strong); } }
+
+/* Relay Max, supervised: Settings › Hotkeys as its own panel (the Settings window with one section): no section list */
+.w4-settings.w4-single .w4-body { grid-template-columns: minmax(0, 1fr); }
+.w4-settings.w4-single .w4-nav,
+.w4-settings.w4-single .w4-back { display: none; }
+.w4-settings.w4-single .w4-detail { display: block; }
+/* the drawer already says "Hotkeys": keep the pane's title for screen readers (it labels the pane), not twice on screen */
+.w4-settings.w4-single .w4-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Relay Max Hotkeys panel: the page's shortcuts list under the note */
+.w4-shortcuts { margin-top: var(--space-4); }

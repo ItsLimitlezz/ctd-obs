@@ -102,6 +102,51 @@ crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healt
 the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
 capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
 
+**The seam (Relay Max).** In supervised mode the web server also answers calls from Relay's own server, never from
+the browser. Each needs loopback and the same signed identity as `/obs/`; outside supervised mode they don't exist
+(404). Relay-Pro `docs/relay-pro/ONE-APP.md` has the contract.
+
+- `GET /healthz`, which also gives `renderTimeMs`, `renderLagged`, `encodeLagged`, `memoryMb` and
+  `record: {active, paused, timecode, lastFile?}`. `lastFile` is the last recording's name, never its folder.
+- `POST <base>/api/record` with `{"action": "start" | "stop" | "pause" | "resume"}`:
+  - 200 `{ok, record}`;
+  - 409 `{error}` when OBS says no;
+  - 503 when CTD OBS isn't running.
+- `GET <base>/api/video` → `{video, encoder, audio, recording, vertical, sending, resetNeeded}`.
+  - `recording` is `{format, quality, formats, qualities}`.
+    - format is OBS's RecFormat2, and quality (Simple output only) is `Stream`, `Small` or `HQ`.
+    - The choices come with labels a person reads (`[{value, label}]`).
+    - It needs only no recording running (`stop-recording`).
+    - With Advanced output's Custom Output (FFmpeg) the file type is OBS's FFExtension, which isn't set here: `format`
+      is null, `formats` is empty, and a format change is a 409.
+  - `stop` (picture, encoder) means nothing sending and no recording running. A recording can share the stream's
+    encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
+    to stop the recording.
+  - `sending.recording` says whether one is.
+  - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
+  - The vertical canvas has its own size and shares that encoder.
+  - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,
+    `restart` (applies after Restart video) or `none`.
+- `PUT <base>/api/video` takes any part of that (admin only). Every value is checked first (400), then:
+  - 409 `{error, group, groups}` names, in words, what needs the show stopped. Nothing is ever stopped to apply a
+    change.
+  - Changing the vertical switch needs no stop.
+  - In Advanced output mode the encoder is read-only (409, also only after every value is checked).
+- **Recordings** (Relay Max's Recordings page): the files in `CTD_OBS_RECORDINGS_DIR`, by name only, never a path.
+  - `GET <base>/api/recordings` → `{recordings: [{name, size, duration, created, recording}], freeBytes, totalBytes}`.
+    - Only regular files with a recording's extension are listed; links and other files are left out.
+    - `duration` is read from the file (Matroska, MP4), or null.
+    - `recording: true` marks the file still being written: the newest one while OBS records, or one written in
+      the last 5 s.
+  - `GET <base>/api/recordings/<name>`: the file, with single byte ranges (206/416), so downloads resume.
+  - `DELETE <base>/api/recordings/<name>`: admin only.
+  - A name is accepted only if the folder lists it right now, and its real path must stay inside the folder.
+    Anything else is 404.
+  - A file still being recorded can't be downloaded or deleted (409).
+- `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
+  time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
+  it answers 503 rather than sending anything unmasked.
+
 **GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
 VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
 logs the render node it found. Compositing stays on Mesa llvmpipe in this version: Xvfb has no DRI3, so EGL on its

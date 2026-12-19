@@ -7,6 +7,7 @@ import * as ui from '../ui/index.js';
 import { t } from '../core/i18n.js';
 import { panelContext } from './context.js';
 import { setupDockGrid } from './layout.js';
+import { words } from '../core/words.js';
 
 const { h } = ui;
 const $ = (id) => document.getElementById(id);
@@ -83,6 +84,11 @@ export function mountShell({ panels, obs, store }) {
   for (const k of ['supervised', 'connection', 'signedIn']) store.on(k, syncWhen);
   rail.append(h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'rail-item', 'data-tip': t('Keyboard shortcuts (?)'),
     'aria-label': t('Keyboard shortcuts'), onclick: showHelp }, ui.icon('help'), h('span', { class: 'rail-label' }, t('Help'))));
+  // supervised (Relay Max): our bar and its keyboard button are gone, and a phone has no rail, so the help is in More too
+  const moreHelp = h('button', { type: 'button', class: 'more-item', id: 'more-help', hidden: true, onclick: showHelp },
+    ui.icon('keyboard'), h('span', {}, t('Keyboard shortcuts')), h('span', { class: 'spacer' }), ui.icon('chevron-right', { size: 16 }));
+  more.append(moreHelp);
+  store.on('supervised', (sup) => (moreHelp.hidden = !sup));
 
   // phone tab bar
   const tabbar = $('tabbar');
@@ -134,17 +140,10 @@ export function mountShell({ panels, obs, store }) {
   }
 
   function showHelp() {
-    const groups = new Map();
-    for (const s of ui.shortcuts.all()) {
-      const g = s.group || t('General');
-      if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(s);
-    }
     const body = h('div', { class: 'stack' },
-      ...[...groups].map(([g, list]) => h('section', {}, h('h3', { class: 'section-title' }, g),
-        h('dl', { class: 'shortcuts' }, ...list.filter((s) => !s.hidden).flatMap((s) => [h('dt', {}, h('kbd', {}, s.display || s.key)), h('dd', {}, s.label)])))),
+      ...ui.shortcuts.list(t),
       h('p', { class: 'dim note' }, t('Nothing that can cut the show — switching Program, stopping the stream or recording — has a single-key shortcut.')),
-      h('p', { class: 'dim note' }, t('CTD OBS is free software under the GNU GPL (version 2 or later), based on OBS Studio.'), ' ',
+      h('p', { class: 'dim note' }, words.licence(), ' ',
         h('a', { href: 'https://github.com/ItsLimitlezz/ctd-obs', target: '_blank', rel: 'noopener noreferrer', class: 'link' }, t('Licences and source'))));
     ui.modal({ title: t('Keyboard shortcuts'), body, size: 'md' }).el.id = 'shortcuts-dialog';
   }
