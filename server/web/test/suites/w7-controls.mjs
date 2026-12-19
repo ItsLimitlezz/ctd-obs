@@ -301,6 +301,27 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   fake.state.log.push('12:00:10.000: new line 2');
   await sleep(2600);
   check((await page.$$(`${L} .w7-logline`)).length === 7, 'logs: follow off stops adding');
+  // the plugin has no offsets: following re-reads the end; a repeated line isn't taken for the last one shown
+  await page.click(`${L} [data-act=follow]`); // on again
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 8, 6000), 'logs: follow on again picks up what it missed');
+  fake.state.log.push('12:00:10.000: new line 2');
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 9, 6000) &&
+    (await page.$$eval(`${L} .w7-logline`, (e) => e[e.length - 1].textContent)).includes('new line 2'), 'logs: a repeated line is added, not dropped');
+  // a new log file (OBS restarted) starts the view again
+  const oldLog = fake.state.log;
+  fake.state.logFile = '2026-12-19 13-00-00.txt';
+  fake.state.log = ['13:00:00.000: started again', '13:00:01.000: second'];
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 2, 6000), 'logs: a new log file starts the view again');
+  // no log file: said in words, and found again once there is one
+  fake.state.logMissing = true;
+  check(await until(async () => (await page.textContent(`${L} [data-role=unavailable]`)).includes('No log to show yet (no log file)') &&
+    await page.isVisible(`${L} [data-role=unavailable]`), 6000), 'logs: no log file is said in words');
+  fake.state.logMissing = false;
+  check(await until(async () => await page.isHidden(`${L} [data-role=unavailable]`) && (await page.$$(`${L} .w7-logline`)).length === 2, 6000),
+    'logs: and the log comes back once there is one');
+  fake.state.log = oldLog;
+  fake.state.logFile = undefined; // back to the first file: the view starts again from it
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 9, 6000), 'logs: back to the first log file');
   await page.click(`${L} [data-act=copy]`);
   check(await until(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('Failed to open the capture device')), 'logs: copy');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
