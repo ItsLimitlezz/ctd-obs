@@ -18,6 +18,11 @@
 //   GET  <base>/api/video    Settings › Video: {video, encoder, audio, vertical, sending, resetNeeded} (see video())
 //   PUT  <base>/api/video    any part of it (admin only); 409 {error, group} when that part can't change now, in
 //                            words for the person; nothing is ever stopped to apply it
+//   GET  <base>/api/recordings        {recordings: [{name, size, duration, created, recording}], freeBytes,
+//                            totalBytes}: the recordings folder (CTD_OBS_RECORDINGS_DIR), by name only, never a path
+//   GET  <base>/api/recordings/<name> the file, with single byte ranges (206) so big downloads resume; 409 while
+//                            it is still being recorded
+//   DELETE <base>/api/recordings/<name>  admin only; 409 while it is still being recorded
 //   GET  <base>/api/logs?tail=N   CTD OBS's current log (the last N lines, 1–5000, default 500), text/plain, one line
 //                            each with its time, masked with the Logs panel's rules (web/js/core/redact.js)
 // <base> is CTD_OBS_WEB_BASE_PATH (/obs). Paths without it are accepted too, in case the proxy strips the prefix.
@@ -26,14 +31,15 @@
 // (4455), CTD_OBS_WS_PASSWORD_FILE, CTD_OBS_IDENTITY_FILE (turns the identity check on; required when
 // CTD_OBS_SUPERVISED=1), CTD_OBS_WEB_ROOT (../web next to this file).
 
-import { readFile, stat } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFile, stat, unlink } from 'node:fs/promises';
+import { createReadStream, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createIdentityChecker, isLoopback } from './identity.mjs';
 import { createObsLink, obsAuth } from './obs-link.mjs';
+import * as recordings from './recordings.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -66,6 +72,7 @@ export function createWebServer(opts = {}) {
   const wsUrl = `ws://127.0.0.1:${Number(env.CTD_OBS_WS_PORT) || 4455}`;
   const passwordFile = env.CTD_OBS_WS_PASSWORD_FILE || '';
   const identityFile = env.CTD_OBS_IDENTITY_FILE || '';
+  const recordingsDir = env.CTD_OBS_RECORDINGS_DIR ? resolve(env.CTD_OBS_RECORDINGS_DIR) : '';
   const logf = opts.log || log;
   if (supervised && !identityFile) throw new Error('CTD_OBS_SUPERVISED=1 needs CTD_OBS_IDENTITY_FILE');
   if (supervised && !passwordFile) throw new Error('CTD_OBS_SUPERVISED=1 needs CTD_OBS_WS_PASSWORD_FILE');
@@ -340,6 +347,54 @@ export function createWebServer(opts = {}) {
       if (applied.length) logf('info', `video settings changed: ${applied.join(', ')}`);
       await obsLink.refresh();
       return json(res, 200, { applied: true, groups: applied, restartNeeded: applied.includes('audio'), video: await video().catch(() => null) });
+    }
+
+    if (path === '/api/recordings' || path.startsWith('/api/recordings/')) {
+      if (!recordingsDir) return json(res, 503, { error: 'No recordings folder is set.' });
+      const recordingNow = !!(obsLink && obsLink.connected() && (obsLink.health().record || {}).active);
+      if (path === '/api/recordings') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD' });
+        return json(res, 200, await recordings.list(recordingsDir, { recordingNow }));
+      }
+      let name;
+      try {
+        name = decodeURIComponent(path.slice('/api/recordings/'.length));
+      } catch {
+        return json(res, 400, { error: 'Not a recording.' });
+      }
+      const found = await recordings.resolve(recordingsDir, name);
+      if (!found) return json(res, 404, { error: 'No such recording.' });
+      if (await recordings.isBusy(recordingsDir, name, recordingNow))
+        return json(res, 409, { error: 'This recording is still being recorded. Stop it first.', recording: true });
+      if (req.method === 'DELETE') {
+        if (!req.identity || req.identity.role !== 'admin') return json(res, 403, { error: 'Only an admin can delete recordings.' });
+        try {
+          await unlink(found.file);
+        } catch (err) {
+          return json(res, 409, { error: `Not deleted (${err.code || 'error'}).` });
+        }
+        logf('info', `recording deleted (${name.length} characters, by ${req.identity.role})`);
+        return json(res, 200, { deleted: true });
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD, DELETE' });
+      const size = found.st.size;
+      const r = recordings.range(req.headers.range, size);
+      if (r === 'bad') return send(res, 416, '', undefined, { 'content-range': `bytes */${size}` });
+      const start = r ? r.start : 0;
+      const end = r ? r.end : size - 1;
+      const headers = {
+        'content-type': recordings.TYPES[extname(name).toLowerCase()] || 'application/octet-stream',
+        'content-length': String(size === 0 ? 0 : end - start + 1),
+        'accept-ranges': 'bytes',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+        ...(r ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
+      };
+      res.writeHead(r ? 206 : 200, { ...SECURITY_HEADERS, ...headers });
+      if (req.method === 'HEAD' || size === 0) return res.end();
+      const stream = createReadStream(found.file, { start, end });
+      stream.on('error', () => res.destroy());
+      res.on('close', () => stream.destroy());
+      return stream.pipe(res);
     }
 
     if (path === '/api/logs') {

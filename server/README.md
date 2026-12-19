@@ -122,6 +122,17 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     change.
   - Changing the vertical switch needs no stop.
   - In Advanced output mode the encoder is read-only.
+- **Recordings** (Relay Max's Recordings page): the files in `CTD_OBS_RECORDINGS_DIR`, by name only, never a path.
+  - `GET <base>/api/recordings` → `{recordings: [{name, size, duration, created, recording}], freeBytes, totalBytes}`.
+    - Only regular files with a recording's extension are listed; links and other files are left out.
+    - `duration` is read from the file (Matroska, MP4), or null.
+    - `recording: true` marks the file still being written: the newest one while OBS records, or one written in
+      the last 5 s.
+  - `GET <base>/api/recordings/<name>`: the file, with single byte ranges (206/416), so downloads resume.
+  - `DELETE <base>/api/recordings/<name>`: admin only.
+  - A name is accepted only if the folder lists it right now, and its real path must stay inside the folder.
+    Anything else is 404.
+  - A file still being recorded can't be downloaded or deleted (409).
 - `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
   time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
   it answers 503 rather than sending anything unmasked.
