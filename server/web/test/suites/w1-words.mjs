@@ -16,7 +16,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const json = (res, body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
 // the page's files, plus what Relay Pro answers in supervised mode (config.json, its shell and live status)
-function serve(fake, supervised) {
+function serve(fake, supervised, ws = { refuse: false }) {
   const server = createServer(async (req, res) => {
     let p = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
     if (supervised && p === '/config.json') return json(res, { supervised: true });
@@ -41,7 +41,7 @@ function serve(fake, supervised) {
     }
     return res.writeHead(200, { 'content-type': TYPES[extname(p)] || 'application/octet-stream' }).end(body);
   });
-  server.on('upgrade', (req, socket, head) => (req.url === '/ws' ? fake.handleUpgrade(req, socket, head) : socket.destroy()));
+  server.on('upgrade', (req, socket, head) => (req.url === '/ws' && !ws.refuse ? fake.handleUpgrade(req, socket, head) : socket.destroy()));
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server)));
 }
 
@@ -114,7 +114,8 @@ export default async function ({ browser, check, until }) {
   for (const mode of ['supervised', 'standalone']) {
     const supervised = mode === 'supervised';
     const fake = createFakeObs({ password: 'test-pass', auth: !supervised });
-    const server = await serve(fake, supervised);
+    const ws = { refuse: false }; // true: the engine isn't answering yet (the WebSocket is refused)
+    const server = await serve(fake, supervised, ws);
     const base = `http://127.0.0.1:${server.address().port}/`;
     try {
       for (const [width, height, extra] of [[1440, 900, {}], [390, 844, { isMobile: true, hasTouch: true }]]) {
@@ -123,7 +124,20 @@ export default async function ({ browser, check, until }) {
         const errors = [];
         p.on('pageerror', (e) => errors.push(e.message));
         try {
-          await p.goto(base);
+          if (supervised) {
+            // video still starting: the sign-in screen stays up while the page retries, and says so without "CTD OBS"
+            ws.refuse = true;
+            await p.goto(base);
+            await until(() => p.isVisible('#signin h1'), 5000);
+            await p.waitForTimeout(400);
+            const waiting = await p.evaluate(collect);
+            check(waiting.length === 0, `${tag}: no "CTD OBS" while video is starting${waiting.length ? ` — ${waiting.join(' | ')}` : ''}`);
+            check((await p.textContent('#signin h1')).trim() === 'Waiting for video…', `${tag}: the waiting screen says "Waiting for video…"`);
+            check(!(await p.isVisible('#password')) && !(await p.isVisible('#signin-btn')), `${tag}: no password form while waiting`);
+            ws.refuse = false; // the page signs in on its next try
+          } else {
+            await p.goto(base);
+          }
           if (!supervised) {
             await p.fill('#password', 'test-pass');
             await p.click('#signin-btn');
@@ -147,6 +161,7 @@ export default async function ({ browser, check, until }) {
             check(r.heading === 'CTD OBS', `${tag}: standalone keeps the heading "CTD OBS"`);
             check(/Connection to CTD OBS lost/.test(r.banner), `${tag}: standalone keeps "Connection to CTD OBS lost"`);
             check(/CTD OBS is free software/.test(r.help), `${tag}: standalone keeps "CTD OBS is free software"`);
+            check((await p.textContent('#signin h1')).trim() === 'Sign in to CTD OBS', `${tag}: standalone keeps "Sign in to CTD OBS"`);
           }
           check(errors.length === 0, `${tag}: no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
         } finally {

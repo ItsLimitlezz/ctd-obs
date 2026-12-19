@@ -26,6 +26,8 @@ export const page = () => (supervised ? said.switcher : APP_WEB);
 export const words = {
   title: () => page(),
   heading: () => (supervised ? said.switcher : APP),
+  // the sign-in screen: supervised mode has no password (Relay signs people in), so it only waits for the engine
+  signinHeading: () => (supervised ? t('Waiting for {video}…', { video: said.video }) : t('Sign in to {app}', { app: APP })),
   notAnswering: (message) => (supervised
     ? t('{Video} is starting ({message}): trying again…', { Video: engine({ start: true }), message })
     : t("{app} isn't answering yet ({message}): trying again…", { app: APP, message })),
@@ -48,11 +50,18 @@ export const words = {
     : t('{app} is free software under the GNU GPL (version 2 or later), based on OBS Studio.', { app: APP })),
 };
 
-// the page's own static text (index.html) follows the mode: the title, the screen-reader heading, the banner
+// the page's own static text (index.html) follows the mode: the title, the screen-reader heading, the banner, and
+// the sign-in screen and its footer (seen in supervised mode while the engine isn't answering yet: no "CTD OBS", no
+// password form)
 function applyPageWords() {
   document.title = words.title();
   const heading = document.querySelector('#app h1.sr-only');
   if (heading) heading.textContent = words.heading();
+  const signin = document.querySelector('#signin h1');
+  if (signin) signin.textContent = words.signinHeading();
+  for (const e of document.querySelectorAll('#signin-form .dim, #signin-form .field, #signin-btn')) e.hidden = supervised;
+  const licence = document.getElementById('foot-licence'); // the footer under it
+  if (licence) licence.textContent = words.licence();
   const banner = document.getElementById('conn-banner');
   if (banner) banner.textContent = words.connectionBanner();
 }

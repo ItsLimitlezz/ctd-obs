@@ -117,6 +117,8 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     - format is OBS's RecFormat2, and quality (Simple output only) is `Stream`, `Small` or `HQ`.
     - The choices come with labels a person reads (`[{value, label}]`).
     - It needs only no recording running (`stop-recording`).
+    - With Advanced output's Custom Output (FFmpeg) the file type is OBS's FFExtension, which isn't set here: `format`
+      is null, `formats` is empty, and a format change is a 409.
   - `stop` (picture, encoder) means nothing sending and no recording running. A recording can share the stream's
     encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
     to stop the recording.
@@ -129,7 +131,7 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
   - 409 `{error, group, groups}` names, in words, what needs the show stopped. Nothing is ever stopped to apply a
     change.
   - Changing the vertical switch needs no stop.
-  - In Advanced output mode the encoder is read-only.
+  - In Advanced output mode the encoder is read-only (409, also only after every value is checked).
 - **Recordings** (Relay Max's Recordings page): the files in `CTD_OBS_RECORDINGS_DIR`, by name only, never a path.
   - `GET <base>/api/recordings` → `{recordings: [{name, size, duration, created, recording}], freeBytes, totalBytes}`.
     - Only regular files with a recording's extension are listed; links and other files are left out.
