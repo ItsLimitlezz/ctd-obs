@@ -2,12 +2,14 @@
 //   cd server/web-server && npm ci && (cd ../web/test && npm ci) && npm test
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { createFakeObs } from '../../web/test/fake-obs.mjs';
 import { createIdentityChecker, isLoopback, signIdentity } from '../identity.mjs';
@@ -588,8 +590,14 @@ describe('the seam: /api/video', () => {
     assert.deepEqual(v.encoder, { mode: 'simple', id: 'x264', bitrateKbps: 2500, preset: 'veryfast', keyframeSec: 2 });
     assert.deepEqual(v.audio, { sampleRate: 48000, channels: 2 });
     assert.deepEqual(v.vertical, { enabled: true, warning: '', width: 1080, height: 1920 });
-    assert.deepEqual(v.sending, { landscape: false, vertical: false });
-    assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none' });
+    assert.equal(v.recording.format, 'mkv');
+    assert.equal(v.recording.quality, 'Stream');
+    assert.deepEqual(v.recording.formats.map((o) => o.value), ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts']);
+    assert.equal(v.recording.formats[0].label, 'Matroska (.mkv)');
+    assert.deepEqual(v.recording.qualities.map((o) => o.value), ['Stream', 'Small', 'HQ']);
+    assert.deepEqual(v.sending, { landscape: false, vertical: false, recording: false });
+    assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
+      recording: 'stop-recording' });
   });
 
   it('GET: the no-GPU warning (the page\'s own words) only on software rendering', async () => {
@@ -665,6 +673,10 @@ describe('the seam: /api/video', () => {
     assert.equal(r.status, 409);
     assert.match((await r.json()).error, /Advanced output/);
     assert.equal((await read()).encoder.mode, 'advanced');
+    // a bad value in a later group is still 400: the Advanced-mode 409 waits until every value is checked
+    const later = await put({ encoder: { bitrateKbps: 4000 }, audio: { channels: 7 } });
+    assert.equal(later.status, 400);
+    assert.equal((await later.json()).group, 'audio');
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
   });
 });
@@ -797,5 +809,117 @@ describe('the seam: /api/recordings', () => {
     const b = await (await req('GET', '/api/recordings')).json();
     assert.ok(!b.recordings.some((r) => r.name === 'show.mp4'));
     assert.equal((await req('GET', '/api/recordings/show.mp4')).status, 404);
+  });
+});
+
+describe('the seam: /api/video recording group', () => {
+  let obs;
+  let w;
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const put = (body) => fetch(`${w.base}/obs/api/video`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', ...signed('PUT', '/obs/api/video') }, body: JSON.stringify(body),
+  });
+  const read = async () => (await get(`${w.base}/obs/api/video`, signed('GET', '/obs/api/video'))).json();
+  const recordingNow = async (on) => {
+    obs.fake.state.recording = on;
+    await until(async () => ((await (await get(`${w.base}/healthz`)).json()).record || {}).active === on);
+  };
+
+  it('format and quality apply while not recording, even while streaming', async () => {
+    obs.fake.plugins['supervised-health'].set({ landscape: 'live', vertical: 'live' });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).outputs.landscape === 'live');
+    const r = await put({ recording: { format: 'hybrid_mp4', quality: 'HQ' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).groups, ['recording']);
+    const rec = (await read()).recording;
+    assert.equal(rec.format, 'hybrid_mp4');
+    assert.equal(rec.quality, 'HQ');
+    obs.fake.plugins['supervised-health'].set(null);
+  });
+
+  it('while recording: 409 in words, nothing changes; a video reset is refused too', async () => {
+    await recordingNow(true);
+    assert.equal((await read()).sending.recording, true);
+    let r = await put({ recording: { format: 'mkv' } });
+    assert.equal(r.status, 409);
+    let b = await r.json();
+    assert.equal(b.group, 'recording');
+    assert.equal(b.error, 'Stop the recording to change its format or quality.');
+    assert.equal((await read()).recording.format, 'hybrid_mp4');
+    r = await put({ video: { fpsNum: 25, fpsDen: 1 } });
+    b = await r.json();
+    assert.equal(r.status, 409);
+    assert.equal(b.group, 'video');
+    assert.equal(b.error, 'Stop the recording to change the picture size or frame rate.'); // a recording, not a show
+    // the encoder too: with "Same as stream" the recording shares it
+    r = await put({ encoder: { bitrateKbps: 3000 } });
+    b = await r.json();
+    assert.equal(r.status, 409);
+    assert.equal(b.group, 'encoder');
+    assert.equal(b.error, 'Stop the recording to change the encoder or bitrate.');
+    await recordingNow(false);
+  });
+
+  it('bad values are 400; Advanced output has no quality to set', async () => {
+    assert.equal((await put({ recording: { format: 'avi' } })).status, 400);
+    assert.equal((await put({ recording: { quality: 'Lossless' } })).status, 400);
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Advanced';
+    const r = await put({ recording: { quality: 'Small' } });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /Advanced output/);
+    assert.equal((await read()).recording.quality, null);
+    assert.deepEqual((await read()).recording.qualities, []);
+    assert.equal((await put({ recording: { format: 'mkv' } })).status, 200); // AdvOut/RecFormat2
+    assert.equal((await put({ recording: { quality: 'Small', format: 'avi' } })).status, 400); // 400 before the 409
+    obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+
+  it('Advanced output with Custom Output (FFmpeg): no format to show or set (it is AdvOut/FFExtension)', async () => {
+    const profile = obs.fake.state.profiles[obs.fake.state.profile];
+    profile['Output/Mode'] = 'Advanced';
+    profile['AdvOut/RecType'] = 'FFmpeg';
+    profile['AdvOut/RecFormat2'] = 'mkv';
+    try {
+      const rec = (await read()).recording;
+      assert.equal(rec.format, null);
+      assert.deepEqual(rec.formats, []);
+      const r = await put({ recording: { format: 'mp4' } });
+      assert.equal(r.status, 409);
+      const b = await r.json();
+      assert.equal(b.group, 'recording');
+      assert.match(b.error, /FFmpeg/);
+      assert.equal(profile['AdvOut/RecFormat2'], 'mkv'); // nothing written
+      assert.equal((await put({ recording: { format: 'avi' } })).status, 400);
+      profile['AdvOut/RecType'] = 'Standard';
+      assert.equal((await read()).recording.format, 'mkv');
+    } finally {
+      delete profile['AdvOut/RecType'];
+      profile['Output/Mode'] = 'Simple';
+    }
+  });
+});
+
+// the page's modules the server imports (redact.js for /api/logs, vertical-canvas.js for /api/video's words) load as
+// ES modules on Node 20 too, which has no syntax detection: server/web/js/package.json gives them "type": "module"
+describe("the page's modules load as ES modules without syntax detection", () => {
+  const flag = '--no-experimental-detect-module';
+  it('redact.js and vertical-canvas.js', { skip: !process.allowedNodeEnvironmentFlags.has(flag) && 'no such flag here' }, () => {
+    const core = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'js', 'core');
+    const code = `Promise.all(${JSON.stringify(['redact.js', 'vertical-canvas.js'].map((f) => pathToFileURL(join(core, f)).href))}`
+      + '.map((u) => import(u))).then(([r]) => { if (typeof r.redact !== "function") process.exit(2); }, (e) => { console.error(e.message); process.exit(1); })';
+    const run = spawnSync(process.execPath, [flag, '--input-type=module', '-e', code], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
   });
 });

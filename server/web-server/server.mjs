@@ -152,15 +152,31 @@ export function createWebServer(opts = {}) {
   // own size (Aitum Vertical's status / set_size) and shares the landscape's encoder ("Use main OBS settings").
   const VERTICAL = 'aitum-vertical-canvas';
   const words = import(pathToFileURL(join(webRoot, 'js', 'core', 'vertical-canvas.js')).href).catch(() => ({}));
-  // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped,
-  // stop-vertical = the vertical stopped, restart = applies after Restart video, none = applies live
-  const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none' };
+  // what each group needs before it can change (Relay warns before Save): stop = both outputs stopped and no recording
+  // running,
+  // stop-vertical = the vertical stopped, stop-recording = no recording running, restart = applies after Restart video,
+  // none = applies live
+  const RESET_NEEDED = { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
+    recording: 'stop-recording' };
   const STOP_WORDS = {
     video: 'Stop the show to change the picture size or frame rate.',
     encoder: 'Stop the show to change the encoder or bitrate.',
     audio: 'Stop the show to change the audio. It applies after Restart video.',
     verticalSize: 'Stop the vertical to change its size.',
+    recording: 'Stop the recording to change its format or quality.',
+    videoWhileRecording: 'Stop the recording to change the picture size or frame rate.',
+    encoderWhileRecording: 'Stop the recording to change the encoder or bitrate.',
   };
+  // what a recording is written as (OBS's RecFormat2) and, in Simple output, its quality (RecQuality: the stream's
+  // own encoding, or a smaller or higher-quality file from a second encoder)
+  // the choices, with the words a person reads (OBS's own names), so Relay shows them without its own list
+  const REC_FORMAT_OPTIONS = [['mkv', 'Matroska (.mkv)'], ['mp4', 'MP4 (.mp4)'], ['mov', 'QuickTime (.mov)'],
+    ['hybrid_mp4', 'Hybrid MP4 (.mp4)'], ['fragmented_mp4', 'Fragmented MP4 (.mp4)'], ['mpegts', 'MPEG-TS (.ts)']];
+  const REC_QUALITY_OPTIONS = [['Stream', 'Same as stream'], ['Small', 'High quality, medium file size'],
+    ['HQ', 'Indistinguishable quality, large file size']];
+  const REC_FORMATS = REC_FORMAT_OPTIONS.map(([v]) => v);
+  const REC_QUALITIES = REC_QUALITY_OPTIONS.map(([v]) => v);
+  const options = (list) => list.map(([value, label]) => ({ value, label }));
   const CHANNELS = { Mono: 1, Stereo: 2, '2.1': 3, '4.0': 4, '4.1': 5, '5.1': 6, '7.1': 8 };
   const CHANNEL_SETUP = Object.fromEntries(Object.entries(CHANNELS).map(([k, v]) => [v, k]));
   const SAMPLE_RATES = [44100, 48000];
@@ -177,7 +193,7 @@ export function createWebServer(opts = {}) {
     call('CallVendorRequest', { vendorName: VERTICAL, requestType, requestData }).then((r) => r.responseData || {});
   const sendingNow = () => {
     const o = obsLink.health().outputs || {};
-    return { landscape: ON_AIR.has(o.landscape), vertical: ON_AIR.has(o.vertical) };
+    return { landscape: ON_AIR.has(o.landscape), vertical: ON_AIR.has(o.vertical), recording: !!(obsLink.health().record || {}).active };
   };
   const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 
@@ -189,6 +205,13 @@ export function createWebServer(opts = {}) {
         preset: (await param('SimpleOutput', 'Preset')) || null, keyframeSec: 2 } // Simple output: keyframes every 2 s
       : { mode, id: (await param('AdvOut', 'Encoder')) || null, bitrateKbps: null, preset: null, keyframeSec: null };
     const setup = (await param('Audio', 'ChannelSetup')) || 'Stereo';
+    const recSection = mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
+    // Advanced output's "Custom Output (FFmpeg)" recording writes AdvOut/FFExtension, not RecFormat2: no format to show
+    // or set here (format null, no choices)
+    const ffmpeg = mode === 'advanced' && String((await param('AdvOut', 'RecType')) || 'Standard') === 'FFmpeg';
+    const recording = { format: ffmpeg ? null : (await param(recSection, 'RecFormat2')) || 'mkv',
+      quality: mode === 'simple' ? (await param('SimpleOutput', 'RecQuality')) || 'Stream' : null,
+      formats: ffmpeg ? [] : options(REC_FORMAT_OPTIONS), qualities: mode === 'simple' ? options(REC_QUALITY_OPTIONS) : [] };
     const vs = await vertical('status').catch(() => ({}));
     const software = obsLink.health().renderer === 'software';
     return {
@@ -199,6 +222,7 @@ export function createWebServer(opts = {}) {
       vertical: vs.success
         ? { enabled: vs.enabled !== false, warning: software ? (await words).SOFTWARE_WARNING || '' : '', width: vs.width ?? null, height: vs.height ?? null }
         : null, // no vertical canvas
+      recording,
       sending: sendingNow(),
       resetNeeded: RESET_NEEDED,
     };
@@ -209,6 +233,8 @@ export function createWebServer(opts = {}) {
     const plan = [];
     const bad = (error, group) => ({ error, group, status: 400 });
     const needStop = []; // groups that can't change while sending: checked after every value is (400 before 409)
+    let conflict = null; // the profile's mode can't take a change: also returned only after every value is checked
+    const refuse = (error, group) => { conflict = conflict || { error, group, status: 409 }; };
     const live = sending.landscape || sending.vertical;
     if (body.video !== undefined) {
       const v = body.video || {};
@@ -230,7 +256,9 @@ export function createWebServer(opts = {}) {
           return bad('fpsNum and fpsDen go together, at most 240 fps', 'video');
       }
       if (Object.keys(d).length) {
+        // OBS refuses a video reset while any output runs; the words say which one to stop
         if (live) needStop.push('video');
+        else if (sending.recording) needStop.push('videoWhileRecording');
         plan.push(['video', () => call('SetVideoSettings', d)]);
       }
     }
@@ -248,8 +276,11 @@ export function createWebServer(opts = {}) {
         steps.push(() => setParam('SimpleOutput', 'Preset', e.preset));
       }
       if (steps.length) {
-        if (current.encoder.mode !== 'simple') return { error: "This profile uses Advanced output; its encoder can't be changed here.", group: 'encoder', status: 409 };
+        if (current.encoder.mode !== 'simple') refuse("This profile uses Advanced output; its encoder can't be changed here.", 'encoder');
+        // a recording can share the stream's encoder ("Same as stream"): a change written while it runs would reach that
+        // encoder when the stream next starts, mid-recording. So a recording holds the encoder too.
         if (live) needStop.push('encoder');
+        else if (sending.recording) needStop.push('encoderWhileRecording');
         plan.push(['encoder', async () => { for (const f of steps) await f(); }]);
       }
     }
@@ -267,6 +298,27 @@ export function createWebServer(opts = {}) {
       if (steps.length) {
         if (live) needStop.push('audio');
         plan.push(['audio', async () => { for (const f of steps) await f(); }]);
+      }
+    }
+    if (body.recording !== undefined) {
+      const r = body.recording || {};
+      const steps = [];
+      const section = current.encoder.mode === 'simple' ? 'SimpleOutput' : 'AdvOut';
+      if (r.format !== undefined) {
+        if (!REC_FORMATS.includes(r.format)) return bad(`format is one of ${REC_FORMATS.join(', ')}`, 'recording');
+        if (!current.recording.formats.length)
+          refuse("This profile records with Custom Output (FFmpeg); its format can't be changed here.", 'recording');
+        steps.push(() => setParam(section, 'RecFormat2', r.format));
+      }
+      if (r.quality !== undefined) {
+        if (!REC_QUALITIES.includes(r.quality)) return bad(`quality is one of ${REC_QUALITIES.join(', ')}`, 'recording');
+        if (current.encoder.mode !== 'simple')
+          refuse("This profile uses Advanced output; its recording quality can't be changed here.", 'recording');
+        steps.push(() => setParam('SimpleOutput', 'RecQuality', r.quality));
+      }
+      if (steps.length) {
+        if (sending.recording) needStop.push('recording'); // streaming doesn't matter: the next recording uses it
+        plan.push(['recording', async () => { for (const f of steps) await f(); }]);
       }
     }
     if (body.vertical !== undefined) {
@@ -291,7 +343,11 @@ export function createWebServer(opts = {}) {
         }]);
       }
     }
-    if (needStop.length) return { error: STOP_WORDS[needStop[0]], group: needStop[0], groups: needStop, status: 409 };
+    if (conflict) return conflict;
+    if (needStop.length) {
+      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder' })[g] || g);
+      return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };
+    }
     return { plan };
   }
 
