@@ -84,6 +84,11 @@ export function mountShell({ panels, obs, store }) {
   for (const k of ['supervised', 'connection', 'signedIn']) store.on(k, syncWhen);
   rail.append(h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'rail-item', 'data-tip': t('Keyboard shortcuts (?)'),
     'aria-label': t('Keyboard shortcuts'), onclick: showHelp }, ui.icon('help'), h('span', { class: 'rail-label' }, t('Help'))));
+  // supervised (Relay Max): our bar and its keyboard button are gone, and a phone has no rail, so the help is in More too
+  const moreHelp = h('button', { type: 'button', class: 'more-item', id: 'more-help', hidden: true, onclick: showHelp },
+    ui.icon('keyboard'), h('span', {}, t('Keyboard shortcuts')), h('span', { class: 'spacer' }), ui.icon('chevron-right', { size: 16 }));
+  more.append(moreHelp);
+  store.on('supervised', (sup) => (moreHelp.hidden = !sup));
 
   // phone tab bar
   const tabbar = $('tabbar');
