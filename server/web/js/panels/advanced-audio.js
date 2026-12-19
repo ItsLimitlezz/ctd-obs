@@ -5,6 +5,7 @@
 import {
   DB_MIN, DB_MAX, fmtDb, parseDb, dbToMul, mulToDb, h, listen, prefs, translator, isNoAudio,
 } from './mixer.js';
+import { words } from '../core/words.js';
 
 const TRACKS = [1, 2, 3, 4, 5, 6];
 const MONITOR = {
@@ -361,7 +362,7 @@ export function mountAudioSettings(el, ctx) {
     const save = async (name, sel, previous) => {
       try {
         await obs.call('SetProfileParameter', { parameterCategory: 'Audio', parameterName: name, parameterValue: sel.value });
-        say(tr('Saved. Audio changes apply the next time CTD OBS starts.'));
+        say(words.audioSaved());
       } catch (err) {
         sel.value = previous();
         say(`${tr('Audio settings')}: ${err.message}`, true);
@@ -391,7 +392,7 @@ export function mountAudioSettings(el, ctx) {
         field(tr('Sample rate'), rateSel),
         field(tr('Channels'), chSel),
         field(tr('Meter decay rate'), decaySel, tr('How fast the mixer meters fall. Stored in this browser only.'))),
-      h('p', { class: 'as-hint' }, tr('Sample rate and channels are saved to the profile and apply the next time CTD OBS starts.')),
+      h('p', { class: 'as-hint' }, words.audioRestartHint()),
       devices, status);
   })();
 
