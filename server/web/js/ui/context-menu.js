@@ -34,9 +34,12 @@ export function openMenu(items, { x, y, back = document.activeElement, label = '
     h('span', {}, it.label)))));
   document.body.append(el);
   open = { el, back };
-  const r = el.getBoundingClientRect();
-  el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
-  el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
+  // offsetWidth/offsetHeight, not getBoundingClientRect: the opening "pop" animation scales the menu (0.97), and its
+  // scaled size placed a tall menu about 3% too low, past the window's bottom
+  const w = el.offsetWidth;
+  const ht = el.offsetHeight;
+  el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - w - 4))}px`;
+  el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - ht - 4))}px`;
   const buttons = [...el.querySelectorAll('.menu-item:not([disabled])')];
   if (buttons[0]) buttons[0].focus();
   el.addEventListener('keydown', (e) => {
