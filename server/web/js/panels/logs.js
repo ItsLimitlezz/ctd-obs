@@ -4,6 +4,7 @@
 // a whole line) or {ok: false, error}. It has no offsets, so following re-reads the end and adds the lines after the last
 // one shown; a new log file (another fileName) starts the view again.
 import { h, ensureCss, owner, redact, toast, savedSetting, saveSetting } from './_w7.js';
+import { newFrom } from '../core/log-overlap.js';
 
 const MAX_LINES = 5000;
 const levelOf = (line) => (/\b(error|fatal|failed|crash)\b/i.test(line) ? 'error' : /\bwarn(ing)?\b/i.test(line) ? 'warn' : '');
@@ -137,14 +138,11 @@ export const panel = {
         draw();
         return;
       }
-      // the new lines are the ones after the last line shown (matched with the two before it, so a repeated line
-      // isn't taken for it); if it isn't in this window any more, show the window afresh
-      const have = s.lines.slice(-3).map((l) => l.text);
-      let at = -1;
-      for (let i = fresh.length - 1; i >= have.length - 1 && at < 0; i--)
-        if (have.every((t, k) => fresh[i - (have.length - 1) + k] === t)) at = i;
-      if (at < 0) s.lines = [];
-      const added = at >= 0 ? raw.slice(at + 1) : raw;
+      // the new lines are the ones after the lines shown (core/log-overlap.js: the earliest place the last 50 shown lines
+      // appear in this window); if they aren't in it any more, show the window afresh
+      const { start, reset } = newFrom(s.lines.map((l) => l.text), fresh);
+      if (reset) s.lines = [];
+      const added = raw.slice(start);
       if (added.length) {
         add(added);
         draw();

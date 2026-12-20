@@ -307,11 +307,22 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   fake.state.log.push('12:00:10.000: new line 2');
   check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 9, 6000) &&
     (await page.$$eval(`${L} .w7-logline`, (e) => e[e.length - 1].textContent)).includes('new line 2'), 'logs: a repeated line is added, not dropped');
+  // new lines that repeat the last three shown are all added (Codex on #132)
+  const logCountBefore = (await page.$$(`${L} .w7-logline`)).length;
+  const logLast3 = fake.state.log.slice(-3);
+  fake.state.log.push(...logLast3);
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === logCountBefore + 3, 6000), 'logs: new lines that repeat the last three shown are all added');
   // a new log file (OBS restarted) starts the view again
   const oldLog = fake.state.log;
   fake.state.logFile = '2026-12-19 13-00-00.txt';
   fake.state.log = ['13:00:00.000: started again', '13:00:01.000: second'];
   check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 2, 6000), 'logs: a new log file starts the view again');
+  // a log that starts empty still shows its first lines (Codex on #132)
+  fake.state.logFile = '2026-12-19 14-00-00.txt';
+  fake.state.log = [];
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 0, 6000), 'logs: an empty new log shows no lines');
+  fake.state.log.push('14:00:00.000: first', '14:00:01.000: second');
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 2, 6000), 'logs: a log that starts empty still shows its first lines');
   // no log file: said in words, and found again once there is one
   fake.state.logMissing = true;
   check(await until(async () => (await page.textContent(`${L} [data-role=unavailable]`)).includes('No log to show yet (no log file)') &&
@@ -321,7 +332,7 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
     'logs: and the log comes back once there is one');
   fake.state.log = oldLog;
   fake.state.logFile = undefined; // back to the first file: the view starts again from it
-  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 9, 6000), 'logs: back to the first log file');
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === oldLog.length, 6000), 'logs: back to the first log file');
   await page.click(`${L} [data-act=copy]`);
   check(await until(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('Failed to open the capture device')), 'logs: copy');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
