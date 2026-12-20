@@ -27,6 +27,13 @@ const BLEND_MODES = [
   ['OBS_BLEND_SCREEN', 'Screen'], ['OBS_BLEND_MULTIPLY', 'Multiply'], ['OBS_BLEND_LIGHTEN', 'Lighten'], ['OBS_BLEND_DARKEN', 'Darken'],
 ];
 const BLEND_METHODS = [['default', 'Default'], ['srgb_off', 'SRGB off']];
+// OBS's colour tags (its "Set Color" menu; OBS shows unnamed swatches, here they get names for screen readers):
+// preset 0 = none, 1 = custom (#rrggbb), 2–9 = the eight presets (drawn with W0's tokens here)
+const COLOR_PRESETS = [[2, 'Red'], [3, 'Orange'], [4, 'Yellow'], [5, 'Green'], [6, 'Cyan'], [7, 'Blue'], [8, 'Purple'], [9, 'Grey']];
+// W5's Get/SetSourceDeinterlace (async video sources only)
+const DEINTERLACE_MODES = [['disable', 'Disable'], ['discard', 'Discard'], ['retro', 'Retro'], ['blend', 'Blend'], ['blend_2x', 'Blend 2x'],
+  ['linear', 'Linear'], ['linear_2x', 'Linear 2x'], ['yadif', 'Yadif'], ['yadif_2x', 'Yadif 2x']];
+const FIELD_ORDERS = [['top', 'Top field first'], ['bottom', 'Bottom field first']];
 const SCALE_FILTERS = [['disable', 'Disable'], ['point', 'Point'], ['bicubic', 'Bicubic'], ['bilinear', 'Bilinear'], ['lanczos', 'Lanczos'], ['area', 'Area']];
 const isScene = (i) => i.sourceType === 'OBS_SOURCE_TYPE_SCENE' && !i.isGroup;
 const isInput = (i) => !i.isGroup && !isScene(i);
@@ -51,13 +58,101 @@ export const panel = {
     const expanded = new Set(); // group names
     let selection = []; // keys of the selected rows
     const mods = { props: null, filters: null, transform: null };
-    const key = (i) => `${i.parent}\u0000${i.sceneItemId}`;
+    // a row's key; W0's list also reads it out as the menu's name ("Camera 1 #2 actions"), so it stays readable
+    const keyOf = (sceneName, id) => `${sceneName} #${id}`;
+    const key = (i) => keyOf(i.parent, i.sceneItemId);
     const options = new Map(); // key -> W5's scene item options (scaleFilter, blendingMethod, …)
     const opt = (i) => options.get(key(i)) || {};
     const setOption = (i, change, what) => ui.attempt(async () => {
       await vendorCall(obs, 'SetSceneItemOptions', { sceneName: i.parent, sceneItemId: i.sceneItemId, ...change });
       options.set(key(i), { ...opt(i), ...change });
+      paint();
     }, what);
+
+    // colour tag: preset 2–9, or a custom colour (OBS's "Custom color…")
+    const tagOf = (i) => opt(i).colorTag || { preset: 0 };
+    async function customColor(i) {
+      const cur = tagOf(i);
+      const input = h('input', { type: 'color', class: 'w1-color', 'aria-label': t('Colour') });
+      // start from the tag's colour, else the brand cyan (read from the token, so no colour is written down here)
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      input.value = cur.preset === 1 && /^#[0-9a-f]{6}$/i.test(cur.color || '') ? cur.color : (/^#[0-9a-f]{6}$/i.test(accent) ? accent : input.value);
+      let go = false;
+      const m = ui.modal({
+        title: t('Custom Color for “{name}”', { name: i.sourceName }),
+        body: h('div', { class: 'w1-form' }, ui.field({ label: t('Colour'), control: input })),
+        actions: [ui.button({ label: t('Cancel'), onclick: () => m.close(false) }),
+          ui.button({ label: t('Set colour'), variant: 'primary', attrs: { 'data-save': '' }, onclick: () => { go = true; m.close(true); } })],
+        size: 'sm',
+        onclose: () => go && setOption(i, { colorTag: { preset: 1, color: input.value.toLowerCase() } }, t('Colour')),
+      });
+    }
+    const colorItems = (i) => [
+      { label: t('None'), checked: !tagOf(i).preset, onselect: () => setOption(i, { colorTag: { preset: 0 } }, t('Colour')) },
+      ...COLOR_PRESETS.map(([p, l]) => ({ label: t(l), checked: tagOf(i).preset === p, onselect: () => setOption(i, { colorTag: { preset: p } }, t('Colour')) })),
+      '-',
+      { label: t('Custom Color…'), checked: tagOf(i).preset === 1, onselect: () => customColor(i) },
+    ];
+
+    // show / hide transitions (OBS's "Show Transition" / "Hide Transition"): a transition kind and a duration
+    let transitionKinds = null;
+    async function itemTransition(i, which) {
+      const field = which === 'show' ? 'showTransition' : 'hideTransition';
+      if (!transitionKinds) {
+        const r = await ui.attempt(() => obs.call('GetTransitionKindList'), t('Transitions'));
+        if (!r) return;
+        // stingers do nothing without their settings (a video file), which this dialog doesn't set: left out
+        transitionKinds = (r.transitionKinds || []).filter((k) => !/stinger/.test(k));
+      }
+      const cur = opt(i)[field] || null;
+      const label = (k) => k.replace(/_transition$/, '').replace(/^obs_/, '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      const sel = ui.select({ label: t('Transition'), value: (cur && cur.kind) || '', options: [
+        { value: '', label: t('None') }, ...transitionKinds.map((k) => ({ value: k, label: label(k) })),
+      ] });
+      sel.name = 'kind';
+      const dur = h('input', { class: 'input input-number', type: 'number', name: 'duration', min: '0', max: '20000', step: '50',
+        value: String((cur && cur.duration) ?? 300), inputmode: 'numeric' });
+      const sync = () => (dur.disabled = !sel.value);
+      sel.addEventListener('change', sync);
+      sync();
+      let go = false;
+      const m = ui.modal({
+        title: which === 'show' ? t('Show transition: {name}', { name: i.sourceName }) : t('Hide transition: {name}', { name: i.sourceName }),
+        body: h('div', { class: 'w1-form' },
+          h('p', { class: 'w1-hint' }, which === 'show' ? t('Plays when this source is shown.') : t('Plays when this source is hidden.')),
+          ui.field({ label: t('Transition'), control: sel }),
+          ui.field({ label: t('Duration (ms)'), control: dur })),
+        actions: [ui.button({ label: t('Cancel'), onclick: () => m.close(false) }),
+          ui.button({ label: t('Save'), variant: 'primary', attrs: { 'data-save': '' }, onclick: () => { go = true; m.close(true); } })],
+        size: 'sm',
+        onclose: () => {
+          if (!go) return;
+          const d = Math.max(0, Math.min(20000, Number(dur.value) || 0));
+          // the plugin ignores null ("not given"): { kind: '' } is how a transition is removed (Lucia's review of #117)
+          setOption(i, { [field]: sel.value ? { kind: sel.value, duration: d } : { kind: '' } }, which === 'show' ? t('Show transition') : t('Hide transition'));
+        },
+      });
+    }
+
+    // deinterlacing belongs to the source (async video only): ask first, then offer the modes
+    async function deinterlaceMenu(i, anchor, parent) {
+      let cur;
+      try {
+        cur = await vendorCall(obs, 'GetSourceDeinterlace', { sourceName: i.sourceName });
+      } catch {
+        ui.toast(t('Deinterlacing is for video capture and media sources only.'), 'info');
+        return;
+      }
+      const set = (change) => ui.attempt(() => vendorCall(obs, 'SetSourceDeinterlace', { sourceName: i.sourceName, ...change }), t('Deinterlacing'));
+      const r = anchor.getBoundingClientRect();
+      ui.openMenu([
+        { label: `‹ ${parent.label}`, onselect: () => ui.openMenu(parent.items().filter(Boolean), { x: r.left + 48, y: r.top + 8, back: anchor, label: parent.label }) },
+        '-',
+        ...DEINTERLACE_MODES.map(([v, l]) => ({ label: t(l), checked: (cur.mode || 'disable') === v, onselect: () => set({ mode: v }) })),
+        '-',
+        ...FIELD_ORDERS.map(([v, l]) => ({ label: t(l), checked: (cur.fieldOrder || 'top') === v, disabled: (cur.mode || 'disable') === 'disable', onselect: () => set({ fieldOrder: v }) })),
+      ], { x: Math.min(r.left + 48, window.innerWidth - 8), y: Math.max(8, Math.min(r.top + 8, window.innerHeight - 8)), back: anchor, label: t('Deinterlacing') });
+    }
 
     // ------------------------------------------------------------ actions
 
@@ -348,7 +443,7 @@ export const panel = {
         return;
       }
       const ids = v.sceneItemIds || (v.sceneItemId !== undefined ? [v.sceneItemId] : []);
-      const next = ids.map((id) => `${v.sceneName}\u0000${id}`);
+      const next = ids.map((id) => keyOf(v.sceneName, id));
       if (next.join('|') !== selection.join('|')) {
         selection = next;
         paint();
@@ -416,6 +511,20 @@ export const panel = {
           ? subMenu(ui, t('Blending method'), BLEND_METHODS.map(([v, l]) => ({ label: t(l), checked: (opt(i).blendingMethod || 'default') === v,
             onselect: () => setOption(i, { blendingMethod: v }, t('Blending method')) })), row, {}, parent)
           : { label: `${t('Blending method')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        caps.options
+          ? subMenu(ui, t('Set Color'), colorItems(i), row, {}, parent)
+          : { label: `${t('Set Color')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        caps.options
+          ? { label: t('Show transition…'), onselect: () => itemTransition(i, 'show') }
+          : { label: `${t('Show transition…')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        caps.options
+          ? { label: t('Hide transition…'), onselect: () => itemTransition(i, 'hide') }
+          : { label: `${t('Hide transition…')} (${t(NEEDS_PLUGIN)})`, disabled: true },
+        isInput(i)
+          ? (caps.deinterlace
+            ? { label: `${t('Deinterlacing')} ▸`, onselect: () => deinterlaceMenu(i, row, parent) }
+            : { label: `${t('Deinterlacing')} (${t(NEEDS_PLUGIN)})`, disabled: true })
+          : null,
         subMenu(ui, t('Blending mode'), BLEND_MODES.map(([v, l]) => ({ label: t(l), checked: (i.sceneItemBlendMode || 'OBS_BLEND_NORMAL') === v,
           onselect: () => ui.attempt(() => obs.call('SetSceneItemBlendMode', { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemBlendMode: v })
             .then(() => (i.sceneItemBlendMode = v)), t('Blending mode')) })), row, {}, parent),
@@ -426,6 +535,15 @@ export const panel = {
     }
 
     // ------------------------------------------------------------ the list
+
+    // the colour tag as a bar at the row's edge: presets through tokens (class), a custom colour from OBS's value
+    function tagBar(i) {
+      const tag = tagOf(i);
+      if (!tag.preset) return null;
+      const bar = h('span', { class: ['tag-bar', tag.preset >= 2 && `tag-${tag.preset}`], 'aria-hidden': 'true' });
+      if (tag.preset === 1 && /^#[0-9a-f]{6}$/i.test(tag.color || '')) bar.style.setProperty('--w1-tag', tag.color);
+      return bar;
+    }
 
     const list = ui.list({
       id: 'sources',
@@ -455,6 +573,7 @@ export const panel = {
             load();
           } }) : null,
         // the "Hidden" pill sits under the name, next to the type, so a narrow dock never squeezes the name away
+        tagBar(i),
         h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
           h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind))),
             i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')))),
@@ -572,7 +691,7 @@ export const panel = {
       if (caps.optionsList) {
         for (const scene of new Set(rows.map((x) => x.parent))) {
           const r = await obs.vendor('GetSceneItemOptionsList', { sceneName: scene }).catch(() => null);
-          for (const o of (r && r.items) || []) options.set(`${scene}\u0000${o.sceneItemId}`, o);
+          for (const o of (r && r.items) || []) options.set(keyOf(scene, o.sceneItemId), o);
         }
       }
       if (n !== seq) return;
