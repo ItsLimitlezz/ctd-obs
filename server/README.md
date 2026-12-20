@@ -145,7 +145,8 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
   - A file still being recorded can't be downloaded or deleted (409).
 - `GET <base>/api/logs?tail=N`: the last N lines of CTD OBS's log (1–5000, default 500), as text, each line with its
   time. It's masked with the Logs panel's rules (`web/js/core/redact.js`, one source). If those rules can't be loaded,
-  it answers 503 rather than sending anything unmasked.
+  it answers 503 rather than sending anything unmasked. The lines come from the last 1 MiB of the log at most, so with
+  very long lines fewer than N can come back; `x-log-truncated: 1` then says so, and `x-log-lines` gives the count.
 
 **GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
 VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
