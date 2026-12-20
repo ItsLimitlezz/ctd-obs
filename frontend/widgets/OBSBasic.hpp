@@ -457,6 +457,9 @@ private:
 
 	/* CTD OBS: the docks of CTD OBS's built-in modules are laid out like OBS's own */
 	bool ctdDocksFreshLayout = false;
+	/* CTD OBS F8: the active profile was just created clean, so it gets Apple's hardware encoder (Apple Silicon) */
+	bool ctdNewProfile = false;
+	void CTDApplyNewProfileEncoders();
 	static bool IsCtdBuiltInDock(const QString &name);
 	QDockWidget *FindExtraDock(const char *name) const;
 	void ResetCtdDocks();
@@ -636,6 +639,8 @@ private slots:
 	void on_actionUploadCurrentLog_triggered();
 	void on_actionUploadLastLog_triggered();
 	void on_actionViewCurrentLog_triggered();
+	void on_actionCopyCurrentLog_triggered();
+	void on_actionReportProblem_triggered();
 	void on_actionCheckForUpdates_triggered();
 	void on_actionRepair_triggered();
 	void on_actionShowWhatsNew_triggered();
@@ -911,6 +916,11 @@ signals:
 	 */
 private:
 	OBSProfileCache profiles{};
+
+	/* CTD OBS: one CTD settings folder, CTD settings in profile export/import (frontend/ctd/ctd-config.cpp) */
+	void CtdConfigRegisterProcs();
+	void CtdExportProfileSettings(const std::filesystem::path &profileExportDir);
+	void CtdImportProfileSettings(const std::filesystem::path &profileSourceDir);
 
 	void SetupNewProfile(const std::string &profileName, bool useWizard = false);
 	void SetupDuplicateProfile(const std::string &profileName);
@@ -1712,6 +1722,8 @@ public:
 	/* Lists the plugins installed for OBS Studio (not loaded in CTD OBS), each with Copy into CTD OBS. atLaunch:
 	 * only logs them, and shows the list once, the first time any are found (never for automated launches). */
 	void CtdStockPluginsNotice(bool atLaunch);
+	/* Opens CTD OBS's own plugin folder (creates it if needed); CTD ▸ Advanced ▸ Open Plugin Folder */
+	void CtdOpenPluginFolder();
 
 	/* -------------------------------------
 	 * MARK: - CTD Show Profiles (frontend/ctd/ctd-show-api.cpp)
@@ -1732,6 +1744,16 @@ public:
 			  bool &restartRequired);
 	bool CtdShowRefresh(std::string &error);
 	static bool CtdAnyOutputActive();
+	/* CTD OBS Web (F7): rename / remove a scene collection without dialogs (procs in ctd-show-api.cpp); UI thread */
+	bool CtdRenameSceneCollection(const std::string &name, const std::string &newName, std::string &error);
+	bool CtdRemoveSceneCollection(const std::string &name, std::string &error);
+	/* CTD OBS Web (F7): the other frontend hooks (procs in ctd-show-api.cpp); UI thread */
+	bool CtdSetSceneIndex(const std::string &name, long long index, std::string &error);
+	bool CtdAddTransition(const std::string &kind, const std::string &name, const std::string &settingsJson,
+			      std::string &error);
+	bool CtdRemoveTransition(const std::string &name, std::string &error);
+	bool CtdRenameTransition(const std::string &name, const std::string &newName, std::string &error);
+	bool CtdResetOutputs(std::string &error);
 
 	/* -------------------------------------
 	 * MARK: - CTD menu (frontend/ctd/ctd-menu.cpp)

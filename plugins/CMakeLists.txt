@@ -50,13 +50,14 @@ add_core_module(
 )
 add_core_module(aja-output-ui PLATFORMS WINDOWS MACOS LINUX WITH_MESSAGE)
 add_core_module(coreaudio-encoder PLATFORMS WINDOWS MACOS)
-add_core_module(ctd-live-source PLATFORMS WINDOWS MACOS)
-# CTD OBS: NDI receive and send in-process, no system pieces; the NDI library is loaded at run time only when enabled
-# (docs/ctd/ndi.md)
+# CTD OBS: Linux builds them too, for CTD OBS Server (server/, docs/ctd/headless.md)
+add_core_module(ctd-live-source PLATFORMS WINDOWS MACOS LINUX)
+# CTD OBS: NDI send in-process (CTD OBS doesn't receive NDI), no system pieces; the NDI library is loaded at run time only
+# when enabled (docs/ctd/ndi.md). Linux: not yet (#134).
 add_core_module(ctd-ndi PLATFORMS WINDOWS MACOS)
 # CTD OBS: the vertical canvas (submodule ctd-vertical-canvas) builds the module 'vertical-canvas', the name the core
 # module loader looks for
-if(OS_WINDOWS OR OS_MACOS)
+if(OS_WINDOWS OR OS_MACOS OR OS_LINUX)
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ctd-vertical-canvas/CMakeLists.txt")
     message(FATAL_ERROR "Required submodule 'ctd-vertical-canvas' not available.")
   endif()
@@ -64,8 +65,8 @@ if(OS_WINDOWS OR OS_MACOS)
   target_enable(vertical-canvas)
 endif()
 # CTD OBS: the CTD modules are kept warning-free for MSVC (/WX). On macOS, clang's extra warnings (e.g. Qt's foreach
-# deprecation in the vertical canvas) stay in the build log but don't fail the build.
-if(OS_MACOS)
+# deprecation in the vertical canvas) stay in the build log but don't fail the build. Same on Linux (GCC).
+if(OS_MACOS OR OS_LINUX)
   foreach(_ctd_target IN ITEMS ctd-live-source ctd-engine vertical-canvas)
     if(TARGET ${_ctd_target})
       set_target_properties(

@@ -11,6 +11,7 @@
 !/libobs*
 !/plugins
 !/shared
+!/server
 !/test
 !.cirrus.xml
 !.clang-format

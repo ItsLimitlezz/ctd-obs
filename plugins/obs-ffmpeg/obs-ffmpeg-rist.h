@@ -109,7 +109,9 @@ static int librist_close(URLContext *h)
 	if (s->ctx)
 		ret = rist_destroy(s->ctx);
 	if (ret < 0) {
-		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to close properly %s", h->url);
+		char *url = url_without_query(h->url);
+		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to close properly %s", url);
+		bfree(url);
 		return -1;
 	}
 	s->ctx = NULL;
@@ -185,7 +187,9 @@ static int librist_open(URLContext *h, const char *uri)
 	ret = rist_parse_address2(uri, &peer_config);
 #endif
 	if (ret < 0) {
-		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to parse url: %s", uri);
+		char *url = url_without_query(uri);
+		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to parse url: %s", url);
+		bfree(url);
 		librist_close(h);
 		return OBS_OUTPUT_BAD_PATH;
 	}

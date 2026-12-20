@@ -12,6 +12,7 @@
 #include <utility/YoutubeApiWrappers.hpp>
 #endif
 #include <widgets/OBSBasic.hpp>
+#include <ctd/ctd-relay.hpp>
 
 #include <qt-wrappers.hpp>
 
@@ -22,6 +23,7 @@ constexpr std::string_view OBSServiceFileName = "service.json";
 enum class ListOpt : int {
 	ShowAll = 1,
 	Custom,
+	CTDRelay, /* CTD OBS: same values as in AutoConfigStreamPage.cpp */
 };
 
 static OBSData OpenServiceSettings(std::string &type)
@@ -37,7 +39,7 @@ static OBSData OpenServiceSettings(std::string &type)
 
 	OBSDataAutoRelease data = obs_data_create_from_json_file_safe(jsonFilePath.u8string().c_str(), "bak");
 
-	obs_data_set_default_string(data, "type", "rtmp_custom");
+	obs_data_set_default_string(data, "type", "rtmp_common");
 	type = obs_data_get_string(data, "type");
 
 	OBSDataAutoRelease settings = obs_data_get_obj(data, "settings");
@@ -45,20 +47,23 @@ static OBSData OpenServiceSettings(std::string &type)
 	return settings.Get();
 }
 
-static void GetServiceInfo(std::string &type, std::string &service, std::string &server, std::string &key)
+static void GetServiceInfo(std::string &type, std::string &service, std::string &server, std::string &key,
+			   bool &ctdRelay)
 {
 	OBSData settings = OpenServiceSettings(type);
 
 	service = obs_data_get_string(settings, "service");
 	server = obs_data_get_string(settings, "server");
 	key = obs_data_get_string(settings, "key");
+	ctdRelay = obs_data_get_bool(settings, "ctd_relay"); /* CTD OBS */
 }
 
 AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 {
 	EnableThreadedMessageBoxes(true);
 
-	/* CTD OBS: the wizard offers only CTD Relay and Custom RTMP, so it doesn't fetch platform ingest lists */
+	/* CTD OBS: no platform ingest downloads (twitch_ingests_refresh, amazon_ivs_ingests_refresh); the wizard uses the
+	 * servers in the bundled services.json */
 
 	OBSBasic *main = OBSBasic::Get();
 	main->EnableOutputs(false);
@@ -66,7 +71,8 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 	installEventFilter(CreateShortcutFilter());
 
 	std::string serviceType;
-	GetServiceInfo(serviceType, serviceName, server, key);
+	bool profileCtdRelay = false;
+	GetServiceInfo(serviceType, serviceName, server, key, profileCtdRelay);
 #if defined(_WIN32) || defined(__APPLE__)
 	setWizardStyle(QWizard::ModernStyle);
 #endif
@@ -120,6 +126,13 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 
 	QComboBox *serviceList = streamPage->ui->service;
 
+	/* CTD OBS: CTD Relay is item 0; without a paired Relay the wizard starts on Custom…, as OBS's does */
+	if (!CtdRelayPaired()) {
+		serviceList->blockSignals(true);
+		serviceList->setCurrentIndex(serviceList->findData(QVariant((int)ListOpt::Custom)));
+		serviceList->blockSignals(false);
+	}
+
 	if (!serviceName.empty()) {
 		serviceList->blockSignals(true);
 
@@ -133,6 +146,18 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 				serviceList->setCurrentIndex(i);
 				found = true;
 				break;
+			}
+		}
+
+		/* CTD OBS: a service that only "Show All…" lists (e.g. from an imported OBS Studio profile) is selected
+		 * there, so the wizard keeps it */
+		if (!found && serviceType == "rtmp_common") {
+			streamPage->LoadServices(true);
+			serviceList->blockSignals(true); /* LoadServices unblocks them */
+			int idx = serviceList->findText(QT_UTF8(serviceName.c_str()));
+			if (idx != -1) {
+				serviceList->setCurrentIndex(idx);
+				found = true;
 			}
 		}
 
@@ -153,13 +178,20 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 		QComboBox *serverList = streamPage->ui->server;
 		int idx = serverList->findData(QString(server.c_str()));
 		if (idx == -1) {
+			/* CTD OBS: keep a server the list doesn't have (a custom ingest), as Settings ▸ Stream does */
+			if (!server.empty()) {
+				serverList->insertItem(0, server.c_str(), QString(server.c_str()));
+			}
 			idx = 0;
 		}
 
 		serverList->setCurrentIndex(idx);
 	} else {
 		streamPage->ui->customServer->setText(server.c_str());
-		int idx = streamPage->ui->service->findData(QVariant((int)ListOpt::Custom));
+		/* CTD OBS: CTD Relay when the profile says so, or when it has no server yet and the Relay is paired */
+		const bool relay = profileCtdRelay || (server.empty() && CtdRelayPaired());
+		int idx =
+			streamPage->ui->service->findData(QVariant((int)(relay ? ListOpt::CTDRelay : ListOpt::Custom)));
 		streamPage->ui->service->setCurrentIndex(idx);
 	}
 
@@ -302,6 +334,8 @@ void AutoConfig::SaveStreamSettings()
 
 	if (!customServer) {
 		obs_data_set_string(settings, "service", serviceName.c_str());
+	} else {
+		obs_data_set_bool(settings, "ctd_relay", ctdRelay); /* CTD OBS: as Settings ▸ Stream saves it */
 	}
 	obs_data_set_string(settings, "server", server.c_str());
 #ifdef YOUTUBE_ENABLED

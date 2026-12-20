@@ -7,9 +7,17 @@
                           out bool success, out string error, out bool restart_required)
       void ctd_show_refresh(out bool success, out string error)
 
+    CTD OBS Web frontend hooks (F7), for the CTD plugin's vendor requests:
+    ctd_frontend_hooks, ctd_scene_collection_rename / _remove, ctd_scene_set_index,
+    ctd_transition_add / _remove / _rename and ctd_reset_outputs (see the end of
+    the procs below and CTD-CHANGES.md).
+
     obs-websocket vendor "ctd-obs" (for tests from outside OBS): requests
     "show_apply" {collection, profile} and "show_refresh" {}, which answer with
-    the same fields as the procs.
+    the same fields as the procs. Registered only when CTD OBS is started with
+    the environment variable CTD_OBS_TEST_HOOKS=1: show_apply loads a scene
+    collection and profile from any local path, so it isn't offered to every
+    WebSocket client.
 
     C2: OBS's own Scene Collection and Profile switching (menus, frontend API,
     obs-websocket) is refused while any output is active.
@@ -22,6 +30,7 @@
     (at your option) any later version.
 ******************************************************************************/
 
+#include <ctd/ctd-relay.hpp>
 #include <widgets/OBSBasic.hpp>
 #include <widgets/OBSBasicStatusBar.hpp>
 
@@ -32,6 +41,7 @@
 #include <QMenu>
 
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <optional>
@@ -176,8 +186,22 @@ void wsShowRefresh(obs_data_t *, obs_data_t *response, void *)
 	calldata_free(&cd);
 }
 
+/* The vendor requests are test hooks: show_apply loads a scene collection and profile from any local path and holds an
+ * obs-websocket thread until the UI thread has done it. Only with CTD_OBS_TEST_HOOKS=1 in the environment
+ * (test/show-profiles/core-apply.ps1); the procs, which the CTD plugin uses, are always there. */
+bool wsTestHooksEnabled()
+{
+	const char *value = std::getenv("CTD_OBS_TEST_HOOKS");
+	return value && std::strcmp(value, "1") == 0;
+}
+
 void wsRegister()
 {
+	if (!wsTestHooksEnabled()) {
+		blog(LOG_INFO, "[ctd-show] obs-websocket test requests off (CTD_OBS_TEST_HOOKS=1 turns them on)");
+		return;
+	}
+
 	proc_handler_t *ph = wsProcHandler();
 	if (!ph) {
 		blog(LOG_INFO, "[ctd-show] obs-websocket not loaded; vendor requests not registered");
@@ -219,10 +243,12 @@ void procShowApply(void *, calldata_t *cd)
 	 * spec and the obs-websocket vendor use collection / profile. Accept both names so neither caller breaks. */
 	const char *collection = calldata_string(cd, "collection");
 	const char *profile = calldata_string(cd, "profile");
-	if (!collection || !*collection)
+	if (!collection || !*collection) {
 		collection = calldata_string(cd, "collection_path");
-	if (!profile || !*profile)
+	}
+	if (!profile || !*profile) {
 		profile = calldata_string(cd, "profile_path");
+	}
 	const std::string collectionPath = collection ? collection : "";
 	const std::string profilePath = profile ? profile : "";
 
@@ -266,6 +292,116 @@ void procShowRefresh(void *, calldata_t *cd)
 	calldata_set_bool(cd, "success", success);
 	calldata_set_string(cd, "error", error.c_str());
 }
+
+/* ctd_scene_collection_rename / ctd_scene_collection_remove (CTD OBS Web, F7): the plugin's
+ * RenameSceneCollection / DeleteSceneCollection vendor requests call these; OBS's frontend API has no rename or
+ * remove. Any thread; the work runs on the UI thread. */
+void procCollectionRename(void *, calldata_t *cd)
+{
+	const char *name = calldata_string(cd, "name");
+	const char *newName = calldata_string(cd, "new_name");
+	const std::string from = name ? name : "";
+	const std::string to = newName ? newName : "";
+	bool success = false;
+	std::string error;
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		error = ErrStarting;
+	} else {
+		QMetaObject::invokeMethod(
+			main, [&]() { success = main->CtdRenameSceneCollection(from, to, error); }, WaitConnection());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
+void procCollectionRemove(void *, calldata_t *cd)
+{
+	const char *name = calldata_string(cd, "name");
+	const std::string which = name ? name : "";
+	bool success = false;
+	std::string error;
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		error = ErrStarting;
+	} else {
+		QMetaObject::invokeMethod(
+			main, [&]() { success = main->CtdRemoveSceneCollection(which, error); }, WaitConnection());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
+/* The other CTD OBS Web frontend hooks (F7): the plugin's ResetOutputs, SetSceneIndex, AddTransition,
+ * RemoveTransition and RenameTransition vendor requests call these (ctd-obs-plugin docs/api.md, "Through CTD OBS
+ * frontend hooks"). Any thread; the work runs on the UI thread. */
+constexpr const char *CtdFrontendHooks = "ctd_frontend_hooks,ctd_scene_collection_rename,ctd_scene_collection_remove,"
+					 "ctd_scene_set_index,ctd_transition_add,ctd_transition_remove,"
+					 "ctd_transition_rename,ctd_reset_outputs";
+
+std::string stringParam(calldata_t *cd, const char *name)
+{
+	const char *value = calldata_string(cd, name);
+	return value ? value : "";
+}
+
+template<typename Fn> void runOnUiThread(calldata_t *cd, Fn &&fn)
+{
+	bool success = false;
+	std::string error;
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		error = ErrStarting;
+	} else {
+		QMetaObject::invokeMethod(main, [&]() { success = fn(main, error); }, WaitConnection());
+	}
+	calldata_set_bool(cd, "success", success);
+	calldata_set_string(cd, "error", error.c_str());
+}
+
+/* No side effects and no UI: a fixed list, so any thread may call it at any time. */
+void procFrontendHooks(void *, calldata_t *cd)
+{
+	calldata_set_string(cd, "names", CtdFrontendHooks);
+}
+
+void procSceneSetIndex(void *, calldata_t *cd)
+{
+	const std::string name = stringParam(cd, "name");
+	const long long index = calldata_int(cd, "index");
+	runOnUiThread(cd,
+		      [&](OBSBasic *main, std::string &error) { return main->CtdSetSceneIndex(name, index, error); });
+}
+
+void procTransitionAdd(void *, calldata_t *cd)
+{
+	const std::string kind = stringParam(cd, "kind");
+	const std::string name = stringParam(cd, "name");
+	const std::string settings = stringParam(cd, "settings");
+	runOnUiThread(cd, [&](OBSBasic *main, std::string &error) {
+		return main->CtdAddTransition(kind, name, settings, error);
+	});
+}
+
+void procTransitionRemove(void *, calldata_t *cd)
+{
+	const std::string name = stringParam(cd, "name");
+	runOnUiThread(cd, [&](OBSBasic *main, std::string &error) { return main->CtdRemoveTransition(name, error); });
+}
+
+void procTransitionRename(void *, calldata_t *cd)
+{
+	const std::string name = stringParam(cd, "name");
+	const std::string newName = stringParam(cd, "new_name");
+	runOnUiThread(cd, [&](OBSBasic *main, std::string &error) {
+		return main->CtdRenameTransition(name, newName, error);
+	});
+}
+
+void procResetOutputs(void *, calldata_t *cd)
+{
+	runOnUiThread(cd, [](OBSBasic *main, std::string &error) { return main->CtdResetOutputs(error); });
+}
 } // namespace
 
 /* ------------------------------------------------------------------------- */
@@ -281,6 +417,27 @@ void OBSBasic::CtdShowRegisterProcs()
 			 "out string error, out bool restart_required)",
 			 procShowApply, nullptr);
 	proc_handler_add(ph, "void ctd_show_refresh(out bool success, out string error)", procShowRefresh, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_scene_collection_rename(in string name, in string new_name, out bool success, "
+			 "out string error)",
+			 procCollectionRename, nullptr);
+	proc_handler_add(ph, "void ctd_scene_collection_remove(in string name, out bool success, out string error)",
+			 procCollectionRemove, nullptr);
+	proc_handler_add(ph, "void ctd_frontend_hooks(out string names)", procFrontendHooks, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_scene_set_index(in string name, in int index, out bool success, out string error)",
+			 procSceneSetIndex, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_transition_add(in string kind, in string name, in string settings, "
+			 "out bool success, out string error)",
+			 procTransitionAdd, nullptr);
+	proc_handler_add(ph, "void ctd_transition_remove(in string name, out bool success, out string error)",
+			 procTransitionRemove, nullptr);
+	proc_handler_add(ph,
+			 "void ctd_transition_rename(in string name, in string new_name, out bool success, "
+			 "out string error)",
+			 procTransitionRename, nullptr);
+	proc_handler_add(ph, "void ctd_reset_outputs(out bool success, out string error)", procResetOutputs, nullptr);
 }
 
 void OBSBasic::CtdShowFinishLoading()
@@ -331,9 +488,11 @@ bool OBSBasic::CtdAnyOutputActive()
 	return active || verticalOutputActive();
 }
 
+/* The guard is for CTD Relay's Show Profiles, which switch collections and profiles for a show; without Relay, CTD OBS
+ * switches like OBS Studio (Juan, 2026-11-28). */
 bool OBSBasic::CtdSwitchBlocked()
 {
-	if (!CtdAnyOutputActive()) {
+	if (!CtdRelayPaired() || !CtdAnyOutputActive()) {
 		return false;
 	}
 
@@ -349,7 +508,7 @@ void OBSBasic::CtdUpdateSwitchMenus(bool menuOpen)
 	/* Items are only disabled while a menu is open. Closed, they stay enabled so that
 	 * obs_frontend_set_current_* (which triggers the menu action) reaches the guard in
 	 * ChangeSceneCollection / ChangeProfile instead of being silently ignored. */
-	const bool blocked = menuOpen && CtdAnyOutputActive();
+	const bool blocked = menuOpen && CtdRelayPaired() && CtdAnyOutputActive();
 	const bool enabled = !blocked;
 
 	auto update = [blocked, enabled](QMenu *menu) {

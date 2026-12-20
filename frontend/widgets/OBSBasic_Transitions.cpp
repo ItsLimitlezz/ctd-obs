@@ -1567,3 +1567,207 @@ void OBSBasic::SetTransitionDuration(int duration)
 
 	OnEvent(OBS_FRONTEND_EVENT_TRANSITION_DURATION_CHANGED);
 }
+
+// MARK: - CTD OBS Web (F7): add, remove and rename transitions without dialogs
+
+/* Refusals shared by the transition procs (ctd_transition_add / _remove / _rename in frontend/ctd/ctd-show-api.cpp). */
+static bool CtdTransitionsBusy(bool ready, long disableSaving, std::string &error)
+{
+	if (!ready) {
+		error = "busy: CTD OBS is still starting";
+		return true;
+	}
+	if (disableSaving) {
+		error = "busy: a scene collection is loading";
+		return true;
+	}
+	return false;
+}
+
+/* The plugin's AddTransition vendor request. Adds the transition the way Scene Transitions > "+" does (AddTransition),
+ * without the name or properties dialogs: only kinds the "+" menu offers (OBS's fixed Cut / Fade exist once each),
+ * and the new transition becomes the current one unless a transition is running. Saved. UI thread. */
+bool OBSBasic::CtdAddTransition(const std::string &kind, const std::string &name, const std::string &settingsJson,
+				std::string &error)
+{
+	if (CtdTransitionsBusy(ctdShowReady, disableSaving, error)) {
+		return false;
+	}
+	if (kind.empty() || name.empty()) {
+		error = "kind and name are required";
+		return false;
+	}
+
+	bool isTransition = false;
+	size_t idx = 0;
+	const char *id;
+	while (obs_enum_transition_types(idx++, &id)) {
+		if (kind == id) {
+			isTransition = true;
+			break;
+		}
+	}
+	if (!isTransition) {
+		error = kind + " is not a transition kind";
+		return false;
+	}
+	if (!obs_is_source_configurable(kind.c_str())) {
+		error = kind + " is one of OBS's fixed transitions, which can't be added again";
+		return false;
+	}
+	if (FindTransition(name.c_str())) {
+		error = "a transition named " + name + " already exists";
+		return false;
+	}
+
+	OBSDataAutoRelease settings;
+	const size_t start = settingsJson.find_first_not_of(" \t\r\n");
+	if (start != std::string::npos) {
+		if (settingsJson[start] != '{') {
+			error = "settings must be a JSON object";
+			return false;
+		}
+		settings = obs_data_create_from_json(settingsJson.c_str());
+		if (!settings) {
+			error = "settings is not valid JSON";
+			return false;
+		}
+	}
+
+	OBSSourceAutoRelease source = obs_source_create_private(kind.c_str(), name.c_str(), settings);
+	if (!source || obs_obj_invalid(source)) {
+		error = "could not create a " + kind + " transition";
+		return false;
+	}
+
+	InitTransition(source);
+	const std::string uuid = obs_source_get_uuid(source);
+	transitions.insert({uuid, OBSSource(source)});
+	transitionNameToUuids.insert({name, uuid});
+	transitionUuids.push_back(uuid);
+
+	emit TransitionAdded(QString::fromStdString(name), QString::fromStdString(uuid));
+
+	OBSSourceAutoRelease output = obs_get_output_source(0);
+	if (!output || !obs_transition_is_active(output)) {
+		UpdateCurrentTransition(uuid, true);
+	}
+
+	OnEvent(OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED);
+
+	ClearQuickTransitionWidgets();
+	RefreshQuickTransitions();
+	SaveProject();
+	blog(LOG_INFO, "[ctd-show] Added transition '%s' (%s)", name.c_str(), kind.c_str());
+	return true;
+}
+
+/* The plugin's RemoveTransition vendor request. Removes the transition the way the dock's "-" does
+ * (on_transitionRemove_clicked), without asking, and any transition by name, not only the current one. OBS's fixed
+ * transitions and the last one stay; the current one, or the one running, can't go while a transition is running.
+ * When the current one goes, OBS's choice of the next one is used. Saved. UI thread. */
+bool OBSBasic::CtdRemoveTransition(const std::string &name, std::string &error)
+{
+	if (CtdTransitionsBusy(ctdShowReady, disableSaving, error)) {
+		return false;
+	}
+
+	OBSSource tr = FindTransition(name.c_str());
+	if (!tr) {
+		error = "no transition named " + name;
+		return false;
+	}
+	if (!obs_source_configurable(tr)) {
+		error = name + " is one of OBS's fixed transitions, which can't be removed";
+		return false;
+	}
+	if (transitions.size() < 2) {
+		error = "the last transition can't be removed";
+		return false;
+	}
+
+	const std::string uuid = obs_source_get_uuid(tr);
+	const bool isCurrent = uuid == currentTransitionUuid;
+	OBSSourceAutoRelease output = obs_get_output_source(0);
+	if (output && obs_transition_is_active(output) && (isCurrent || output.Get() == tr.Get())) {
+		error = "busy: a transition is running";
+		return false;
+	}
+
+	for (size_t i = quickTransitions.size(); i > 0; i--) {
+		QuickTransition &qt = quickTransitions[i - 1];
+		if (qt.source == tr) {
+			if (qt.button) {
+				qt.button->deleteLater();
+			}
+			RemoveQuickTransitionHotkey(&qt);
+			quickTransitions.erase(quickTransitions.begin() + i - 1);
+		}
+	}
+
+	transitionNameToUuids.erase(name);
+	auto uuidIter = std::find(transitionUuids.begin(), transitionUuids.end(), uuid);
+	if (uuidIter != transitionUuids.end()) {
+		transitionUuids.erase(uuidIter);
+	}
+	transitions.erase(uuid);
+	emit TransitionRemoved(QString::fromStdString(uuid));
+
+	if (isCurrent && !transitionUuids.empty()) {
+		UpdateCurrentTransition(transitionUuids.back(), true);
+	}
+
+	OnEvent(OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED);
+
+	ClearQuickTransitionWidgets();
+	RefreshQuickTransitions();
+	SaveProject();
+	blog(LOG_INFO, "[ctd-show] Removed transition '%s'", name.c_str());
+	return true;
+}
+
+/* The plugin's RenameTransition vendor request. Renames the way the dock's Rename does (RenameTransition), without
+ * the dialog. OBS's fixed transitions keep their names. Saved. UI thread. */
+bool OBSBasic::CtdRenameTransition(const std::string &name, const std::string &newName, std::string &error)
+{
+	if (CtdTransitionsBusy(ctdShowReady, disableSaving, error)) {
+		return false;
+	}
+	if (name.empty() || newName.empty()) {
+		error = "name and new name are required";
+		return false;
+	}
+
+	OBSSource tr = FindTransition(name.c_str());
+	if (!tr) {
+		error = "no transition named " + name;
+		return false;
+	}
+	if (!obs_source_configurable(tr)) {
+		error = name + " is one of OBS's fixed transitions, which can't be renamed";
+		return false;
+	}
+	if (name == newName) {
+		return true;
+	}
+	if (FindTransition(newName.c_str())) {
+		error = "a transition named " + newName + " already exists";
+		return false;
+	}
+
+	const std::string uuid = obs_source_get_uuid(tr);
+	obs_source_set_name(tr, newName.c_str());
+
+	transitionNameToUuids.erase(name);
+	transitionNameToUuids.insert({newName, uuid});
+
+	emit TransitionRenamed(QString::fromStdString(uuid), QString::fromStdString(newName));
+
+	OnEvent(OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED);
+
+	ClearQuickTransitionWidgets();
+	RefreshQuickTransitions();
+	SaveProject();
+	blog(LOG_INFO, "[ctd-show] Renamed transition '%s' to '%s'", name.c_str(), newName.c_str());
+	return true;
+}

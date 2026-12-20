@@ -983,6 +983,10 @@ bool CtdStartupUpdateCheck()
 		     version.c_str());
 		return true;
 	}
+	if (CtdLaunchCooldownActive(now, config_get_int(config, kCtdUpdateSection, kCtdUpdateKeyRetryAfter))) {
+		blog(LOG_INFO, "[CTD] update check: the last check failed less than 30 minutes ago, not asked again");
+		return true;
+	}
 
 	CtdSplashSetStage(CtdSplashStage::Updates);
 	const CtdCheckResult result = CtdRunCheck(
@@ -994,6 +998,8 @@ bool CtdStartupUpdateCheck()
 	case CtdCheckResult::Status::TimedOut:
 		blog(LOG_INFO, "[CTD] update check: %s (%s), starting CTD OBS %s", CtdCheckStatusName(result.status),
 		     result.error.c_str(), version.c_str());
+		config_set_int(config, kCtdUpdateSection, kCtdUpdateKeyRetryAfter, now + kCtdUpdateFailCooldownSeconds);
+		config_save_safe(config, "tmp", nullptr);
 		return true;
 	case CtdCheckResult::Status::UpToDate:
 		blog(LOG_INFO, "[CTD] update check: CTD OBS %s is up to date (%s channel, %zu releases)",
@@ -1001,6 +1007,7 @@ bool CtdStartupUpdateCheck()
 		config_set_int(config, kCtdUpdateSection, kCtdUpdateKeyCacheTime, now);
 		config_set_string(config, kCtdUpdateSection, kCtdUpdateKeyCacheVersion, version.c_str());
 		config_set_string(config, kCtdUpdateSection, kCtdUpdateKeyCacheChannel, CtdChannelKey(channel));
+		config_set_int(config, kCtdUpdateSection, kCtdUpdateKeyRetryAfter, 0);
 		config_save_safe(config, "tmp", nullptr);
 		return true;
 	case CtdCheckResult::Status::UpdateAvailable:
@@ -1009,6 +1016,7 @@ bool CtdStartupUpdateCheck()
 
 	const CtdRelease &release = result.update;
 	config_set_int(config, kCtdUpdateSection, kCtdUpdateKeyCacheTime, 0);
+	config_set_int(config, kCtdUpdateSection, kCtdUpdateKeyRetryAfter, 0);
 	const char *skipped = config_get_string(config, kCtdUpdateSection, kCtdUpdateKeySkip);
 	if (skipped && release.tag == skipped) {
 		blog(LOG_INFO, "[CTD] update check: %s is available, skipped by the user", release.tag.c_str());

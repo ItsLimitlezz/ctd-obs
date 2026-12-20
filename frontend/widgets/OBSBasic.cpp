@@ -25,6 +25,7 @@
 #include "OBSBasicStats.hpp"
 #include "plugin-manager/PluginManager.hpp"
 
+#include <ctd/ctd-headless.hpp>
 #include <ctd/ctd-startup.hpp>
 #include <ctd/ctd-version.hpp>
 
@@ -783,6 +784,32 @@ void OBSBasic::InitBasicConfigDefaults2()
 
 	config_set_default_string(activeConfiguration, "AdvOut", "AudioEncoder", aac_default);
 	config_set_default_string(activeConfiguration, "AdvOut", "RecAudioEncoder", aac_default);
+
+	if (ctdNewProfile) {
+		ctdNewProfile = false;
+		CTDApplyNewProfileEncoders();
+	}
+}
+
+/*
+ * CTD OBS F8: a profile created clean (the first one on a fresh install, or Profile > New) starts on Apple's hardware
+ * H.264 encoder (VideoToolbox) on Apple Silicon, for streaming and recording, in Simple and Advanced output, instead of
+ * x264. Written into the profile, not as a default, so existing profiles (even ones that never chose an encoder) and
+ * duplicated, renamed or imported ones keep exactly what they have.
+ */
+void OBSBasic::CTDApplyNewProfileEncoders()
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+	static const char *const appleH264 = "com.apple.videotoolbox.videoencoder.ave.avc";
+	if (!EncoderAvailable(appleH264)) {
+		return;
+	}
+	config_set_string(activeConfiguration, "SimpleOutput", "StreamEncoder", SIMPLE_ENCODER_APPLE_H264);
+	config_set_string(activeConfiguration, "SimpleOutput", "RecEncoder", SIMPLE_ENCODER_APPLE_H264);
+	config_set_string(activeConfiguration, "AdvOut", "Encoder", appleH264);
+	activeConfiguration.SaveSafe("tmp");
+	blog(LOG_INFO, "New profile: Apple's hardware H.264 encoder (VideoToolbox) for streaming and recording");
+#endif
 }
 
 bool OBSBasic::InitBasicConfig()
@@ -802,6 +829,7 @@ bool OBSBasic::InitBasicConfig()
 			ActivateProfile(currentProfile.value());
 		} else {
 			const OBSProfile &newProfile = CreateProfile(currentProfileName);
+			ctdNewProfile = true; /* CTD OBS F8: its encoders are set once the modules are loaded */
 			ActivateProfile(newProfile);
 		}
 	} catch (const std::logic_error &) {
@@ -929,6 +957,7 @@ void OBSBasic::OBSInit()
 	// but after initializing global settings, to ensure legacy code gets valid path information.
 	RefreshSceneCollections(true);
 
+	CtdConfigRegisterProcs(); /* before modules load: they move their settings into the CTD folder */
 	CtdShowRegisterProcs();
 	CtdMenuInit();
 	CtdNdiInit();
@@ -1061,7 +1090,7 @@ void OBSBasic::OBSInit()
 	SetWin32DropStyle(this);
 
 	if (!hideWindowOnStart) {
-		show();
+		CtdShowMainWindow(this); /* CTD OBS: minimized in headless mode */
 	}
 #endif
 
@@ -1086,7 +1115,7 @@ void OBSBasic::OBSInit()
 
 #ifndef _WIN32
 	if (!hideWindowOnStart) {
-		show();
+		CtdShowMainWindow(this); /* CTD OBS: minimized in headless mode */
 	}
 #endif
 
@@ -1179,7 +1208,7 @@ void OBSBasic::OBSInit()
 	/* CTD OBS: pair with CTD Relay first on a fresh config (OBS's wizard is one click away there); then, once, the
 	 * plugins installed for OBS Studio, which CTD OBS doesn't load (frontend/ctd/ctd-plugins.cpp). One queued call, so
 	 * the two dialogs come one after the other. */
-	const bool ctdWelcome = !first_run && !has_last_version && !Active();
+	const bool ctdWelcome = !first_run && !has_last_version && !Active() && !CtdHeadless();
 	QMetaObject::invokeMethod(
 		this,
 		[this, ctdWelcome]() {
@@ -1276,7 +1305,7 @@ void OBSBasic::OBSInit()
 	/* CTD OBS: the main window is up */
 	CtdSplashFinish();
 
-	if (!hideWindowOnStart) {
+	if (!hideWindowOnStart && !CtdHeadless()) {
 		activateWindow();
 	}
 
@@ -1290,8 +1319,10 @@ void OBSBasic::OnFirstLoad()
 	OnEvent(OBS_FRONTEND_EVENT_FINISHED_LOADING);
 
 	/* CTD OBS: a fresh layout (first run) lays the CTD docks out once more, after the vertical canvas has placed its
-	 * own docks on FINISHED_LOADING, so CTD Relay ends up docked on the right and visible */
-	if (ctdDocksFreshLayout) {
+	 * own docks on FINISHED_LOADING, so CTD Relay ends up docked on the right and visible. Not in headless mode: there
+	 * is nobody to see the docks, and on Linux (Qt 6.10, no window manager) this second pass can crash inside
+	 * QMainWindow::addDockWidget */
+	if (ctdDocksFreshLayout && !CtdHeadless()) {
 		ctdDocksFreshLayout = false;
 		ResetCtdDocks();
 	}
@@ -1843,6 +1874,12 @@ bool OBSBasic::isReadyToClose()
 
 bool OBSBasic::shouldPromptForClose()
 {
+	/* CTD OBS: headless mode (CTD OBS Server) quits when the container is stopped (SIGTERM); nobody is there to
+	 * confirm, and outputs still running are stopped cleanly on the way out */
+	if (CtdHeadless()) {
+		return false;
+	}
+
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
 	if (confirmOnExit && outputHandler && outputHandler->Active() && !clearingFailed) {
 		return true;

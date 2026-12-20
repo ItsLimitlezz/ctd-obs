@@ -1,10 +1,11 @@
 /******************************************************************************
     CTD OBS: the first-run step (integration gap 16).
 
-    On a fresh config CTD OBS asks to pair with CTD Relay instead of opening
-    OBS's auto-configuration wizard straight away. "Pair with CTD Relay"
-    shows the CTD Relay dock ready for its address; the wizard stays one
-    click away (a button here, and Tools ▸ Auto-Configuration Wizard).
+    On a fresh config CTD OBS welcomes the user with OBS's auto-configuration
+    wizard as the first choice, and pairing with CTD Relay as the second, for
+    those who use it. "Pair with CTD Relay" shows the CTD Relay dock ready for
+    its address; both stay one click away later (Tools ▸ Auto-Configuration
+    Wizard, CTD ▸ CTD Relay).
     Without the CTD plugin it runs the wizard as OBS does.
 
     Called here, registered by the CTD plugin (ctd-obs-plugin, src/ui/multistream-dock.cpp):
@@ -61,10 +62,11 @@ void OBSBasic::CtdFirstRunWelcome()
 	box.setTextFormat(Qt::PlainText);
 	box.setText(QTStr("CTD.Welcome.Heading"));
 	box.setInformativeText(QTStr("CTD.Welcome.Text"));
-	QPushButton *pair = box.addButton(QTStr("CTD.Welcome.Pair"), QMessageBox::AcceptRole);
-	QPushButton *wizard = box.addButton(QTStr("CTD.Welcome.Wizard"), QMessageBox::ActionRole);
+	/* CTD OBS stands on its own: the setup wizard comes first, CTD Relay is for those who use it (Juan, 2026-11-28) */
+	QPushButton *wizard = box.addButton(QTStr("CTD.Welcome.Wizard"), QMessageBox::AcceptRole);
+	QPushButton *pair = box.addButton(QTStr("CTD.Welcome.Pair"), QMessageBox::ActionRole);
 	box.addButton(QTStr("CTD.Welcome.Later"), QMessageBox::RejectRole);
-	box.setDefaultButton(pair);
+	box.setDefaultButton(wizard);
 	box.exec();
 
 	if (box.clickedButton() == pair) {

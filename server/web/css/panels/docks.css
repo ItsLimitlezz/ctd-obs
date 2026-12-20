@@ -1,0 +1,144 @@
+/* Dock panels: Scenes, Sources, Audio Mixer, Scene Transitions, Controls. Tokens only. */
+
+/* scenes */
+#scenes .list-row.program {
+  border-color: var(--border-control);
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program {
+  border-color: var(--on-air);
+  background: var(--color-live-soft);
+}
+#scenes .list-row.preview {
+  border-color: var(--color-preview);
+  background: var(--color-preview-soft);
+}
+#scenes .list-row.program.preview {
+  background: var(--bg-hover);
+}
+.on-air #scenes .list-row.program.preview {
+  background: var(--color-live-soft);
+}
+
+/* sources */
+#sources .hidden-item .name {
+  color: var(--color-text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--color-line-strong);
+}
+#sources .eye:not(.on),
+#sources .lock.on {
+  color: var(--color-warn);
+}
+
+/* audio mixer */
+.mixer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-2);
+  border-radius: var(--radius-1);
+  border: 1px solid transparent;
+}
+.strip-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.strip .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+.strip .db {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.strip-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.strip .mute {
+  flex: none;
+  min-width: 92px;
+}
+.strip .mute.on {
+  --btn-bg: var(--danger-soft);
+  --btn-border: var(--danger);
+  color: var(--danger);
+}
+.strip.muted .meter {
+  opacity: 0.4;
+}
+.strip.muted {
+  border-color: var(--danger-soft);
+}
+
+/* transitions + controls */
+#dock-transitions .stack,
+#dock-controls .stack {
+  padding: var(--space-1);
+}
+#dock-controls .btn {
+  justify-content: flex-start;
+}
+
+/* status pills never squeeze the scene name away: they wrap under it when the dock is narrow */
+#scenes .list-row {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+#scenes .list-row .name {
+  flex: 1 1 8ch;
+  min-width: 8ch;
+}
+#scenes .list-row .pill {
+  flex: none;
+}
+
+/* the "live: a click goes to Program" hint */
+.hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--color-warn-soft);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.hint > .icon {
+  color: var(--warn);
+  flex: none;
+}
+.hint > span {
+  flex: 1;
+}
+
+/* a narrow dock: a button's words wrap instead of running past its edge */
+.dock-body .btn {
+  white-space: normal;
+  line-height: 1.2;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+.dock-body .btn-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

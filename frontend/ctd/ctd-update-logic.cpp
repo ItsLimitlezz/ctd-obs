@@ -278,6 +278,11 @@ bool CtdUpToDateCacheValid(long long now, long long cachedAt, const std::string 
 	       cachedChannel == channel;
 }
 
+bool CtdLaunchCooldownActive(long long now, long long retryAfter)
+{
+	return retryAfter > 0 && now < retryAfter && retryAfter - now <= kCtdUpdateFailCooldownSeconds;
+}
+
 const char *CtdCheckStatusName(CtdCheckResult::Status status)
 {
 	switch (status) {

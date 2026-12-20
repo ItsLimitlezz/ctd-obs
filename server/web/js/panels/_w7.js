@@ -1,0 +1,118 @@
+// Helpers shared by lane W7's panels (controls, transitions, studio, stats, logs, outputs).
+// Everything from OBS goes in with textContent, never as HTML.
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k in el && typeof v !== 'string') el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c === undefined || c === null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+// ------------------------------------------------------------------ css
+
+// the styles are css/lanes/w7.css, linked by index.html
+export function ensureCss() {}
+
+// ------------------------------------------------------------------ formatting
+
+export const fmt = {
+  // "00:01:05.250" -> "00:01:05"; anything odd -> "00:00:00"
+  timecode(tc) {
+    const m = /^(\d+):(\d\d):(\d\d)/.exec(tc || '');
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}:${m[3]}` : '00:00:00';
+  },
+  bytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+    if (n >= 1e3) return `${Math.round(n / 1e3)} kB`;
+    return `${n} B`;
+  },
+  mb(n) {
+    n = Number(n) || 0;
+    return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
+  },
+  kbps(n) {
+    n = Number(n) || 0;
+    return n >= 1000 ? `${(n / 1000).toFixed(1)} Mb/s` : `${Math.round(n)} kb/s`;
+  },
+  pct(part, whole) {
+    return whole > 0 ? (100 * part) / whole : 0;
+  },
+};
+
+// ------------------------------------------------------------------ redaction
+
+// the rules live in ../core/redact.js (CTD OBS Web's server masks /api/logs with the same ones)
+export { redact } from '../core/redact.js';
+
+// ------------------------------------------------------------------ small things
+
+export function savedSetting(name, fallback) {
+  try {
+    const v = localStorage.getItem(`ctd-obs-web.w7.${name}`);
+    return v === null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+}
+export function saveSetting(name, value) {
+  try {
+    localStorage.setItem(`ctd-obs-web.w7.${name}`, JSON.stringify(value));
+  } catch {
+    // private window: the setting just lasts until reload
+  }
+}
+
+// ctx.ui does the toasts and the "run a request, show a failure" wrapper
+export function toast(ctx, text, bad = false) {
+  ctx.ui.toast(text, bad ? 'error' : 'ok');
+}
+export async function attempt(ctx, fn, what) {
+  return ctx.ui.attempt(fn, what);
+}
+
+// Subscriptions a panel owns. ctx.obs.on / ctx.obs.every are undone by the shell when the panel unmounts and
+// survive reconnects; `stopped` lets a panel give up on its own (an old server without a request it needs).
+export function owner(ctx) {
+  let stopped = false;
+  return {
+    get stopped() {
+      return stopped;
+    },
+    on(type, fn) {
+      ctx.obs.on(type, (d) => !stopped && fn(d || {}));
+    },
+    // fn now, then every `ms` while connected and visible; never two at once
+    every(ms, fn) {
+      let busy = false;
+      const run = async () => {
+        if (stopped || busy) return;
+        busy = true;
+        try {
+          await fn();
+        } catch {
+          // the next tick tries again
+        } finally {
+          busy = false;
+        }
+      };
+      ctx.obs.onConnect(run);
+      ctx.obs.every(ms, run);
+      return run;
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}
