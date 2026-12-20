@@ -531,6 +531,17 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
     assert.ok(asked.length && asked.every((c) => typeof c.requestData.requestData.maxBytes === 'number'), 'maxBytes, not tail');
   });
 
+  it('GET /api/logs?tail=5000 asks for the plugin\'s full 1 MiB', async () => {
+    obs.fake.calls.length = 0;
+    obs.fake.state.log = Array.from({ length: 20 }, (_, i) => `12:00:${String(i).padStart(2, '0')}.000: line ${i}`);
+    const r = await get(`${w.base}/obs/api/logs?tail=5000`, signed('GET', '/obs/api/logs?tail=5000'));
+    assert.equal(r.status, 200);
+    await r.text();
+    const asked = obs.fake.calls.filter((c) => c.requestType === 'CallVendorRequest' && c.requestData.requestType === 'GetCurrentLog');
+    assert.ok(asked.length, 'GetCurrentLog was asked');
+    assert.equal(asked[asked.length - 1].requestData.requestData.maxBytes, 1048576);
+  });
+
   it('GET /api/logs: no log file is a 503 with the reason, not an empty 200', async () => {
     obs.fake.state.logMissing = true;
     const r = await get(`${w.base}/obs/api/logs?tail=10`, signed('GET', '/obs/api/logs?tail=10'));
@@ -541,8 +552,22 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
 
   it('GET /api/logs?tail=N: the last N lines, 1 to 5000', async () => {
     obs.fake.state.log = Array.from({ length: 20 }, (_, i) => `12:00:${String(i).padStart(2, '0')}.000: line ${i}`);
-    const text = await (await get(`${w.base}/obs/api/logs?tail=3`, signed('GET', '/obs/api/logs?tail=3'))).text();
+    const r = await get(`${w.base}/obs/api/logs?tail=3`, signed('GET', '/obs/api/logs?tail=3'));
+    const text = await r.text();
     assert.deepEqual(text.trimEnd().split('\n').map((l) => l.split(': ')[1]), ['line 17', 'line 18', 'line 19']);
+    assert.equal(r.headers.get('x-log-lines'), '3');
+    assert.equal(r.headers.get('x-log-truncated'), null); // the whole log fit, nothing was cut
+  });
+
+  it('GET /api/logs: fewer lines than asked is marked', async () => {
+    obs.fake.state.log = Array.from({ length: 3000 }, (_, i) => `12:00:00.000: ${'x'.repeat(480)} ${i}`);
+    const r = await get(`${w.base}/obs/api/logs?tail=5000`, signed('GET', '/obs/api/logs?tail=5000'));
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('x-log-truncated'), '1');
+    const body = await r.text();
+    const count = body.trimEnd().split('\n').length;
+    assert.equal(r.headers.get('x-log-lines'), String(count));
+    assert.ok(count < 5000 && count > 1500, `sent ${count} lines`);
   });
 
   it('/healthz has render time, lags, memory and the recording', async () => {

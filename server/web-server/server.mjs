@@ -461,13 +461,16 @@ export function createWebServer(opts = {}) {
       const tail = Math.max(1, Math.min(5000, m ? Number(m[1]) : 500));
       if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
       // the plugin's GetCurrentLog {maxBytes} → {ok, fileName, text, truncated} (the end of OBS's newest log, from a
-      // whole line), or {ok: false, error} (e.g. "no log file"). About 400 bytes a line, within its 1 KiB to 1 MiB.
+      // whole line), or {ok: false, error} (e.g. "no log file"). About 1 KiB a line, never less than 64 KiB, never
+      // more than the plugin's 1 MiB.
       let lines;
+      let truncated = false;
       try {
-        const maxBytes = Math.max(1024, Math.min(1024 * 1024, tail * 400));
+        const maxBytes = Math.min(1024 * 1024, Math.max(64 * 1024, tail * 1024));
         const r = await obsLink.call('CallVendorRequest', { vendorName: 'ctd', requestType: 'GetCurrentLog', requestData: { maxBytes } });
         const d = r.responseData || {};
         if (d.ok === false) return json(res, 503, { error: `The video log can't be read (${String(d.error || 'no reason given').slice(0, 120)}).` });
+        truncated = d.truncated === true;
         if (Array.isArray(d.lines)) lines = d.lines; // an older answer shape
         else if (typeof d.text === 'string') lines = d.text.split(/\r?\n/);
         else return json(res, 503, { error: "The video log can't be read (no text in the answer)." });
@@ -475,8 +478,11 @@ export function createWebServer(opts = {}) {
       } catch (err) {
         return json(res, 503, { error: String(err.message || 'no log').slice(0, 200) });
       }
-      const text = lines.slice(-tail).map((l) => redact(String(l)).replace(/[\r\n]+/g, ' ')).join('\n');
-      return send(res, 200, req.method === 'HEAD' ? '' : `${text}\n`);
+      const sent = lines.slice(-tail);
+      const text = sent.map((l) => redact(String(l)).replace(/[\r\n]+/g, ' ')).join('\n');
+      const headers = { 'x-log-lines': String(sent.length) };
+      if (truncated && sent.length < tail) headers['x-log-truncated'] = '1'; // the log had more lines than we could send
+      return send(res, 200, req.method === 'HEAD' ? '' : `${text}\n`, undefined, headers);
     }
 
     return send(res, 404, 'Not found');
