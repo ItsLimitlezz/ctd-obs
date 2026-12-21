@@ -12,7 +12,8 @@
 
     Mode ([CTD] NDIMode in user.ini): off (default) / send. While off, the
     NDI library isn't loaded. CTD_OBS_NDI=send|off in the environment
-    overrides it for the launch (CTD OBS Server in a container).
+    overrides it at launch (CTD OBS Server in a container), until a
+    SetNdiMode request sets the mode.
     --ctd-no-ndi and OBS's safe mode force off for the launch. Switching to
     off stops every sender at once.
 
@@ -136,6 +137,9 @@ SenderSlots &Slots()
 
 /* ------------------------------------------------------------------------------------------------ config */
 
+/* true once a SetNdiMode request has set the mode; CTD_OBS_NDI stops applying then */
+static bool modeSetByRequest = false;
+
 static void ReadConfig()
 {
 	config_t *config = obs_frontend_get_user_config();
@@ -147,8 +151,10 @@ static void ReadConfig()
 	config_set_default_bool(config, kSection, kKeySendProgram, true);
 	config_set_default_bool(config, kSection, kKeySendVertical, false);
 	configuredMode = ParseMode(config_get_string(config, kSection, kKeyMode));
-	/* CTD OBS Server in a container: CTD_OBS_NDI=send|off overrides the saved setting for this launch (#134) */
-	if (const char *env = std::getenv("CTD_OBS_NDI")) {
+	/* CTD OBS Server in a container: CTD_OBS_NDI=send|off overrides the saved setting at launch (#134), until a
+	 * SetNdiMode request (Relay, CTD OBS Web) chooses the mode; after that the request's choice stands. */
+	const char *env = modeSetByRequest ? nullptr : std::getenv("CTD_OBS_NDI");
+	if (env) {
 		if (std::strcmp(env, "send") == 0) {
 			configuredMode = Mode::Send;
 		} else if (std::strcmp(env, "off") == 0) {
@@ -387,6 +393,7 @@ bool SetMode(const char *mode, int program, int vertical, std::string &error)
 		config_set_bool(config, kSection, kKeySendVertical, vertical != 0);
 	}
 	config_save_safe(config, "tmp", nullptr);
+	modeSetByRequest = true;
 	ReadConfig();
 	Apply();
 	return true;

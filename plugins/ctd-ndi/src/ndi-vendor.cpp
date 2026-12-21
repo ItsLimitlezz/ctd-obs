@@ -10,8 +10,9 @@
       GetNdiFilters       {}                                 -> {ok:true, filters:[{sourceName, filterName, enabled, state}]}
 
     SetNdiMode's program / vertical only apply when the request has the key
-    (obs_data_has_user_value); without it they stay as they are. CTD_OBS_NDI,
-    when set, still wins for this launch.
+    (obs_data_has_user_value); without it they stay as they are. CTD_OBS_NDI
+    sets the mode at launch; once SetNdiMode is called, its mode stands (so
+    Relay can turn NDI off in a container started with CTD_OBS_NDI=send).
 
     Adding or removing a per-source NDI filter is done with obs-websocket's own
     CreateSourceFilter / RemoveSourceFilter, filterKind "ctd_ndi_filter".
