@@ -19,6 +19,8 @@ export default ({ state }) => {
     dropped: 0,
     program: state.ndiConfigured === 'send' && !state.ndiPaused && state.ndiProgram,
     vertical: state.ndiConfigured === 'send' && !state.ndiPaused && state.ndiVertical,
+    sendProgram: state.ndiProgram,
+    sendVertical: state.ndiVertical,
     systemPieces: [],
   });
   const need = () => {

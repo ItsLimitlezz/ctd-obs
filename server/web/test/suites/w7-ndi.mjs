@@ -35,6 +35,14 @@ export default async function ({ page, fake, check, until, openNav }) {
   await page.click(`${N} [data-act=mode]`);
   check(await until(() => fake.state.ndiConfigured === 'off'), 'NDI: Turn NDI off');
 
+  // saved somewhere else (the desktop Settings): the checkboxes follow the status, not the panel's own guess
+  fake.state.ndiProgram = false;
+  fake.state.ndiVertical = true;
+  check(await until(async () => !(await page.isChecked(`${N} [data-role=program]`)) &&
+    (await page.isChecked(`${N} [data-role=vertical]`))), 'NDI: the checkboxes show the saved choices');
+  fake.state.ndiProgram = true;
+  fake.state.ndiVertical = false;
+
   fake.state.ndiAvailable = false;
   check(await until(() => page.isVisible(`${N} [data-role=unavailable]`)), 'NDI: a server without NDI says so');
   fake.state.ndiAvailable = true;

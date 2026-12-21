@@ -6,14 +6,15 @@
 // Relay Max (ONE-APP.md): Relay controls NDI from its own web app, so this panel is hidden when supervised.
 // The vendor "ctd-ndi" answers under obs-websocket's CallVendorRequest:
 //   GetNdiStatus  {}  -> {ok, mode:"off"|"send", configured, paused, launchDisabled, loaded, version, installed,
-//                          message, senders, maxSenders, dropped, program, vertical, systemPieces}
+//                          message, senders, maxSenders, dropped, program, vertical, sendProgram, sendVertical,
+//                          systemPieces}
 //   SetNdiMode    {mode, program?, vertical?}  -> {ok, error?, ...status fields}
 //   SetupNdi      {}  -> {ok, message, ...status fields}
 //   SetNdiPaused  {paused}  -> {ok, ...status fields}
 //   GetNdiFilters {}  -> {ok, filters:[{sourceName, filterName, enabled, state}]}
-// `program` and `vertical` in the status say whether that sender is RUNNING now; the saved choice is not in the
-// status, so the panel keeps the checkbox state the user last set (start: program checked, vertical unchecked) and
-// sends both with every SetNdiMode.
+// `program` and `vertical` in the status say whether that sender is RUNNING now; `sendProgram` and `sendVertical` are
+// the saved choices, which the checkboxes show (an older module without them: program checked, vertical unchecked).
+// Every SetNdiMode sends both.
 import { h, ensureCss, owner, toast } from './_w7.js';
 
 export const panel = {
@@ -115,7 +116,9 @@ export const panel = {
       const send = st.configured === 'send';
       modeBtn.textContent = send ? 'Turn NDI off' : 'Turn NDI on';
       modeBtn.setAttribute('data-on', String(send));
-      // the status says what is running, not what the user chose: the checkboxes keep s
+      // the checkboxes show the saved choices, not what is running now
+      if (typeof st.sendProgram === 'boolean') s.program = st.sendProgram;
+      if (typeof st.sendVertical === 'boolean') s.vertical = st.sendVertical;
       programBox.checked = s.program;
       verticalBox.checked = s.vertical;
       pauseBtn.textContent = st.paused ? 'Resume' : 'Pause every sender';
