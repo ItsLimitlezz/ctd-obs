@@ -22,7 +22,7 @@ export const panel = {
     ensureCss();
     const { obs } = ctx;
     const own = owner(ctx);
-    const s = { lines: [], offset: null, follow: savedSetting('logFollow', true), tail: savedSetting('logTail', 500), query: '' };
+    const s = { lines: [], short: false, offset: null, follow: savedSetting('logFollow', true), tail: savedSetting('logTail', 500), query: '' };
 
     const search = h('input', { type: 'search', 'aria-label': 'Search the log', placeholder: 'Search', 'data-role': 'search', oninput: () => { s.query = search.value; draw(); } });
     const tail = h('select', { 'aria-label': 'Lines to load', 'data-role': 'tail', onchange: () => { s.tail = Number(tail.value); saveSetting('logTail', s.tail); reload(); } },
@@ -78,7 +78,8 @@ export const panel = {
         frag.append(div);
       }
       view.replaceChildren(frag);
-      count.textContent = q ? `${shown.length} of ${s.lines.length} lines match` : `${s.lines.length} lines`;
+      const left = s.short ? ' (the lines are long, so only these fit; older lines are left out)' : '';
+      count.textContent = (q ? `${shown.length} of ${s.lines.length} lines match` : `${s.lines.length} lines`) + left;
       if (s.follow) scroll();
     }
     const scroll = () => {
@@ -98,12 +99,15 @@ export const panel = {
       if (r.ok === false) throw Object.assign(new Error(r.error || 'no log'), { noLog: true });
       const raw = Array.isArray(r.lines) ? r.lines : typeof r.text === 'string' ? r.text.split(/\r?\n/) : [];
       while (raw.length && raw[raw.length - 1] === '') raw.pop();
-      return { raw: raw.slice(-lines), file: r.fileName || '' };
+      // fewer lines than asked AND the plugin cut bytes off: older lines were left out
+      const short = r.truncated === true && raw.length < lines;
+      return { raw: raw.slice(-lines), file: r.fileName || '', short };
     }
     async function reload() {
       try {
-        const { raw, file } = await read(s.tail);
+        const { raw, file, short } = await read(s.tail);
         s.lines = [];
+        s.short = short;
         add(raw);
         s.file = file;
         s.offset = 0; // following is on
@@ -124,8 +128,9 @@ export const panel = {
       if (s.offset === null) return reload(); // no log yet: look again
       let raw;
       let file;
+      let short;
       try {
-        ({ raw, file } = await read(500));
+        ({ raw, file, short } = await read(500));
       } catch (err) {
         if (err.noLog) return noLog(err);
         throw err;
@@ -133,6 +138,7 @@ export const panel = {
       const fresh = raw.map((t) => redact(String(t).replace(/\s+$/, '')));
       if (file !== s.file) { // a new log file: start again
         s.lines = [];
+        s.short = short;
         s.file = file;
         add(raw);
         draw();
@@ -141,7 +147,7 @@ export const panel = {
       // the new lines are the ones after the lines shown (core/log-overlap.js: the earliest place the last 50 shown lines
       // appear in this window); if they aren't in it any more, show the window afresh
       const { start, reset } = newFrom(s.lines.map((l) => l.text), fresh);
-      if (reset) s.lines = [];
+      if (reset) { s.lines = []; s.short = short; }
       const added = raw.slice(start);
       if (added.length) {
         add(added);

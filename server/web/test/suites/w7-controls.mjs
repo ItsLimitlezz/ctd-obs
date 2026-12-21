@@ -339,6 +339,16 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   check(!copied.includes('203.0.113.9') && !copied.includes('live_123456789'), 'logs: the copy is redacted too');
   check(!/upload/i.test(await page.textContent(`${L} .w7-logs`)) || (await page.textContent(`${L} .w7-logs`)).includes('turned off'), 'logs: no upload button');
   check((await page.$$(`${L} .w7-logs button`)).length === 2, 'logs: only Follow and Copy');
+  // a log with long lines: fewer lines than "Last 200" fit, and the count says older ones are left out
+  const shortLog = fake.state.log;
+  check(!(await page.textContent(`${L} [data-role=count]`)).includes('left out'), 'logs: a whole tail has no left-out note');
+  fake.state.log = Array.from({ length: 1000 }, (_, i) => `12:30:00.000: long line ${i} ${'word '.repeat(120)}`);
+  await page.selectOption(`${L} [data-role=tail]`, '200');
+  check(await until(async () => (await page.textContent(`${L} [data-role=count]`)).includes('left out')), 'logs: a cut-short tail says older lines are left out');
+  check((await page.$$(`${L} .w7-logline`)).length < 200, 'logs: and shows fewer than 200 lines');
+  fake.state.log = shortLog;
+  await page.selectOption(`${L} [data-role=tail]`, '500');
+  check(await until(async () => !(await page.textContent(`${L} [data-role=count]`)).includes('left out')), 'logs: the note goes when the whole tail fits again');
   await page.keyboard.press('Escape');
 
   // ============================================================ older server: nothing broken is shown
