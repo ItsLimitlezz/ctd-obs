@@ -11,8 +11,13 @@
     At most 8 senders run at once, all kinds together.
 
     Mode ([CTD] NDIMode in user.ini): off (default) / send. While off, the
-    NDI library isn't loaded. --ctd-no-ndi and OBS's safe mode force off for
-    the launch. Switching to off stops every sender at once.
+    NDI library isn't loaded. CTD_OBS_NDI=send|off in the environment
+    overrides it for the launch (CTD OBS Server in a container).
+    --ctd-no-ndi and OBS's safe mode force off for the launch. Switching to
+    off stops every sender at once.
+
+    obs-websocket vendor "ctd-ndi" (ndi-vendor.cpp): GetNdiStatus, SetNdiMode,
+    SetupNdi, SetNdiPaused, GetNdiFilters.
 
     Global procs (obs_get_proc_handler()), for the CTD OBS app:
 
@@ -54,6 +59,7 @@
 #include <util/config-file.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 
 OBS_DECLARE_MODULE()
@@ -141,6 +147,14 @@ static void ReadConfig()
 	config_set_default_bool(config, kSection, kKeySendProgram, true);
 	config_set_default_bool(config, kSection, kKeySendVertical, false);
 	configuredMode = ParseMode(config_get_string(config, kSection, kKeyMode));
+	/* CTD OBS Server in a container: CTD_OBS_NDI=send|off overrides the saved setting for this launch (#134) */
+	if (const char *env = std::getenv("CTD_OBS_NDI")) {
+		if (std::strcmp(env, "send") == 0) {
+			configuredMode = Mode::Send;
+		} else if (std::strcmp(env, "off") == 0) {
+			configuredMode = Mode::Off;
+		}
+	}
 	sendProgram = config_get_bool(config, kSection, kKeySendProgram);
 	sendVertical = config_get_bool(config, kSection, kKeySendVertical);
 }
@@ -500,6 +514,7 @@ bool obs_module_load(void)
 
 void obs_module_post_load(void)
 {
+	RegisterVendor();
 	/* loads the NDI library only if the mode needs it */
 	Apply();
 }
