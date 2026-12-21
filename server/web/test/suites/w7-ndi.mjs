@@ -1,0 +1,43 @@
+// Lane W7: the NDI panel (the CTD NDI module's vendor "ctd-ndi"). The fake's state is fake.state.ndi*;
+// fake.state.ndiLast records the last SetNdiMode request (what the panel sent with it).
+export default async function ({ page, fake, check, until, openNav }) {
+  const N = '#drawer-ndi';
+  const stateText = () => page.textContent(`${N} [data-role=state]`);
+
+  await openNav(page, 'ndi');
+  check(await until(async () => (await stateText()).includes('NDI is off.')), 'NDI: the panel opens');
+
+  await page.click(`${N} [data-act=mode]`);
+  check(await until(async () => fake.state.ndiConfigured === 'send' &&
+    fake.state.ndiLast.program === true && fake.state.ndiLast.vertical === false), 'NDI: Turn NDI on sends mode send with program and vertical');
+
+  check(await until(async () => (await stateText()).includes('2 of 8 senders running, program')), 'NDI: the state line counts the senders');
+
+  await page.click(`${N} [data-role=vertical]`);
+  check(await until(() => fake.state.ndiVertical === true), 'NDI: ticking Vertical while on sends it');
+
+  await page.click(`${N} [data-act=pause]`);
+  check(await until(async () => fake.state.ndiPaused === true && (await stateText()).includes('paused')), 'NDI: pause stops every sender');
+
+  await page.click(`${N} [data-act=pause]`);
+  check(await until(() => fake.state.ndiPaused === false), 'NDI: resume');
+
+  check(await until(async () => (await page.$(`${N} [data-row="Camera/NDI® Output"]`)) !== null &&
+    (await page.textContent(`${N} [data-row="Camera/NDI® Output"]`)).includes('Sending')), 'NDI: per-source senders are listed');
+
+  fake.state.ndiFilters = [];
+  check(await until(async () => (await page.textContent(`${N} [data-role=filters]`)).includes('No NDI® Output filters')), 'NDI: no filters says how to add one');
+
+  fake.state.ndiLaunchDisabled = true;
+  check(await until(() => page.isVisible(`${N} [data-role=launch]`)), 'NDI: launch-disabled is said');
+  fake.state.ndiLaunchDisabled = false;
+
+  await page.click(`${N} [data-act=mode]`);
+  check(await until(() => fake.state.ndiConfigured === 'off'), 'NDI: Turn NDI off');
+
+  fake.state.ndiAvailable = false;
+  check(await until(() => page.isVisible(`${N} [data-role=unavailable]`)), 'NDI: a server without NDI says so');
+  fake.state.ndiAvailable = true;
+
+  fake.state.ndiFilters = [{ sourceName: 'Camera', filterName: 'NDI® Output', enabled: true, state: 'Sending' }];
+}

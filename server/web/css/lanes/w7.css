@@ -165,3 +165,9 @@
 @media (min-width: 721px) {
   .btn-output { min-width: 13rem; }
 }
+
+/* ndi */
+.w7-warn { color: var(--w7-warn); font-weight: 600; margin: 8px 0; }
+.w7-ndi table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.w7-ndi th, .w7-ndi td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--w7-line); }
+.w7-ndi th { color: var(--w7-dim); font: 700 11px var(--w7-display); letter-spacing: .06em; text-transform: uppercase; }
