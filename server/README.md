@@ -100,7 +100,7 @@ that copy. The mount is only needed for that first set-up. Any other version: "i
 and NDI stays off.
 
 **2. Switching it on.**
-- `CTD_OBS_NDI=send` (or `off`) in the environment overrides the saved setting for that launch.
+- `CTD_OBS_NDI=send` (or `off`) in the environment sets the mode at launch; a later `SetNdiMode` request (Relay, CTD OBS Web) takes over from it.
 - Or, over obs-websocket, the vendor `ctd-ndi`: `GetNdiStatus`, `SetNdiMode {mode, program?, vertical?}`,
   `SetupNdi`, `SetNdiPaused {paused}` (every sender off at once, the setting kept) and `GetNdiFilters`. Per-source
   senders are obs-websocket's own `CreateSourceFilter` / `RemoveSourceFilter` with `filterKind: "ctd_ndi_filter"`.
