@@ -54,6 +54,7 @@
 #include <util/config-file.h>
 
 #include <atomic>
+#include <cstring>
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("ctd-ndi", "en-US")
@@ -261,6 +262,11 @@ static void Apply()
 
 /* ------------------------------------------------------------------------------------------------ procs */
 
+/* The vendor actions (ndi-vendor.cpp calls them too), defined after the procs */
+void StatusToData(obs_data_t *data);
+bool Setup(std::string &message);
+void SetPaused(bool want);
+
 static void ProcApply(void *, calldata_t *)
 {
 	ReadConfig();
@@ -270,6 +276,110 @@ static void ProcApply(void *, calldata_t *)
 static void ProcSetup(void *, calldata_t *cd)
 {
 	std::string message;
+	const bool ok = Setup(message);
+	calldata_set_bool(cd, "ok", ok);
+	calldata_set_string(cd, "message", message.c_str());
+}
+
+static void ProcPause(void *, calldata_t *cd)
+{
+	SetPaused(calldata_bool(cd, "paused"));
+}
+
+static void ProcStatus(void *, calldata_t *cd)
+{
+	obs_data_t *data = obs_data_create();
+	StatusToData(data);
+	calldata_set_string(cd, "mode", obs_data_get_string(data, "mode"));
+	calldata_set_string(cd, "configured", obs_data_get_string(data, "configured"));
+	calldata_set_bool(cd, "paused", obs_data_get_bool(data, "paused"));
+	calldata_set_bool(cd, "launch_disabled", obs_data_get_bool(data, "launchDisabled"));
+	calldata_set_bool(cd, "loaded", obs_data_get_bool(data, "loaded"));
+	calldata_set_string(cd, "version", obs_data_get_string(data, "version"));
+	calldata_set_string(cd, "installed", obs_data_get_string(data, "installed"));
+	calldata_set_string(cd, "message", obs_data_get_string(data, "message"));
+	calldata_set_int(cd, "senders", obs_data_get_int(data, "senders"));
+	calldata_set_int(cd, "max_senders", obs_data_get_int(data, "maxSenders"));
+	calldata_set_int(cd, "dropped", obs_data_get_int(data, "dropped"));
+	calldata_set_bool(cd, "program", obs_data_get_bool(data, "program"));
+	calldata_set_bool(cd, "vertical", obs_data_get_bool(data, "vertical"));
+	std::string pieces;
+	obs_data_array_t *arr = obs_data_get_array(data, "systemPieces");
+	const size_t count = arr ? obs_data_array_count(arr) : 0;
+	for (size_t i = 0; i < count; i++) {
+		obs_data_t *item = obs_data_array_item(arr, i);
+		if (!pieces.empty()) {
+			pieces += "\n";
+		}
+		pieces += obs_data_get_string(item, "path");
+		obs_data_release(item);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(data);
+	calldata_set_string(cd, "system_pieces", pieces.c_str());
+}
+
+static void ProcFilterState(void *, calldata_t *cd)
+{
+	auto *filter = static_cast<obs_source_t *>(calldata_ptr(cd, "filter"));
+	calldata_set_string(cd, "state", FilterState(filter).c_str());
+}
+
+/* ------------------------------------------------------------------------------------------------ actions for the vendor requests */
+
+void StatusToData(obs_data_t *data)
+{
+	const LoadState state = CurrentLoadState();
+	obs_data_set_string(data, "mode", ModeName(currentMode.load()));
+	obs_data_set_string(data, "configured", ModeName(configuredMode));
+	obs_data_set_bool(data, "paused", paused.load());
+	obs_data_set_bool(data, "launchDisabled", launchDisabled || obs_frontend_is_safe_mode_enabled());
+	obs_data_set_bool(data, "loaded", state.loaded);
+	obs_data_set_string(data, "version", state.version.c_str());
+	obs_data_set_string(data, "installed", InstalledVersion().c_str());
+	obs_data_set_string(data, "message", (lastMessage.empty() ? state.message : lastMessage).c_str());
+	obs_data_set_int(data, "senders", slots.InUse());
+	obs_data_set_int(data, "maxSenders", slots.Max());
+	obs_data_set_int(data, "dropped", static_cast<long long>(Sender::DroppedTotal()));
+	obs_data_set_bool(data, "program", programSend.output && obs_output_active(programSend.output));
+	obs_data_set_bool(data, "vertical", verticalSend.output && obs_output_active(verticalSend.output));
+	obs_data_array_t *pieces = obs_data_array_create();
+	for (const std::string &piece : SystemPiecesFound()) {
+		obs_data_t *item = obs_data_create();
+		obs_data_set_string(item, "path", piece.c_str());
+		obs_data_array_push_back(pieces, item);
+		obs_data_release(item);
+	}
+	obs_data_set_array(data, "systemPieces", pieces);
+	obs_data_array_release(pieces);
+}
+
+bool SetMode(const char *mode, int program, int vertical, std::string &error)
+{
+	if (!mode || (std::strcmp(mode, "off") != 0 && std::strcmp(mode, "send") != 0)) {
+		error = std::string("mode must be \"off\" or \"send\", not \"") + (mode ? mode : "") + "\"";
+		return false;
+	}
+	config_t *config = obs_frontend_get_user_config();
+	if (!config) {
+		error = "no user config";
+		return false;
+	}
+	config_set_string(config, kSection, kKeyMode, mode);
+	if (program >= 0) {
+		config_set_bool(config, kSection, kKeySendProgram, program != 0);
+	}
+	if (vertical >= 0) {
+		config_set_bool(config, kSection, kKeySendVertical, vertical != 0);
+	}
+	config_save_safe(config, "tmp", nullptr);
+	ReadConfig();
+	Apply();
+	return true;
+}
+
+bool Setup(std::string &message)
+{
 	const bool ok = SetupFromRuntime(message);
 	lastMessage = message;
 	if (ok) {
@@ -280,13 +390,11 @@ static void ProcSetup(void *, calldata_t *cd)
 			message += " " + state.message;
 		}
 	}
-	calldata_set_bool(cd, "ok", ok);
-	calldata_set_string(cd, "message", message.c_str());
+	return ok;
 }
 
-static void ProcPause(void *, calldata_t *cd)
+void SetPaused(bool want)
 {
-	const bool want = calldata_bool(cd, "paused");
 	if (paused.exchange(want) != want) {
 		CTD_NDI_LOG(LOG_INFO, "NDI %s", want ? "paused: every sender stopped" : "resumed");
 	}
@@ -294,36 +402,30 @@ static void ProcPause(void *, calldata_t *cd)
 	ReconcileSends();
 }
 
-static void ProcStatus(void *, calldata_t *cd)
+static void AddFilterEntry(obs_source_t *source, obs_source_t *filter, void *data)
 {
-	const LoadState state = CurrentLoadState();
-	std::string pieces;
-	for (const std::string &piece : SystemPiecesFound()) {
-		if (!pieces.empty()) {
-			pieces += "\n";
-		}
-		pieces += piece;
+	const char *id = obs_source_get_unversioned_id(filter);
+	if (!id || std::strcmp(id, "ctd_ndi_filter") != 0) {
+		return;
 	}
-	calldata_set_string(cd, "mode", ModeName(currentMode.load()));
-	calldata_set_string(cd, "configured", ModeName(configuredMode));
-	calldata_set_bool(cd, "paused", paused.load());
-	calldata_set_bool(cd, "launch_disabled", launchDisabled || obs_frontend_is_safe_mode_enabled());
-	calldata_set_bool(cd, "loaded", state.loaded);
-	calldata_set_string(cd, "version", state.version.c_str());
-	calldata_set_string(cd, "installed", InstalledVersion().c_str());
-	calldata_set_string(cd, "message", (lastMessage.empty() ? state.message : lastMessage).c_str());
-	calldata_set_int(cd, "senders", slots.InUse());
-	calldata_set_int(cd, "max_senders", slots.Max());
-	calldata_set_int(cd, "dropped", static_cast<long long>(Sender::DroppedTotal()));
-	calldata_set_bool(cd, "program", programSend.output && obs_output_active(programSend.output));
-	calldata_set_bool(cd, "vertical", verticalSend.output && obs_output_active(verticalSend.output));
-	calldata_set_string(cd, "system_pieces", pieces.c_str());
+	obs_data_t *item = obs_data_create();
+	obs_data_set_string(item, "sourceName", obs_source_get_name(source));
+	obs_data_set_string(item, "filterName", obs_source_get_name(filter));
+	obs_data_set_bool(item, "enabled", obs_source_enabled(filter));
+	obs_data_set_string(item, "state", FilterState(filter).c_str());
+	obs_data_array_push_back(static_cast<obs_data_array_t *>(data), item);
+	obs_data_release(item);
 }
 
-static void ProcFilterState(void *, calldata_t *cd)
+static bool EnumSourceForFilters(void *data, obs_source_t *source)
 {
-	auto *filter = static_cast<obs_source_t *>(calldata_ptr(cd, "filter"));
-	calldata_set_string(cd, "state", FilterState(filter).c_str());
+	obs_source_enum_filters(source, AddFilterEntry, data);
+	return true;
+}
+
+void FiltersToArray(obs_data_array_t *array)
+{
+	obs_enum_all_sources(EnumSourceForFilters, array);
 }
 
 /* ------------------------------------------------------------------------------------------------ frontend events */
