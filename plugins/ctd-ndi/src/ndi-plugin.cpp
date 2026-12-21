@@ -363,6 +363,9 @@ void StatusToData(obs_data_t *data)
 	obs_data_set_int(data, "dropped", static_cast<long long>(Sender::DroppedTotal()));
 	obs_data_set_bool(data, "program", programSend.output && obs_output_active(programSend.output));
 	obs_data_set_bool(data, "vertical", verticalSend.output && obs_output_active(verticalSend.output));
+	/* the saved choices (program / vertical above say what is running now) */
+	obs_data_set_bool(data, "sendProgram", sendProgram);
+	obs_data_set_bool(data, "sendVertical", sendVertical);
 	obs_data_array_t *pieces = obs_data_array_create();
 	for (const std::string &piece : SystemPiecesFound()) {
 		obs_data_t *item = obs_data_create();

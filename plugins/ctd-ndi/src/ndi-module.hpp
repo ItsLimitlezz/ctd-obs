@@ -84,8 +84,8 @@ bool Switching();
 /* ---------------------------------------------------------------- actions for the vendor requests (ndi-plugin.cpp) */
 
 /* Fills `data` with the same fields as ctd_ndi_status, camelCase keys: mode, configured, paused, launchDisabled,
- * loaded, version, installed, message, senders, maxSenders, dropped, program, vertical, systemPieces (an array of
- * objects {"path": "..."}, one entry per piece). */
+ * loaded, version, installed, message, senders, maxSenders, dropped, program, vertical (running now), sendProgram,
+ * sendVertical (the saved choices), systemPieces (an array of objects {"path": "..."}, one entry per piece). */
 void StatusToData(obs_data_t *data);
 
 /* Writes [CTD] NDIMode ("off" / "send") and, if given, NDISendProgram / NDISendVertical to the user config, saves it
