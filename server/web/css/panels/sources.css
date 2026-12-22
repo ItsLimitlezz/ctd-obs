@@ -17,3 +17,15 @@
   #sources .list-row:not(:hover):not(:focus-within):not(.selected) .lock:not(.on),
   #sources .list-row:not(:hover):not(:focus-within):not(.selected) .row-more { display: none; }
 }
+/* colour tags (OBS's "Color" menu): a bar at the row's edge; presets drawn with W0's tokens */
+#sources .list-row { position: relative; }
+#sources .tag-bar { position: absolute; left: 0; top: var(--space-1); bottom: var(--space-1); width: 4px; border-radius: 2px; background: var(--w1-tag, var(--text-faint)); }
+#sources .tag-2 { --w1-tag: var(--danger); }
+#sources .tag-3 { --w1-tag: var(--rec); }
+#sources .tag-4 { --w1-tag: var(--warn); }
+#sources .tag-5 { --w1-tag: var(--success); }
+#sources .tag-6 { --w1-tag: var(--accent); }
+#sources .tag-7 { --w1-tag: color-mix(in srgb, var(--accent) 55%, var(--magenta)); }
+#sources .tag-8 { --w1-tag: var(--magenta); }
+#sources .tag-9 { --w1-tag: var(--text-faint); }
+.w1-color { width: 100%; min-height: var(--touch); padding: var(--space-1); background: var(--bg-elev); border: 1px solid var(--border-control); border-radius: var(--radius); }

@@ -104,8 +104,13 @@ export default ({ state, emit }) => {
   vendor: {
     GetCurrentLog: (d) => {
       if (!state.vendorLog) throw [100, 'No such vendor request'];
-      if (d.sinceOffset !== undefined) return { lines: state.log.slice(d.sinceOffset), offset: state.log.length };
-      return { lines: state.log.slice(-(d.tail || 500)), offset: state.log.length };
+      // as the plugin answers (ctd-obs-plugin src/obs/ws-parity.c): {maxBytes} -> the end of the newest log as text,
+      // from a whole line; {ok: false, error} when there is no log file
+      if (state.logMissing) return { ok: false, error: 'no log file' };
+      const max = Math.max(1024, Math.min(1024 * 1024, d.maxBytes || 256 * 1024));
+      const text = state.log.map((l) => `${l}\n`).join('');
+      const cut = text.length > max ? text.slice(text.indexOf('\n', text.length - max) + 1) : text;
+      return { ok: true, fileName: state.logFile || '2026-12-19 12-00-00.txt', text: cut, truncated: cut.length < text.length };
     },
     CreateTransition: (d) => {
       if (state.transitions.includes(d.transitionName)) return { ok: false, error: 'name taken' };

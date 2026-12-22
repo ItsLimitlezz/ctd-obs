@@ -301,12 +301,54 @@ export default async function ({ page, phone, fake, check, until, sleep, answer,
   fake.state.log.push('12:00:10.000: new line 2');
   await sleep(2600);
   check((await page.$$(`${L} .w7-logline`)).length === 7, 'logs: follow off stops adding');
+  // the plugin has no offsets: following re-reads the end; a repeated line isn't taken for the last one shown
+  await page.click(`${L} [data-act=follow]`); // on again
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 8, 6000), 'logs: follow on again picks up what it missed');
+  fake.state.log.push('12:00:10.000: new line 2');
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 9, 6000) &&
+    (await page.$$eval(`${L} .w7-logline`, (e) => e[e.length - 1].textContent)).includes('new line 2'), 'logs: a repeated line is added, not dropped');
+  // new lines that repeat the last three shown are all added (Codex on #132)
+  const logCountBefore = (await page.$$(`${L} .w7-logline`)).length;
+  const logLast3 = fake.state.log.slice(-3);
+  fake.state.log.push(...logLast3);
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === logCountBefore + 3, 6000), 'logs: new lines that repeat the last three shown are all added');
+  // a new log file (OBS restarted) starts the view again
+  const oldLog = fake.state.log;
+  fake.state.logFile = '2026-12-19 13-00-00.txt';
+  fake.state.log = ['13:00:00.000: started again', '13:00:01.000: second'];
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 2, 6000), 'logs: a new log file starts the view again');
+  // a log that starts empty still shows its first lines (Codex on #132)
+  fake.state.logFile = '2026-12-19 14-00-00.txt';
+  fake.state.log = [];
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 0, 6000), 'logs: an empty new log shows no lines');
+  fake.state.log.push('14:00:00.000: first', '14:00:01.000: second');
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === 2, 6000), 'logs: a log that starts empty still shows its first lines');
+  // no log file: said in words, and found again once there is one
+  fake.state.logMissing = true;
+  check(await until(async () => (await page.textContent(`${L} [data-role=unavailable]`)).includes('No log to show yet (no log file)') &&
+    await page.isVisible(`${L} [data-role=unavailable]`), 6000), 'logs: no log file is said in words');
+  fake.state.logMissing = false;
+  check(await until(async () => await page.isHidden(`${L} [data-role=unavailable]`) && (await page.$$(`${L} .w7-logline`)).length === 2, 6000),
+    'logs: and the log comes back once there is one');
+  fake.state.log = oldLog;
+  fake.state.logFile = undefined; // back to the first file: the view starts again from it
+  check(await until(async () => (await page.$$(`${L} .w7-logline`)).length === oldLog.length, 6000), 'logs: back to the first log file');
   await page.click(`${L} [data-act=copy]`);
   check(await until(async () => (await page.evaluate(() => navigator.clipboard.readText())).includes('Failed to open the capture device')), 'logs: copy');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   check(!copied.includes('203.0.113.9') && !copied.includes('live_123456789'), 'logs: the copy is redacted too');
   check(!/upload/i.test(await page.textContent(`${L} .w7-logs`)) || (await page.textContent(`${L} .w7-logs`)).includes('turned off'), 'logs: no upload button');
   check((await page.$$(`${L} .w7-logs button`)).length === 2, 'logs: only Follow and Copy');
+  // a log with long lines: fewer lines than "Last 200" fit, and the count says older ones are left out
+  const shortLog = fake.state.log;
+  check(!(await page.textContent(`${L} [data-role=count]`)).includes('left out'), 'logs: a whole tail has no left-out note');
+  fake.state.log = Array.from({ length: 1000 }, (_, i) => `12:30:00.000: long line ${i} ${'word '.repeat(120)}`);
+  await page.selectOption(`${L} [data-role=tail]`, '200');
+  check(await until(async () => (await page.textContent(`${L} [data-role=count]`)).includes('left out')), 'logs: a cut-short tail says older lines are left out');
+  check((await page.$$(`${L} .w7-logline`)).length < 200, 'logs: and shows fewer than 200 lines');
+  fake.state.log = shortLog;
+  await page.selectOption(`${L} [data-role=tail]`, '500');
+  check(await until(async () => !(await page.textContent(`${L} [data-role=count]`)).includes('left out')), 'logs: the note goes when the whole tail fits again');
   await page.keyboard.press('Escape');
 
   // ============================================================ older server: nothing broken is shown

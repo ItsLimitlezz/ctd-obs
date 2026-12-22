@@ -19,7 +19,8 @@ function transform(o = {}) {
   t.height = (t.sourceHeight - t.cropTop - t.cropBottom) * Math.abs(t.scaleY);
   return t;
 }
-const SNAP_KEYS = ['scenes', 'items', 'groups', 'inputs', 'program', 'preview', 'studio', 'overrides', 'filters', 'inputSettings', 'w1NextItemId'];
+const SNAP_KEYS = ['scenes', 'items', 'groups', 'inputs', 'program', 'preview', 'studio', 'overrides', 'filters', 'inputSettings', 'w1NextItemId', 'deinterlace'];
+const ASYNC_VIDEO = ['ffmpeg_source', 'v4l2_input', 'decklink-input', 'ctd_live_source', 'ndi_source'];
 const KINDS = ['image_source', 'color_source_v3', 'text_ft2_source_v2', 'ffmpeg_source', 'pulse_input_capture',
   'pulse_output_capture', 'xshm_input_v2', 'ctd_live_source', 'v4l2_input'];
 
@@ -80,7 +81,8 @@ export default ({ state: st, emit }) => {
     state: { groups: {}, overrides: {}, inputSettings: {}, w1NextItemId: 100, w1SceneReorderHook: false },
     // W5's requests in this plugin build; scene order also needs CTD OBS's frontend hook (off unless a test turns it on)
     capabilities: {
-      requests: ['SetSceneIndex', 'CreateGroup', 'UngroupSceneItem', 'GetSceneItemOptions', 'GetSceneItemOptionsList', 'SetSceneItemOptions'],
+      requests: ['SetSceneIndex', 'CreateGroup', 'UngroupSceneItem', 'GetSceneItemOptions', 'GetSceneItemOptionsList', 'SetSceneItemOptions',
+        'GetSourceDeinterlace', 'SetSourceDeinterlace'],
       hooks: { sceneReorder: () => !!st.w1SceneReorderHook },
     },
     requests: {
@@ -270,11 +272,29 @@ export default ({ state: st, emit }) => {
       },
       GetSceneItemOptionsList: (d) => ok({
         items: ordered(listOf(d.sceneName)).map((it) => ({ sceneItemId: it.sceneItemId, sourceName: it.sourceName, scaleFilter: 'disable',
-          blendingMethod: 'default', colorTag: { preset: 0 }, ...(it.options || {}) })),
+          blendingMethod: 'default', colorTag: { preset: 0 }, showTransition: { kind: '', duration: 0 }, hideTransition: { kind: '', duration: 0 }, ...(it.options || {}) })),
       }),
+      // deinterlacing is a source setting, for async video sources only (W5 #82)
+      GetSourceDeinterlace: (d) => {
+        const i = input(d.sourceName);
+        if (!i || !ASYNC_VIDEO.includes(i.inputKind)) return refuse('not an async video source');
+        return ok({ mode: 'disable', fieldOrder: 'top', ...((st.deinterlace || {})[d.sourceName] || {}) });
+      },
+      SetSourceDeinterlace: (d) => {
+        const i = input(d.sourceName);
+        if (!i || !ASYNC_VIDEO.includes(i.inputKind)) return refuse('not an async video source');
+        const { sourceName, ...change } = d;
+        st.deinterlace = { ...(st.deinterlace || {}), [sourceName]: { ...((st.deinterlace || {})[sourceName] || {}), ...change } };
+        return ok();
+      },
       SetSceneItemOptions: (d) => {
         const it = find(d.sceneName, d.sceneItemId);
         const { sceneName, sceneItemId, ...change } = d;
+        // like the plugin: a null show/hide transition is "not given" (no change, still ok); { kind: '' } removes it
+        for (const f of ['showTransition', 'hideTransition']) {
+          if (change[f] === null) delete change[f];
+          else if (change[f] && !change[f].kind) change[f] = { kind: '', duration: 0 };
+        }
         it.options = { ...(it.options || {}), ...change };
         return ok();
       },

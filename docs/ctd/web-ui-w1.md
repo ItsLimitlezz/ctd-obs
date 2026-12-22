@@ -26,7 +26,10 @@ once, and each item stays disabled with "(needs a newer CTD plugin)" until its r
 - `CreateGroup {sceneName, groupName, sceneItemIds: [{sceneItemId}]}`: ids go as objects. Then `UngroupSceneItem {sceneName, sceneItemId}`.
 - `SetSceneItemOptions {sceneName, sceneItemId, scaleFilter? | blendingMethod?}`, with current values from `GetSceneItemOptionsList {sceneName}`. These drive Scale filtering ▸ and Blending method ▸. Blending *mode* is obs-websocket's own `SetSceneItemBlendMode`.
 
-Not used yet: colour tags (`colorTag`), show/hide transitions, and `Get/SetSourceDeinterlace`.
+Also from #82, in the Sources menu:
+- **Set Color ▸** (`colorTag`): None, eight presets and Custom Color…. Preset 0 is none, 1 is custom `#rrggbb`, and 2–9 are OBS's presets. The row shows the tag as a bar, with presets drawn using W0's tokens; OBS's own swatches are unnamed, and the page names them so screen readers have labels.
+- **Show transition… / Hide transition…** (`showTransition` / `hideTransition`): a kind from obs-websocket's `GetTransitionKindList` plus a duration, sent as `{ kind, duration }`. **None** sends `{ kind: "" }`: the plugin ignores `null` ("not given"), and reads back `{ kind: "", duration }` for none. Lucia checked this against the plugin in her #117 review. Stingers aren't offered, because they need their settings (a file).
+- **Deinterlacing ▸** (`Get/SetSourceDeinterlace {sourceName, mode?, fieldOrder?}`), for inputs only. It reads the current value first; when the plugin refuses (not an async video source), a toast explains instead of showing a menu.
 
 ## Where the pieces live (W0's lane layout, #80)
 

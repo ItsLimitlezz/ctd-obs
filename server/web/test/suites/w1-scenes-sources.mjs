@@ -209,6 +209,61 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await page.click(mi('SRGB off'));
     check(await until(() => (item('Camera 1', 'Lower third').options || {}).blendingMethod === 'srgb_off'), 'W1 sources: blending method (W5)');
 
+    // colour tags (W5 colorTag): a preset, then a custom colour; the row shows a bar
+    await sourceMenu('Lower third');
+    await page.click(mi('Set Color ▸'));
+    await page.click(mi('Green'));
+    check(await until(() => ((item('Camera 1', 'Lower third').options || {}).colorTag || {}).preset === 5), 'W1 sources: colour tag preset (W5 colorTag)');
+    check(await until(async () => (await page.$(`${src('Lower third')} .tag-bar.tag-5`)) !== null), 'W1 sources: the row shows its colour tag');
+    await sourceMenu('Lower third');
+    await page.click(mi('Set Color ▸'));
+    await page.click(mi('Custom Color…'));
+    await page.waitForSelector('.modal input[type=color]');
+    await page.$eval('.modal input[type=color]', (e) => { e.value = '#ff8800'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.click('.modal [data-save]');
+    check(await until(() => JSON.stringify((item('Camera 1', 'Lower third').options || {}).colorTag) === JSON.stringify({ preset: 1, color: '#ff8800' })),
+      'W1 sources: custom colour tag ({ preset: 1, color })');
+    check(await until(() => page.$eval(`${src('Lower third')} .tag-bar`, (e) => e.style.getPropertyValue('--w1-tag')).then((v) => v === '#ff8800', () => false)),
+      'W1 sources: the custom colour is drawn');
+
+    // show / hide transitions (W5 showTransition / hideTransition)
+    await sourceMenu('Lower third');
+    await page.click(mi('Show transition…'));
+    await page.waitForSelector('.modal select[name=kind]');
+    await page.selectOption('.modal select[name=kind]', 'fade_transition');
+    await page.fill('.modal input[name=duration]', '500');
+    await page.click('.modal [data-save]');
+    check(await until(() => JSON.stringify((item('Camera 1', 'Lower third').options || {}).showTransition) === JSON.stringify({ kind: 'fade_transition', duration: 500 })),
+      'W1 sources: show transition (kind + duration)');
+    await sourceMenu('Lower third');
+    await page.click(mi('Hide transition…'));
+    await page.waitForSelector('.modal select[name=kind]');
+    check(await page.isDisabled('.modal input[name=duration]'), 'W1 sources: no hide transition yet: duration disabled');
+    await page.selectOption('.modal select[name=kind]', 'swipe_transition');
+    await page.click('.modal [data-save]');
+    check(await until(() => ((item('Camera 1', 'Lower third').options || {}).hideTransition || {}).kind === 'swipe_transition'), 'W1 sources: hide transition');
+    // None removes it the plugin's way ({ kind: '' }; null would be ignored)
+    await sourceMenu('Lower third');
+    await page.click(mi('Hide transition…'));
+    await page.waitForSelector('.modal select[name=kind]');
+    check((await page.$$eval('.modal select[name=kind] option', (o) => o.map((x) => x.value))).every((v) => !/stinger/.test(v)), 'W1 sources: stingers (need a file) are not offered');
+    await page.selectOption('.modal select[name=kind]', '');
+    await page.click('.modal [data-save]');
+    check(await until(() => ((item('Camera 1', 'Lower third').options || {}).hideTransition || {}).kind === ''), 'W1 sources: None removes the hide transition ({ kind: "" })');
+    check(asked('CallVendorRequest').filter((c) => c.requestData.requestType === 'SetSceneItemOptions').every((c) => c.requestData.requestData.hideTransition !== null && c.requestData.requestData.showTransition !== null),
+      'W1 sources: never sends null for a transition');
+
+    // deinterlacing: refused for an image, offered for a camera feed (W5 Get/SetSourceDeinterlace)
+    await sourceMenu('Lower third');
+    await page.click(mi('Deinterlacing ▸'));
+    check(await until(async () => (await page.textContent('#toast')).includes('video capture and media sources only')), 'W1 sources: deinterlacing explains it is for video sources');
+    await sourceMenu('CTD cam A');
+    await page.click(mi('Deinterlacing ▸'));
+    await page.waitForSelector('.menu .menu-item:has-text("Yadif 2x")');
+    check(await page.isDisabled(mi('Top field first')), 'W1 sources: field order waits for a mode');
+    await page.click('.menu .menu-item span:text-is("Yadif")');
+    check(await until(() => ((fake.state.deinterlace || {})['CTD cam A'] || {}).mode === 'yadif'), 'W1 sources: deinterlacing mode');
+
     // Transform ▸ comes from W9's transform.js (same actions as the Transform panel)
     await sourceMenu('Lower third');
     await page.click(mi('Transform ▸'));
@@ -268,6 +323,19 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     const small = await p.$$eval('#dock-scenes .dock-toolbar button:not([hidden]), #scenes .row-more', (els) =>
       els.filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect()).filter((r) => r.width < 44 || r.height < 44).length);
     check(small === 0, `W1 phone: 44 px touch targets (${small} smaller)`);
+    // the long Sources menu fits the phone and scrolls to its last item
+    await p.click('#tabbar [data-view="sources"]');
+    await p.waitForSelector('#sources li.list-row .row-more'); // whichever source is first in the Program scene
+    await p.click('#sources li.list-row .row-more');
+    await p.waitForSelector('.menu');
+    await sleep(300);
+    const fit = await p.$eval('.menu', (e) => {
+      const b = e.getBoundingClientRect();
+      e.scrollTop = e.scrollHeight;
+      const last = [...e.querySelectorAll('.menu-item')].pop().getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, lastBottom: last.bottom, vh: innerHeight };
+    });
+    check(fit.top >= 0 && fit.bottom <= fit.vh && fit.lastBottom <= fit.vh, `W1 phone: the Sources menu fits and scrolls to Properties (${JSON.stringify(fit)})`);
   } finally {
     fake.state.w1SceneReorderHook = false;
     w1.restore(snap);
