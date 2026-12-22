@@ -21,8 +21,8 @@
 #               docker build --target ctd-obs -f ctd-obs/server/Dockerfile ctd-obs
 #   runtime     the CTD OBS Server image (the default target): Xvfb, Caddy, tini
 #
-# Build args: CTD_OBS_COMMIT (short commit, for the version string), CTD_OBS_REVISION,
-# CTD_OBS_CANVAS_REVISION (full commits for the licence notices and labels; the context has no .git).
+# Build args: CTD_OBS_COMMIT (short commit, for the version string), CTD_OBS_REVISION (full commit for the licence
+# notices and labels; the context has no .git).
 # A proxy that intercepts TLS: pass its CA as a secret, --secret id=extra_ca,src=<ca.pem> (npm uses it).
 
 ARG UBUNTU_IMAGE=ubuntu:26.04
@@ -134,7 +134,6 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 #                                     Caddyfile, notices/ (what write-notices.sh needs, with the pinned commits)
 FROM build AS assemble
 ARG CTD_OBS_REVISION=unknown
-ARG CTD_OBS_CANVAS_REVISION=unknown
 COPY server/ /tmp/server/
 COPY --from=web-deps /web-server/node_modules /tmp/web-server-node_modules
 RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
@@ -150,8 +149,7 @@ RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
       [ -f "/src/plugins/ctd-live-source/$f" ] && cp "/src/plugins/ctd-live-source/$f" "$n/plugins/ctd-live-source/" || true; \
       [ -f "/src/plugins/ctd-vertical-canvas/$f" ] && cp "/src/plugins/ctd-vertical-canvas/$f" "$n/plugins/ctd-vertical-canvas/" || true; \
     done; \
-    printf 'CTD_OBS_REVISION=%s\nCTD_OBS_CANVAS_REVISION=%s\n' \
-      "$CTD_OBS_REVISION" "$CTD_OBS_CANVAS_REVISION" > "$n/revisions.env"; \
+    printf 'CTD_OBS_REVISION=%s\n' "$CTD_OBS_REVISION" > "$n/revisions.env"; \
     cp -a /tmp/server/web-server "$dest/web-server"; rm -rf "$dest/web-server/test" "$dest/web-server/node_modules"; \
     cp -a /tmp/web-server-node_modules "$dest/web-server/node_modules"; \
     mkdir -p "$dest/web"; \
@@ -214,13 +212,11 @@ RUN ln -s /opt/ctd-obs/share/ctd-obs-server/web /srv/web \
     && /opt/ctd-obs/bin/obs --version
 
 ARG CTD_OBS_REVISION=unknown
-ARG CTD_OBS_CANVAS_REVISION=unknown
 LABEL org.opencontainers.image.title="CTD OBS Server" \
       org.opencontainers.image.source="https://github.com/ItsLimitlezz/ctd-obs" \
       org.opencontainers.image.revision="${CTD_OBS_REVISION}" \
       org.opencontainers.image.licenses="GPL-2.0-or-later" \
-      com.cinetechdigital.ctd-obs.revision="${CTD_OBS_REVISION}" \
-      com.cinetechdigital.ctd-obs.vertical-canvas.revision="${CTD_OBS_CANVAS_REVISION}"
+      com.cinetechdigital.ctd-obs.revision="${CTD_OBS_REVISION}"
 
 ENV PATH=/opt/ctd-obs/bin:$PATH \
     CTD_OBS_WEB_PORT=8080 \

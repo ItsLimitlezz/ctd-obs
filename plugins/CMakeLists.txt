@@ -55,12 +55,9 @@ add_core_module(ctd-live-source PLATFORMS WINDOWS MACOS LINUX)
 # CTD OBS: NDI send in-process (CTD OBS doesn't receive NDI), no system pieces; the NDI library is loaded at run time only
 # when enabled (docs/ctd/ndi.md). Linux: not yet (#134).
 add_core_module(ctd-ndi PLATFORMS WINDOWS MACOS)
-# CTD OBS: the vertical canvas (submodule ctd-vertical-canvas) builds the module 'vertical-canvas', the name the core
-# module loader looks for
+# CTD OBS: the vertical canvas (ctd-vertical-canvas) builds the module 'vertical-canvas', the name the core module loader
+# looks for
 if(OS_WINDOWS OR OS_MACOS OR OS_LINUX)
-  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ctd-vertical-canvas/CMakeLists.txt")
-    message(FATAL_ERROR "Required submodule 'ctd-vertical-canvas' not available.")
-  endif()
   add_subdirectory(ctd-vertical-canvas)
   target_enable(vertical-canvas)
 endif()

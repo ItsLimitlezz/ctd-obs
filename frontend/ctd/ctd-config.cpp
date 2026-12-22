@@ -18,7 +18,7 @@
 
     The vertical canvas still keeps its own plugin_config/vertical-canvas/
     config.json (its stream outputs hold stream keys, so it stays out of
-    exports); moving it needs a ctd-vertical-canvas change.
+    exports); moving it needs a change in plugins/ctd-vertical-canvas.
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
