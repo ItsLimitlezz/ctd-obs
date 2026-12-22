@@ -18,7 +18,8 @@ There is one dock, **CTD Vertical** (id `VerticalCanvasDock`):
   Transitions**. They are what the CTD Vertical Scenes, CTD Vertical Sources and CTD Vertical Transitions docks were
   until December 2026, with the same controls.
 - The bar between the preview and the pages can be dragged. The pages keep the height they were given and the preview
-  takes the rest of the dock.
+  takes the rest of the dock. In a dock too short for both, the pages give way first (down to the tabs and two rows of
+  a list), then the preview (down to 120 px); the dock is never smaller than 280 x 322.
 - When the preview is hidden or the vertical canvas is off, the upper half is only as tall as its buttons.
 
 A window layout saved with the three old docks still loads; they are just not there any more. The page tabs are the CTD

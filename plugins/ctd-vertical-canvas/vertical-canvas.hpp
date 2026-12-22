@@ -358,6 +358,7 @@ private:
 	bool CtdRefuseStart(const std::string &what) const;
 	void CtdApplyPreview();
 	void CtdApplySplit();
+	void CtdPlaceSplit();
 	void CtdApplyEnabledUi();
 	void CtdStopOutputsAndWait();
 	void CtdEnabledClicked(bool on);

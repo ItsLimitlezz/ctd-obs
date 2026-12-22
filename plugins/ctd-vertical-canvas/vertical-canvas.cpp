@@ -1807,7 +1807,11 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	ctdPreviewPane = new CanvasDockPreviewPane(this);
 	ctdPreviewPane->setLayout(mainLayout);
 	ctdPages = new CanvasDockPages(this);
-	ctdSplitter = new CanvasDockSplitter(this);
+	const auto splitter = new CanvasDockSplitter(this);
+	splitter->onResized = [this] {
+		CtdPlaceSplit();
+	};
+	ctdSplitter = splitter;
 	ctdSplitter->addWidget(ctdPreviewPane);
 	ctdSplitter->addWidget(ctdPages);
 	ctdSplitter->setStretchFactor(0, 1);
@@ -1849,6 +1853,7 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	connect(ctdSplitter, &QSplitter::splitterMoved, this, [this] {
 		if (ctdPages && !ctdPreviewPane->compact()) {
 			ctdPages->setPreferredHeight(ctdPages->height());
+			CtdPlaceSplit(); /* the bar stops where the picture would lose its room */
 		}
 	});
 	preview->setObjectName(QStringLiteral("preview"));
@@ -7763,9 +7768,25 @@ void CanvasDock::CtdApplySplit()
 		return;
 	}
 	ctdPreviewPane->setCompact(!picture);
+	CtdPlaceSplit();
+}
+
+/* CTD: puts the bar between the preview and the pages where it belongs for the dock's height: the pages get the height
+ * the user gave them, and in a dock too short for that they give way before the picture does (down to their smallest
+ * height; after that the picture shrinks to its own). Nothing to place while there is no picture: the upper half is
+ * then as tall as its buttons. UI thread. */
+void CanvasDock::CtdPlaceSplit()
+{
+	if (!ctdPreviewPane || !ctdSplitter || !ctdPages || ctdPreviewPane->compact()) {
+		return;
+	}
 	const int total = ctdSplitter->height() - ctdSplitter->handleWidth();
-	if (picture && total > 0) { /* laid out already: before that, the pages' own size hint places the bar */
-		const int pages = qMin(ctdPages->preferredHeight(), total);
+	if (total <= 0) { /* not laid out yet: this runs again when it is */
+		return;
+	}
+	const int room = total - ctdPreviewPane->minimumSizeHint().height() - CanvasDockPreviewPane::kPictureRoom;
+	const int pages = qMin(ctdPages->preferredHeight(), qMax(static_cast<int>(CanvasDockPages::kMinHeight), room));
+	if (ctdPages->height() != pages) {
 		ctdSplitter->setSizes({total - pages, pages});
 	}
 }

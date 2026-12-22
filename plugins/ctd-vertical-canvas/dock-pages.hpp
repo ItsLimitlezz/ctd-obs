@@ -23,11 +23,17 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+#include <functional>
+
 /* The upper half: the preview and its buttons, laid out by CanvasDock (its mainLayout). Compact, when there is no
  * picture to show (the preview hidden, or the vertical canvas off): only as tall as what is left in it, so the pages get
  * the rest of the dock. */
 class CanvasDockPreviewPane : public QWidget {
 public:
+	/* what the picture keeps above its smallest height for as long as the pages can give it: in a short dock the
+	 * pages give way first, down to their own smallest height */
+	static constexpr int kPictureRoom = 80;
+
 	explicit CanvasDockPreviewPane(QWidget *parent) : QWidget(parent) {}
 
 	bool compact() const { return compact_; }
@@ -62,11 +68,11 @@ private:
 
 class CanvasDockPages : public QWidget {
 public:
-	/* the height the pages start with, until the user drags the bar: the tabs and about six scenes */
-	static constexpr int kDefaultHeight = 230;
-	/* the pages can't be dragged smaller than the tabs and two rows of a list, or bigger than a saved value could
-	 * sensibly be */
-	static constexpr int kMinHeight = 96;
+	/* the height the pages start with, until the user drags the bar: the tabs, six scenes and the list's buttons */
+	static constexpr int kDefaultHeight = 260;
+	/* the pages can't be dragged smaller than the tabs, two rows of a list and its buttons, or bigger than a saved
+	 * value could sensibly be */
+	static constexpr int kMinHeight = 136;
 	static constexpr int kMaxSavedHeight = 4000;
 
 	explicit CanvasDockPages(QWidget *parent) : QWidget(parent)
@@ -78,7 +84,9 @@ public:
 		layout->addWidget(band_);
 		stack_ = new QStackedWidget(this);
 		layout->addWidget(stack_, 1);
-		band_->tabs()->onSelected = [this](int index) { stack_->setCurrentIndex(index); };
+		band_->tabs()->onSelected = [this](int index) {
+			stack_->setCurrentIndex(index);
+		};
 		setMinimumHeight(kMinHeight);
 	}
 
@@ -92,6 +100,11 @@ public:
 			scroll->setWidgetResizable(true);
 			scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			scroll->setWidget(page);
+			/* setWidget() makes the page fill its whole rectangle with the palette's window colour, and
+			 * OBS's themes give a page a top margin: nothing of its own is painted there, so the dock
+			 * shows through as it does for the other pages */
+			page->setAutoFillBackground(false);
+			scroll->viewport()->setAutoFillBackground(false);
 			stack_->addWidget(scroll);
 		} else {
 			stack_->addWidget(page);
@@ -161,6 +174,17 @@ public:
 		setChildrenCollapsible(false); /* neither half can be dragged away: both are always there */
 	}
 
+	/* called when the dock gave the two halves another height to share */
+	std::function<void()> onResized;
+
 protected:
 	QSplitterHandle *createHandle() override { return new CanvasDockSplitterHandle(orientation(), this); }
+
+	void resizeEvent(QResizeEvent *e) override
+	{
+		QSplitter::resizeEvent(e);
+		if (onResized) {
+			onResized();
+		}
+	}
 };

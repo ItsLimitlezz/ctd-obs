@@ -57,7 +57,10 @@ target_include_directories(
   BEFORE
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_link_libraries(vertical-canvas PRIVATE OBS::ctd-ui OBS::frontend-api OBS::libobs Qt::Core Qt::Widgets)
+target_link_libraries(
+  vertical-canvas
+  PRIVATE OBS::ctd-ui OBS::frontend-api OBS::libobs Qt::Core Qt::Widgets
+)
 if((OS_LINUX OR OS_FREEBSD OR OS_OPENBSD) AND Qt6_VERSION VERSION_LESS "6.9.0")
   find_package(Qt6 REQUIRED GuiPrivate)
   target_link_libraries(vertical-canvas PRIVATE Qt::GuiPrivate)
