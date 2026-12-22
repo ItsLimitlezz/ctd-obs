@@ -5,8 +5,7 @@
 #   git submodule update --init --recursive
 #   docker build -f server/Dockerfile -t ctd-obs-server .
 #
-# The build context is the repository root, with its submodules (the CTD plugin, the vertical canvas, obs-websocket,
-# obs-browser). Ubuntu 26.04: OBS Studio 33 needs FFmpeg 8 (libobs/CMakeLists.txt), which Ubuntu ships from 26.04 on;
+# The build context is the repository root, with its submodules (obs-websocket, obs-browser). Ubuntu 26.04: OBS Studio 33 needs FFmpeg 8 (libobs/CMakeLists.txt), which Ubuntu ships from 26.04 on;
 # upstream OBS builds its Ubuntu packages on 26.04 too.
 #
 # Stages:
