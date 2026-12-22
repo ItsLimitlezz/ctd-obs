@@ -269,7 +269,6 @@ void OBSBasicSettings::CtdInitNdiSection(QWidget *body, QVBoxLayout *layout)
 	}
 
 	CtdNdiSetConfigDefaults();
-	config_t *config = App()->GetUserConfig();
 
 	auto *form = new QFormLayout();
 	ctdNdiMode = new QComboBox(group);
