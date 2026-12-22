@@ -583,8 +583,8 @@ CTD OBS also registers `ctd_frontend_hooks(out string names)`. `names` lists the
 | Event | When | Data |
 |---|---|---|
 | `FeedStateChanged` | a CTD source's state changes | `sourceName`, `path`, `serverId`, `state`, `previous` |
-| `IssueRaised`, `IssueCleared` | an issue is raised, or has been gone for 10 s | `GetIssues`'s fields, plus, for an issue about one source, `onProgram` (it is visible on the program scene) and `scene` (that scene) |
-| `FailoverTriggered` | the plugin switched program away from a dead feed, or back ([failover.md](failover.md)) | `canvas` (`landscape`), `from`, `to`, `source`, `reason` (`signal-lost`, `color-bars`, `image-match`, `frozen-picture`; empty for a return), `mode` (`target`, `list`, `return`), `title` |
+| `IssueRaised`, `IssueCleared` | an issue is raised, or has been gone for 10 s | `GetIssues`'s fields, plus, for an issue about one source, `onProgram` (it is visible on the program scene of the main canvas or of the vertical canvas) and, when it is, `scene` (that scene: main's if main shows it, else the vertical canvas's), `canvas` (`landscape` or `vertical`: the canvas `scene` is a scene of) and `verticalScene` (the vertical canvas's program scene, whenever that one shows it) |
+| `FailoverTriggered` | the plugin switched a canvas's program away from a dead feed, or back ([failover.md](failover.md)) | `canvas` (`landscape` for main, `vertical` for the vertical canvas: `from` and `to` are scenes of that canvas), `from`, `to`, `source`, `reason` (`signal-lost`, `color-bars`, `image-match`, `frozen-picture`; empty for a return), `mode` (`target`, `list`, `return`), `title` (for the vertical canvas it starts with "Vertical canvas:") |
 | `SyncStatusChanged` | a sync group member's state changes | `group`, `sourceName`, `state`, `previous`, `lost`, `offsetMs`, `delayMs`, `pendingDelayMs` (only while a new delay waits for Sync all) |
 | `ProgramSceneChanged` | a canvas's program scene changes (within 100 ms; a transition counts from its start), or its scene list changes (no `previous`) | `canvas`, `scene`, `sceneUuid`, `previous`, `atMs`, `scenes` (the canvas's whole list) |
 | `OutputStateChanged` | a stream or OBS's recording goes live, reconnects or stops (within 1 s) | `output` (`main`, `record`, or the output's name, e.g. `vertical_canvas_stream` for Aitum Vertical's), `canvas` (`landscape`, `vertical`, …; missing if none matched), `state` (`live`, `reconnecting`, `stopped`), `previous`, `error` (why it stopped, when OBS says) |
@@ -620,8 +620,8 @@ on to its other apps:
 | `obs.feed.stats` | every 5 s while LIVE | `source`, `fps`, `width`, `height`, `latenessMs`, `resyncs`, `reconnects`, `decoder` |
 | `obs.output` | the main stream, the recording or another streaming output (Aitum Vertical's) changes | `output`, `canvas`, `state` (`live`, `reconnecting`, `stopped`), `error` |
 | `obs.scene` | a canvas's program scene changes; its scene list changes; everything again every minute | `canvas`, `scene`, `sceneUuid`, `previous` (on a change of scene only), `atMs`, `scenes` [{`name`, `uuid`}] |
-| `obs.issue.raised`, `obs.issue.cleared` | as `IssueRaised`, `IssueCleared` | the same (`onProgram` / `scene`: Relay API 1.12) |
-| `obs.failover` | as `FailoverTriggered` (Relay API 1.12; sent at once) | the same |
+| `obs.issue.raised`, `obs.issue.cleared` | as `IssueRaised`, `IssueCleared` | the same (`onProgram` / `scene`: Relay API 1.12; `canvas` and `verticalScene` are newer and may be missing) |
+| `obs.failover` | as `FailoverTriggered` (Relay API 1.12; sent at once) | the same; `canvas` is `landscape` or `vertical` |
 | `obs.sync.status` | as `SyncStatusChanged` | the same |
 
 Events wait in a small queue while CTD Relay is away and never affect playback.

@@ -3,6 +3,10 @@
 When a feed that is on program goes down, CTD OBS cuts to another scene by itself. **CTD ▸ Failover…** sets it up
 (**Tools ▸ CTD failover** in stock OBS, or in a CTD OBS whose CTD menu doesn't have it yet). It is off until you turn it on, and its settings belong to the scene collection (they name its scenes and feeds).
 
+It protects two canvases, each on its own: the **main** canvas and the **vertical** canvas. **Main / Vertical** at
+the top of the window chooses which one the upper part of the window is about. Each has its own switch, its own
+fallback scenes and, per feed, its own **Go to**. What counts as a dead feed and the waits are set once, for both.
+
 ## What counts as a dead feed
 
 A feed is a **CTD Live Source** with video. Per feed, any of:
@@ -26,6 +30,41 @@ The feed must stay dead for the **wait** (2 s) before anything happens, so a one
 A feed counts for a scene when it is visible in it, also through a group or a nested scene. The switch is an ordinary
 cut through OBS: it uses the current transition, and in Studio Mode it moves program and leaves preview alone.
 
+## The vertical canvas
+
+The vertical canvas is judged by what **its** current scene shows, with the same rules:
+
+- A dead feed that only the vertical canvas shows moves only the vertical canvas. One that both show moves both, each
+  to its own backup. One that only main shows moves only main.
+- Its fallback scenes and its **Go to** are scenes of the vertical canvas. A scene of the vertical canvas can have the
+  same name as one of main's; they are still two scenes, and each canvas only ever goes to its own.
+- The switch is the vertical canvas's own, the one its Scenes list makes, so it uses the vertical canvas's transition.
+- Everything under "The operator always wins" holds for each canvas by itself: cutting the vertical canvas back by
+  hand stands that canvas down and leaves main protected, and the reverse. Going back when the feed is healthy, the
+  3 s between switches and the 15 s after loading are counted per canvas too.
+- It does nothing while the vertical canvas is switched off, while there is none, or while it has no scenes. The
+  window says so in a line under the switch. Switching the vertical canvas off in the middle of a failover ends that
+  failover: when it is back on, nothing is "returned", and a feed that is still dead moves it again.
+- It is off until you turn it on, also when main's failover is on already.
+
+### Linked scenes
+
+The vertical canvas can link a main scene to one of its own: when main goes to that scene, the vertical canvas
+follows. With failover on for the vertical canvas the rule is **the link wins**:
+
+- When main fails over to a scene that has a link, the vertical canvas goes where the link says, in one move. It makes
+  no switch of its own at that moment, unless its own choice is that very scene.
+- While main is on its way to a linked scene (the plugin's switch or yours, during main's transition and for a second
+  after), the vertical canvas waits. The link moves it when the transition starts and again when it ends; a switch in
+  between would be undone.
+- After that the vertical canvas is judged again where the link put it. If that scene shows a dead feed, it fails
+  over from there.
+- A move the link makes because of the plugin's own main switch is not counted as yours: it stands nothing down. A
+  move the link makes because **you** cut main is yours, like any cut you make.
+- The vertical canvas never moves main, so the two cannot push each other around in a loop.
+
+The log line of a main failover names the linked scene when there is one.
+
 ## The operator always wins
 
 - Cut back to the scene the plugin just left while its feed is still dead, and the plugin leaves that scene alone
@@ -46,23 +85,52 @@ Every switch is written to the OBS log, sent to obs-websocket as the vendor even
 and to CTD Relay as `obs.failover` (Relay API 1.12), which is how CTD Live tells the operator. The issues the plugin
 reports carry `onProgram` and `scene`, so a dead feed that viewers can see is told apart from one they can't.
 
+Each of these says which canvas moved: `canvas` is `landscape` for main and `vertical` for the vertical canvas, and
+the title of a vertical switch starts with "Vertical canvas:". A feed that only the vertical canvas's program shows
+is on program too: its issue has `onProgram` true, `canvas` `vertical` and the vertical scene
+([api.md](api.md#events)).
+
 ## Limits in this version
 
-- The main canvas only. The vertical canvas does not fail over yet.
+- Two canvases: main and the one vertical canvas. Other canvases are not watched.
+- The wait, "frozen means", the triggers per feed and "go back when healthy" are shared by both canvases; only the
+  switch, the fallback scenes and **Go to** are per canvas.
+- Linked scenes are only looked at while the vertical canvas's failover is on. A link to a vertical scene that no
+  longer exists counts as no link.
+- A CTD OBS from before the vertical canvas had a failover opens these settings and runs main's part as set. It does
+  not know the vertical canvas's part, and if you save the scene collection from it, that part is gone.
 - CTD Live Sources only. Other sources (capture cards, media files, browser sources) are not watched.
 - Pictures are compared on brightness in a 16 × 16 grid, which is enough to recognise bars or a slate, not to tell
   two similar camera shots apart.
 
 ## For developers
 
-The rules are `src/obs/failover-core.c`, pure C with tests (`test/failover`, target `ctd-failover-tests`). The OBS
-side is `src/obs/failover.c`; the window is `src/ui/failover-dialog.cpp`. Settings are saved in the scene
-collection under `ctd-failover`:
+The rules are `src/obs/failover-core.c`, pure C: one set of rules, run once per canvas, plus the little that ties
+the two together (linked scenes). The OBS side is `src/obs/failover.c`: one thread reads every feed once and both
+canvases' scenes, and each switch is made on the UI thread, main's through the frontend and the vertical canvas's
+through the vertical canvas plugin's proc `ctd_vertical_failover_switch` (its Scenes list's own switch; apps still
+can't switch that canvas). The vertical canvas is the libobs canvas named `Vertical`; its scenes are only ever
+looked up in it, and main's only in the main canvas. The window is `src/ui/failover-dialog.cpp`.
+
+Settings are saved in the scene collection under `ctd-failover` (`src/obs/failover-settings.c`). The vertical
+canvas's keys were added to the ones main had; they are only written once they are set:
 
 ```json
 { "enabled": true, "delayMs": 2000, "frozenMs": 10000, "tolerance": 6,
   "returnWhenBack": false, "returnAfterMs": 5000, "watchAll": true,
   "scenes": [{ "name": "Wide" }, { "name": "BRB" }],
+  "vertical": { "enabled": true, "scenes": [{ "name": "Tall BRB" }] },
   "sources": [{ "source": "Club cam", "watch": true, "signalLost": true, "bars": true, "frozen": false,
-                "picture": "<512 hex digits, when saved>", "target": "DJ" }] }
+                "picture": "<512 hex digits, when saved>", "target": "DJ", "verticalTarget": "Tall DJ" }] }
 ```
+
+`enabled`, `scenes` and `target` are main's; `vertical.enabled`, `vertical.scenes` and `verticalTarget` are the
+vertical canvas's.
+
+Tests, all under `test/failover`:
+
+| What | Needs | Run |
+| --- | --- | --- |
+| The rules (`ctd-failover-tests`): every rule per canvas, both canvases at once, scenes with the same name, linked scenes | a C compiler | `test/run-unit-tests.sh build-tests failover` (CI, every platform) |
+| The settings (`ctd-failover-settings-tests`): old settings load and save unchanged, an older CTD OBS still reads main's part | any libobs (dev) | see `test/failover/CMakeLists.txt` (CI, Ubuntu) |
+| The OBS side (`ctd-failover-obs-test`): `failover.c` in a real libobs with a real `Vertical` canvas, real transitions and linked scenes; the feeds, the frontend and the vertical canvas plugin are stand-ins | this repository's libobs, built | `test/failover/obs/failover-obs-test.sh <libobs build folder>` (by hand, about two minutes) |
