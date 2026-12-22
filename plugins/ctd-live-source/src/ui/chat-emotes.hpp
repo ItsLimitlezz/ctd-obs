@@ -50,7 +50,7 @@ public:
 
 	/* How a picture gets into a file; the tests replace it. False when it didn't. */
 	using Fetch = bool (*)(const QString &url, const QString &file);
-	void setFetch(Fetch fetch, const QString &folder);
+	void setFetch(Fetch fetch, const QString &folder, int keepFiles = 3000);
 
 private:
 	struct Entry {

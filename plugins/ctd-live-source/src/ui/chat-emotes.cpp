@@ -104,16 +104,17 @@ QImage decode(const QString &file)
 	return image.isNull() ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
-/* what a crash left half downloaded, and the oldest pictures beyond what is kept */
-void tidy(const QString &folder)
+/* Removes the oldest pictures beyond the newest `keep`, never a download under way. Returns how many are left. */
+int prune(const QString &folder, int keep)
 {
 	QDir dir(folder);
-	dir.mkpath(".");
-	for (const QString &part : dir.entryList({"*.part"}, QDir::Files))
-		dir.remove(part);
-	const QStringList files = dir.entryList(QDir::Files, QDir::Time); /* newest first */
-	for (qsizetype i = kKeepFiles; i < files.size(); i++)
-		dir.remove(files[i]);
+	QStringList files = dir.entryList(QDir::Files, QDir::Time); /* newest first */
+	files.removeIf([](const QString &file) { return file.endsWith(".part"); });
+	int left = static_cast<int>(files.size());
+	for (qsizetype i = keep; i < files.size(); i++)
+		if (dir.remove(files[i]))
+			left--;
+	return left;
 }
 
 int64_t nowMs()
@@ -157,8 +158,32 @@ struct Store::Shared {
 	std::deque<QString> queue;
 	std::vector<std::pair<QString, QImage>> done;
 	int workers = 0;
-	std::once_flag tidied;
 	Fetch fetch = download;
+
+	std::mutex disk; /* for these two */
+	int files = -1;  /* pictures in the folder; -1 before it is first used */
+	int keepFiles = kKeepFiles;
+
+	/* before a worker writes to the folder: makes it, and removes what a crash left half downloaded */
+	void openFolder(const QString &folder)
+	{
+		std::lock_guard<std::mutex> lock(disk);
+		if (files >= 0)
+			return;
+		QDir dir(folder);
+		dir.mkpath(".");
+		for (const QString &part : dir.entryList({"*.part"}, QDir::Files))
+			dir.remove(part);
+		files = prune(folder, keepFiles);
+	}
+
+	/* a picture was added: now and then the oldest go, a tenth over the limit so this isn't done for every one */
+	void added(const QString &folder)
+	{
+		std::lock_guard<std::mutex> lock(disk);
+		if (++files > keepFiles + keepFiles / 10)
+			files = prune(folder, keepFiles);
+	}
 
 	/* one worker: takes addresses until there are none */
 	void work(const QString &folder)
@@ -176,7 +201,7 @@ struct Store::Shared {
 				queue.pop_front();
 				get = fetch;
 			}
-			std::call_once(tidied, tidy, folder); /* before any worker writes there */
+			openFolder(folder);
 			const QString file =
 				folder + "/" +
 				QString::fromLatin1(
@@ -188,6 +213,8 @@ struct Store::Shared {
 				image = decode(file);
 				if (image.isNull())
 					QFile::remove(file);
+				else
+					added(folder);
 			}
 			std::lock_guard<std::mutex> lock(mutex);
 			done.emplace_back(url, image);
@@ -208,10 +235,12 @@ Store::Store() : shared_(std::make_shared<Shared>())
 	bfree(folder);
 }
 
-void Store::setFetch(Fetch fetch, const QString &folder)
+void Store::setFetch(Fetch fetch, const QString &folder, int keepFiles)
 {
-	std::lock_guard<std::mutex> lock(shared_->mutex);
+	std::scoped_lock lock(shared_->mutex, shared_->disk);
 	shared_->fetch = fetch;
+	shared_->files = -1;
+	shared_->keepFiles = keepFiles;
 	folder_ = folder;
 }
 

@@ -204,6 +204,33 @@ static void testMany()
 	CHECK(fetches == before);
 }
 
+static void testDisk(const QString &folder)
+{
+	/* the folder stays within its limit while OBS runs, and a download under way is left alone */
+	Store &store = Store::get();
+	store.setFetch(fakeFetch, folder, 100);
+	const auto url = [](int i) {
+		return QString("https://test/#%1/9x9").arg(i, 6, 16, QChar('0'));
+	};
+	store.image(url(0));
+	settle();
+	QFile part(folder + "/other.part");
+	CHECK(part.open(QIODevice::WriteOnly));
+	part.close();
+	for (int i = 1; i < 350; i++)
+		store.image(url(i));
+	settle();
+	const qsizetype kept = QDir(folder).entryList(QDir::Files).size() - 1;
+	CHECK(kept >= 100 && kept <= 110);
+	CHECK(part.exists());
+	/* what a crash left goes at the next start */
+	store.setFetch(fakeFetch, folder, 50);
+	store.image(url(350));
+	settle();
+	CHECK(!part.exists());
+	CHECK(QDir(folder).entryList(QDir::Files).size() == 51);
+}
+
 static void testQuit()
 {
 	/* the module unloads: nothing new starts, and what runs ends */
@@ -225,6 +252,7 @@ int main(int argc, char **argv)
 	testPlain();
 	testHtml();
 	testMany();
+	testDisk(folder.filePath("small"));
 	testQuit();
 	if (failures) {
 		std::printf("%d check(s) failed\n", failures);
