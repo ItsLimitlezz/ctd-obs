@@ -19,7 +19,8 @@
 - **CTD Live Source** for feeds from [MediaMTX](https://github.com/bluenviron/mediamtx). It replaces the stock
   Media Source for phones, encoders and bonded cellular units: it never drifts behind live, holds the last frame and then
   shows a card when the signal drops, and reconnects by itself.
-- **CTD Relay · Feeds dock:** every stream on your server, live first, with bitrate, link quality and one-click add to a scene.
+- **Feeds, a page of the CTD Relay dock:** every stream on your server, live first, with bitrate, link quality and
+  one-click add to a scene.
 - **Issues and fixes:** camera offline, packet loss, frozen picture, a dead audio channel and more, each in plain words
   with a one-click fix (and an optional Auto-fix).
 - **Audio repair, delays, timecode and sync groups:** fix a dead or swapped channel and fill audio holes. Delay video or
@@ -42,16 +43,16 @@ OBS.
 ## Set up in five minutes
 
 1. **Install CTD OBS** ([releases](https://github.com/ItsLimitlezz/ctd-obs/releases)). The plugin is built in.
-2. **Tools ▸ CTD Relay feed servers…** (or **Feed servers…** in the CTD Relay dock): add your MediaMTX server (its address; the API URL `http://<address>:9997` if its
+2. **Tools ▸ CTD Relay feed servers…** (or **Feed servers…** on the CTD Relay dock's Feeds page): add your MediaMTX server (its address; the API URL `http://<address>:9997` if its
    API is on) and press **Test**.
-3. **Docks ▸ CTD Relay · Feeds** (or **Incoming feeds…** in the CTD Relay dock): your streams appear, live first. Double-click one to add it to the current scene, or press
+3. **Docks ▸ CTD Relay**, then its **Feeds** page: your streams appear, live first. Double-click one to add it to the current scene, or press
    **Add all live streams** for a grid.
-4. Point a camera at it. The Feeds dock's right-click menu copies the SRT, RTMP or WHIP **publish URL** to paste into the
+4. Point a camera at it. The Feeds page's right-click menu copies the SRT, RTMP or WHIP **publish URL** to paste into the
    camera app.
-5. Optional: **Docks ▸ CTD Relay**, **Connect** and approve the code in CTD Relay, so the rest of the CTD apps see what
+5. Optional: on the dock's **Stream** page, **Connect** and approve the code in CTD Relay, so the rest of the CTD apps see what
    OBS is doing.
 
-That's it. When something goes wrong, the Feeds dock's issues panel says what and offers the fix.
+That's it. When something goes wrong, the Feeds page's issues panel says what and offers the fix.
 
 ## Why it exists
 
@@ -200,12 +201,12 @@ screen and in the mix at once: a phone that arrives 400 ms late and one that arr
 - A member that loses its timecode **freewheels** on its last delay and relocks when timecode returns; one that
   reconnects starts from its previous delay. Both raise **Sync lost** in the issues.
 - Each source's own delays add on top, to trim a known camera A/V offset.
-- The CTD Relay · Feeds dock lists each group: members, timecode, measured offset, delay and lock state. Group settings live in
+- The CTD Relay dock's Feeds page lists each group: members, timecode, measured offset, delay and lock state. Group settings live in
   `sync-groups.json` in the plugin's config folder, and can be changed with `SetSyncGroup` over obs-websocket.
 
 ### Sync check
 
-Not sure whether a camera's sound and picture line up? **CTD Relay · Feeds ▸ Sync clip** opens a page that flashes white and
+Not sure whether a camera's sound and picture line up? **CTD Relay ▸ Feeds ▸ Sync clip** opens a page that flashes white and
 beeps once a second. Show it full screen on a phone (sound up) in front of the camera, then press **Start the sync
 check** in that source's properties. For 10 s the plugin watches for the flashes and listens for the beeps, pairs
 them, and reports the median: "The sound comes 120 ms after the picture". **Delay the video to match** (or the audio,
@@ -224,17 +225,34 @@ macOS; VA-API or CUDA on Linux. Pictures are copied back for OBS like the CPU's,
 again. **CPU only** never touches it. The stats line shows which one is decoding, and the log says so on every
 connect (`connected: video=h264 on d3d12va`).
 
+### The two CTD docks
+
+The plugin has two docks:
+
+- **CTD Relay** is the main one: everything you set up, and where you look when you have a question. It has a few
+  pages, picked with the words under its name: **Stream** (the connection to CTD Relay, this computer's profile, the
+  destinations), **Show profile** (CTD OBS only: the show profile in use, with **Update**, and the others), **Overlays**,
+  **Feeds** and **Chat**. A small dot on a page's name means something there wants a look.
+- **CTD Producer** is the simple one for the show itself, once everything is set up: viewers, chat, and one line that
+  says all is good or what is wrong.
+
+Until December 2026 there were four: **CTD Overlays** and **CTD Relay · Feeds** were docks of their own. They are the
+Overlays and Feeds pages of CTD Relay now, with the same controls. A window layout saved with the old docks still
+loads; the two that are gone just aren't there. Other code opens a page with the proc
+`void ctd_relay_show_page(in string page)` (`stream`, `show`, `overlays`, `feeds`, `chat`); the older
+`ctd_overlays_show` and `ctd_relay_show_pairing` still work and open the Overlays and Stream pages.
+
 ### CTD Relay dock
 
 **Docks ▸ CTD Relay** connects OBS to CTD Relay (formerly CTD Multi-Stream; API v1.2 and later), the one service it
-talks to for everything after OBS:
+talks to for everything after OBS. This is its **Stream** page:
 
 1. Type the server (e.g. `nas.local:30080`; there is no default) and press **Connect**. The dock shows a code. Approve it in CTD
    CTD Relay ▸ Settings ▸ API (**Open the approval page** takes you there); no token to copy.
 2. Pick the profile this CTD OBS goes to (for example "Miami or Bust" or "DPRTMNT").
 3. The dock shows the profile's session (with the total watching across every platform), feed bitrates, every
-   destination (red when down, with the reason) and the merged chat. "Joined" lines from Instagram and TikTok are
-   dimmed.
+   destination (red when down, with the reason). The merged chat is on the **Chat** page ("Joined" lines from
+   Instagram and TikTok are dimmed).
 4. **Send CTD OBS's stream to this profile…** sets OBS's stream server and key from the profile (never while
    streaming; the key is shown masked). In CTD OBS it also sets the built-in vertical canvas's stream (a "CTD
    Relay" output) to the profile's vertical feed, so both feeds go live together. In stock OBS the vertical feed's
@@ -246,7 +264,8 @@ talks to for everything after OBS:
    switched. A **pre-flight check** in the dock, and in the log when a stream starts, warns when a stream to CTD
    Relay is HEVC or AV1 or has no AAC audio, with **Fix it** to make the same change (not while streaming). In CTD
    OBS the change applies at once; stock OBS needs a restart to load the new encoder.
-5. **Overlays** lists the profile's overlays from CTD Overlay. **Add to current scene** creates a browser source at
+5. On the **Overlays** page, **More overlay tools…** lists the profile's overlays from CTD Overlay the older way (the
+   page itself is described under [Overlays page](#overlays-page)). **Add to current scene** creates a browser source at
    the overlay's size. After a profile change, **Switch existing to this profile** points those sources at the new
    profile's matching overlays (same slot and canvas), so the scenes carry over. Nothing is ever deleted.
    An overlay with several scenes (starting soon, BRB, ending…) shows a picker under the list: **Whole overlay
@@ -300,16 +319,22 @@ producer watches during a show. It uses the CTD Relay dock's connection and prof
 - Scroll up to read back: the list holds still and a **↓ N new messages** button takes you to the newest again.
 - If the connection was approved in CTD Relay without **Read chat** or **Read status**, the dock says so and offers
   **Pair again to show chat**: approve the new code in CTD Relay (the current connection keeps working meanwhile).
+- **One line under the viewers** while something is live or wrong: "All good: 3 of 3 live.", or what is wrong
+  ("1 of 3 down.", "1 of 3 dropped. CTD Relay is reconnecting.", "CTD Relay is waiting for this computer's stream.")
+  with **See why in CTD Relay**, which opens
+  the CTD Relay dock's Stream page. Nothing to press here otherwise: the dock has no controls for the stream.
 
 Twitch and Kick emotes are shown as pictures here and in the CTD Relay dock's chat (still ones, also for animated
 emotes). OBS gets each picture once from the platform's own server, over https, and keeps it in the plugin's config
 folder (`emotes`). Until it has one, or when it can't get it, the emote is its name. Copied chat has the names. Sending
 chat is not part of it yet.
 
-### CTD Overlays dock
+### Overlays page
 
-**Docks ▸ CTD Overlays** (and the CTD menu in CTD OBS) is everything about CTD Overlay from inside OBS. It uses the
-CTD Relay dock's connection and profile: CTD Relay is the hub, and this dock never talks to CTD Overlay directly.
+The CTD Relay dock's **Overlays** page (until December 2026 the CTD Overlays dock) is everything about CTD Overlay
+from inside OBS. It uses the dock's connection and profile: CTD Relay is the hub, and OBS never talks to CTD Overlay
+directly. **More overlay tools…** at the bottom opens the dock's older overlay tools: one source per scene of an
+overlay, **Switch existing to this profile**, and asking CTD Overlay to make an overlay from a template.
 
 - **Overlays:** every overlay CTD Overlay registered for this profile, one row per canvas: its template and version,
   landscape or vertical, its scenes, whether its server is online, whether this scene collection already shows it,
@@ -333,13 +358,13 @@ CTD Relay dock's connection and profile: CTD Relay is the hub, and this dock nev
 
 CTD Overlay can be reached at two addresses: its address on your network (`SKP_HOSTS`) and, behind a reverse proxy,
 its public HTTPS address (`SKP_PUBLIC_URL`). With both set, it shares both with CTD Relay on each overlay
-(`meta.addresses`), and the overlay sections of the CTD Relay and CTD Overlays docks offer:
+(`meta.addresses`), and the CTD Relay dock's Overlays page (and its **More overlay tools**) offers:
 
 - **Address: Local network** or **Public (internet)**, used by adding an overlay, **Copy URL** and **Open in
   browser**. Remembered per CTD Relay profile; Local network until you pick Public. Public is grayed out, with "Set a
   public address in CTD Overlay", while none of the profile's overlays has one. A public address that isn't
   `https://` is never used.
-- Which address the scene collection's CTD overlay browser sources use (and, in the CTD Overlays dock, each
+- Which address the scene collection's CTD overlay browser sources use (and, in the list of overlays, each
   overlay's).
 - **Switch to public** / **Switch to local**: points the scene collection's CTD overlay browser sources at the chosen
   address. Only sources whose URL is one of these overlays' (at one of CTD Overlay's addresses, the overlay's own
@@ -350,7 +375,8 @@ An older CTD Overlay shares one URL: it is used as it is, and Public stays graye
 
 ### Server profiles
 
-**Feed servers…** (in the CTD Relay dock and the Feeds dock; **Tools ▸ CTD Relay feed servers…** in stock OBS)
+**Feed servers…** (on the CTD Relay dock's Feeds page, and in CTD OBS's CTD menu; **Tools ▸ CTD Relay feed servers…** in
+stock OBS)
 keeps the MediaMTX servers your sources read from, so each address and login is typed
 once and every scene collection shares it. A profile holds a name, the address, the SRT port, the API URL
 (`http://<address>:9997`, or `https://…` behind a TLS proxy, whose certificate must be one this computer trusts;
@@ -370,13 +396,14 @@ The read login goes into the SRT stream id the way MediaMTX expects (`read:<path
 into SRT's encryption. Both are handed to FFmpeg as options, never in the URL, so no log ever shows them. MediaMTX
 only accepts letters, digits and `! $ ( ) * + . ; < = > [ ] ^ _ - , @ # &` in credentials.
 
-### CTD Relay · Feeds dock
+### Feeds page
 
-CTD Relay is the hub of the CTD apps; this dock is its incoming-feeds side (it used to be called "CTD Hub"; saved
-layouts and its settings carry over). Why it still has its own server list, and the plan to drop that:
+CTD Relay is the hub of the CTD apps; the CTD Relay dock's **Feeds** page is its incoming-feeds side (it was a dock of
+its own until December 2026, "CTD Relay · Feeds", and before that "CTD Hub"; its settings carry over). Why it still
+has its own server list, and the plan to drop that:
 [docs/relay-is-the-hub.md](docs/relay-is-the-hub.md).
 
-**Docks ▸ CTD Relay · Feeds** (or **Incoming feeds…** in the CTD Relay dock) lists the streams on a server profile, live first, refreshed from its poller: whether each is
+It lists the streams on a server profile, live first, refreshed from its poller: whether each is
 live, its publisher (SRT, RTMP, WebRTC…) and address, its tracks, a two-minute bitrate sparkline, the SRT link's
 round trip and loss, and which OBS scenes use it. Double-click a stream (or right-click ▸ Add to current scene) to add
 a CTD Live Source for it, fitted to the canvas; **Add all live streams** does them all, optionally as a 2×2, 3×3 or
@@ -384,7 +411,7 @@ a CTD Live Source for it, fitted to the canvas; **Add all live streams** does th
 properties. A path your sources read that the server no longer has shows as "Path not on server".
 
 **Auto-add new live streams to** (off by default) adds a source for each stream that goes live, to the scene you pick;
-it never removes anything. With **Allow CTD Relay · Feeds to change this MediaMTX** ticked on the profile, the dock can also
+it never removes anything. With **Allow CTD OBS to change this MediaMTX** ticked on the profile, the page can also
 create and remove paths and kick a stuck publisher so the camera reconnects; each asks first and is logged.
 
 Each source can **Disconnect when not in an active scene** (off by default) to save bandwidth; it reconnects as soon
@@ -415,10 +442,10 @@ in plain words with the likely cause and what to do:
 | Decoder falling behind | decoding a frame takes longer than the frame lasts, for 5 s |
 
 An issue is raised only after its condition has held that long, there is one per source and kind, and it clears 10 s
-after the condition is gone, so a flapping link doesn't flood anything. Issues show in the Feeds dock's issues panel and
+after the condition is gone, so a flapping link doesn't flood anything. Issues show in the Feeds page's issues panel and
 as a badge on the stream's row, in the source's stats, in the OBS log, and through obs-websocket (below).
 
-Some issues come with a **fix**: right-click the issue in the Feeds dock (or double-click for the first one), or send
+Some issues come with a **fix**: right-click the issue on the Feeds page (or double-click for the first one), or send
 `ApplyFix` over obs-websocket. "Raise this source's SRT latency" (frequent snaps) and "Decode on the graphics card"
 (decoder falling behind) and "Use the left (or right) channel on both sides" (one audio channel dead) and "Use that channel as timecode"
 (timecode on a program channel) change the
@@ -519,11 +546,13 @@ along; each commit from then names the original.
   through callbacks ([engine.h](src/engine/engine.h)).
 - `src/obs/`: the OBS source around it: settings, the properties window, the reconnecting card, and the MediaMTX
   stream list.
-- `src/ui/` and `src/multistream.c`: the CTD Relay dock and its client.
+- `src/ui/` and `src/multistream.c`: the CTD Relay dock and its client. `src/ui/relay-pages.c` names the dock's pages
+  (and maps the old dock ids to them) and `src/ui/page-tabs.hpp` draws their tabs; `src/ui/feeds-dock.cpp` is the
+  Feeds page.
 - `src/ui/producer-dock.cpp` and `src/ui/producer-core.c`: the CTD Producer dock. Its logic (viewer totals, the
-  merged chat's ring) is plain C with no OBS or Qt in it, tested by `test/producer`.
-- `src/ui/overlays-dock.cpp`, `src/ui/overlay-sources.cpp` and `src/overlays-core.c`: the CTD Overlays dock.
-  `overlay-sources.cpp` adds an overlay as a browser source for it and the CTD Relay dock alike; `overlays-core.c`
+  merged chat's ring, the one line that says all is good or what is wrong) is plain C with no OBS or Qt in it, tested by `test/producer`.
+- `src/ui/overlays-dock.cpp`, `src/ui/overlay-sources.cpp` and `src/overlays-core.c`: the Overlays page.
+  `overlay-sources.cpp` adds an overlay as a browser source for it and the older overlay tools alike; `overlays-core.c`
   (versions, update kinds, links, matching sources) is plain C, tested by `test/overlays-dock`, and so is
   `src/overlay-address.c` (an overlay's URL at its local network or public address, and the switch between them).
 - `tools/ctd-live-probe/`: the engine on the command line.

@@ -1,7 +1,10 @@
 /* ctd-producer-tests: the CTD Producer dock's logic (src/ui/producer-core.c): viewer totals with unknown counts,
- * destination states, platform styles, and the merged chat ring (order, moderation, the 500-line limit, filters).
+ * destination states, the "how it is going" line, platform styles, and the merged chat ring (order, moderation, the
+ * 500-line limit, filters). Also the names of the CTD Relay dock's pages (src/ui/relay-pages.c), which that line's
+ * link and the old docks' procs open.
  * No libobs, no Qt. Run with ctest (test/producer/CMakeLists.txt). */
 #include "producer-core.h"
+#include "relay-pages.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -781,12 +784,103 @@ static void test_chat_filters(void)
 	producer_chat_destroy(chat);
 }
 
+/* ------------------------------------------------------------- how it is going --- */
+
+static struct producer_health_out health(bool connected, const enum producer_state *states, size_t count)
+{
+	struct producer_health_out out;
+	memset(&out, 0xff, sizeof(out)); /* every field is set, whatever was there */
+	producer_health(connected, states, count, &out);
+	return out;
+}
+
+static void test_health(void)
+{
+	struct producer_health_out h;
+	const enum producer_state idle[] = {PRODUCER_OFFLINE, PRODUCER_OFFLINE};
+	const enum producer_state live[] = {PRODUCER_LIVE, PRODUCER_LIVE, PRODUCER_LIVE};
+	const enum producer_state starting[] = {PRODUCER_LIVE, PRODUCER_STARTING};
+	const enum producer_state recovering[] = {PRODUCER_LIVE, PRODUCER_RECOVERING, PRODUCER_STARTING};
+	const enum producer_state waiting[] = {PRODUCER_WAITING, PRODUCER_WAITING, PRODUCER_RECOVERING};
+	const enum producer_state down[] = {PRODUCER_LIVE, PRODUCER_DOWN, PRODUCER_WAITING, PRODUCER_RECOVERING};
+	const enum producer_state some[] = {PRODUCER_LIVE, PRODUCER_OFFLINE};
+
+	/* not connected, or nothing switched on: the dock says that itself, this line stays out of the way */
+	h = health(false, live, 3);
+	CHECK(h.health == PRODUCER_HEALTH_NONE && !h.problem && h.count == 0 && h.total == 0);
+	h = health(true, NULL, 0);
+	CHECK(h.health == PRODUCER_HEALTH_NONE && !h.problem);
+	h = health(true, live, 0);
+	CHECK(h.health == PRODUCER_HEALTH_NONE && !h.problem);
+
+	h = health(true, idle, 2);
+	CHECK(h.health == PRODUCER_HEALTH_READY && !h.problem && h.total == 2);
+	h = health(true, live, 3);
+	CHECK(h.health == PRODUCER_HEALTH_GOOD && !h.problem && h.count == 3 && h.total == 3);
+	/* some live, the rest idle (ended, or skipped by test mode): still fine, and it says how many */
+	h = health(true, some, 2);
+	CHECK(h.health == PRODUCER_HEALTH_GOOD && !h.problem && h.count == 1 && h.total == 2);
+	h = health(true, starting, 2);
+	CHECK(h.health == PRODUCER_HEALTH_STARTING && !h.problem && h.count == 1);
+
+	/* the worst thing wins: down, then waiting for this computer's stream, then recovering */
+	h = health(true, recovering, 3);
+	CHECK(h.health == PRODUCER_HEALTH_RECOVERING && h.problem && h.count == 1 && h.total == 3);
+	h = health(true, waiting, 3);
+	CHECK(h.health == PRODUCER_HEALTH_WAITING && h.problem && h.count == 2 && h.total == 3);
+	h = health(true, down, 4);
+	CHECK(h.health == PRODUCER_HEALTH_DOWN && h.problem && h.count == 1 && h.total == 4);
+
+	/* a state this build doesn't know is not counted as anything, and never read out of bounds */
+	const enum producer_state odd[] = {(enum producer_state)99, PRODUCER_LIVE};
+	h = health(true, odd, 2);
+	CHECK(h.health == PRODUCER_HEALTH_GOOD && h.count == 1 && h.total == 2);
+}
+
+/* ------------------------------------------------------------- the CTD Relay dock's pages --- */
+
+static void test_relay_pages(void)
+{
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_STREAM), "stream");
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_SHOW), "show");
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_OVERLAYS), "overlays");
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_FEEDS), "feeds");
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_CHAT), "chat");
+	CHECK_STR(ctd_relay_page_name(CTD_RELAY_PAGE_COUNT), "stream");
+	CHECK_STR(ctd_relay_page_name((enum ctd_relay_page) - 1), "stream");
+
+	/* every name finds its own page */
+	for (int i = 0; i < CTD_RELAY_PAGE_COUNT; i++)
+		CHECK(ctd_relay_page_from(ctd_relay_page_name((enum ctd_relay_page)i), CTD_RELAY_PAGE_COUNT) ==
+		      (enum ctd_relay_page)i);
+	CHECK(ctd_relay_page_from("Feeds", CTD_RELAY_PAGE_STREAM) == CTD_RELAY_PAGE_FEEDS);
+	/* the docks that became pages: a saved link or another module may still name them */
+	CHECK(ctd_relay_page_from("ctd-overlays", CTD_RELAY_PAGE_STREAM) == CTD_RELAY_PAGE_OVERLAYS);
+	CHECK(ctd_relay_page_from("ctd-hub", CTD_RELAY_PAGE_STREAM) == CTD_RELAY_PAGE_FEEDS);
+	CHECK(ctd_relay_page_from("ctd-multistream", CTD_RELAY_PAGE_CHAT) == CTD_RELAY_PAGE_STREAM);
+	/* anything else: the caller's fallback */
+	CHECK(ctd_relay_page_from(NULL, CTD_RELAY_PAGE_CHAT) == CTD_RELAY_PAGE_CHAT);
+	CHECK(ctd_relay_page_from("", CTD_RELAY_PAGE_SHOW) == CTD_RELAY_PAGE_SHOW);
+	CHECK(ctd_relay_page_from("feed", CTD_RELAY_PAGE_STREAM) == CTD_RELAY_PAGE_STREAM);
+	CHECK(ctd_relay_page_from("feedsx", CTD_RELAY_PAGE_STREAM) == CTD_RELAY_PAGE_STREAM);
+	CHECK(ctd_relay_page_from("ctd_producer", CTD_RELAY_PAGE_OVERLAYS) == CTD_RELAY_PAGE_OVERLAYS);
+
+	/* stock OBS has no show profiles: that page isn't there, the first one is shown instead */
+	CHECK(ctd_relay_page_shown(CTD_RELAY_PAGE_SHOW, true) == CTD_RELAY_PAGE_SHOW);
+	CHECK(ctd_relay_page_shown(CTD_RELAY_PAGE_SHOW, false) == CTD_RELAY_PAGE_STREAM);
+	CHECK(ctd_relay_page_shown(CTD_RELAY_PAGE_FEEDS, false) == CTD_RELAY_PAGE_FEEDS);
+	CHECK(ctd_relay_page_shown(CTD_RELAY_PAGE_COUNT, true) == CTD_RELAY_PAGE_STREAM);
+	CHECK(ctd_relay_page_shown((enum ctd_relay_page) - 3, true) == CTD_RELAY_PAGE_STREAM);
+}
+
 int main(void)
 {
 	test_dest_viewers();
 	test_total_viewers();
 	test_format_count();
 	test_dest_state();
+	test_health();
+	test_relay_pages();
 	test_platforms();
 	test_colors();
 	test_chat_merge_order();

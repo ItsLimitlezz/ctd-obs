@@ -20,7 +20,7 @@ M3 (sync client, T11) and M4 (fix-mapping dialog, T13) build on.
 | `apply.c` | T7 guard, staged apply → swap → verify → rollback | yes |
 | `show.c/h` | The API for the dock, M3 and M4; state, worker, hooks | yes |
 | `card.c/h` | The Show profile card's decisions: where an Update goes, the card's state, the one list | no |
-| `src/ui/show-section.cpp` | The Show profile card in the CTD Relay dock: words and widgets for `card.c` | Qt |
+| `src/ui/show-section.cpp` | The Show profile card, on the CTD Relay dock's Show profile page: words and widgets for `card.c` | Qt |
 | `tar.c/h` | M3: the bundle as Relay stores it: a deterministic ustar of collection.json + profile files | no |
 | `sync-core.c/h` | M3: sync status, request bodies, conflict plans, the offline queue (`show-sync.json`) | no |
 | `sync-flow.c/h` | M3: save up / pull / Keep mine · Take theirs · Save as new, against a table of Relay operations | no |
@@ -91,7 +91,7 @@ the plugin's verify step.
 
 ## The Show profile card (what the user sees)
 
-The card is in the CTD Relay dock. `card.c` decides, `show-section.cpp` shows; nothing else calls the dock API.
+The card is the **Show profile** page of the CTD Relay dock (the page's name gets a small dot while the card asks something). `card.c` decides, `show-section.cpp` shows; nothing else calls the dock API.
 
 - **On top: the show profile in use**, one sentence, one button.
   - **Update** (no question): the setup loaded now is saved here as a new revision and sent to CTD Relay, as one job

@@ -49,11 +49,11 @@
 #include "chat-emotes.hpp"
 #include "icons.hpp"
 #include "producer-core.h"
+#include "relay-pages.h"
 
 namespace {
 
 constexpr const char *kProducerDockId = "ctd_producer";
-constexpr const char *kRelayDockId = "ctd-multistream";
 constexpr int kRefreshMs = 100; /* at most ten redraws a second, however fast chat moves */
 
 /* user-visible text, from data/locale */
@@ -487,6 +487,17 @@ public:
 		noDestinations_->setProperty("ctdRole", "muted");
 		layout->addWidget(noDestinations_);
 
+		/* how it is going, in one line: fine, or the one thing that is wrong and where to look (producer_health) */
+		health_ = new QLabel(this);
+		health_->setWordWrap(true);
+		health_->setFont(ctd::font(ctd::Face::Mono, 12));
+		health_->setTextFormat(Qt::RichText);
+		health_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+		health_->hide();
+		layout->addWidget(health_);
+		QObject::connect(health_, &QLabel::linkActivated, this,
+				 [] { ctd_relay_dock_show_page(ctd_relay_page_name(CTD_RELAY_PAGE_STREAM)); });
+
 		/* what is in the way of showing things, and the button that fixes it */
 		banner_ = new QFrame(this);
 		auto *bannerLayout = new QVBoxLayout(banner_);
@@ -709,7 +720,7 @@ private:
 				QDesktopServices::openUrl(QUrl(approveUrl_));
 			break;
 		case Banner::NotConnected:
-			showDock(kRelayDockId);
+			ctd_relay_dock_show_page(ctd_relay_page_name(CTD_RELAY_PAGE_STREAM));
 			break;
 		case Banner::Allow:
 			/* doesn't wait: the request's state shows from the next snapshot on */
@@ -812,6 +823,56 @@ private:
 		chipsHost_->setVisible(!dests.empty());
 		noDestinations_->setVisible(dests.empty() && s.link == MS_CONNECTED && s.status &&
 					    !s.status_need_scope);
+		showHealth(s.link == MS_CONNECTED && s.status && !s.status_need_scope, dests);
+	}
+
+	/* The one line under the destinations. Nothing while not live and nothing is wrong (the corner says Offline),
+	 * and nothing while not connected (the banner says that). A problem links to the CTD Relay dock's Stream page,
+	 * where each destination says what is wrong with it. */
+	void showHealth(bool connected, const std::vector<DestInfo> &dests)
+	{
+		std::vector<enum producer_state> states;
+		for (const DestInfo &info : dests)
+			states.push_back(info.state);
+		struct producer_health_out h;
+		producer_health(connected, states.data(), states.size(), &h);
+		QString text;
+		switch (h.health) {
+		case PRODUCER_HEALTH_NONE:
+		case PRODUCER_HEALTH_READY:
+			break;
+		case PRODUCER_HEALTH_STARTING:
+			text = uiText("Producer.Health.Starting");
+			break;
+		case PRODUCER_HEALTH_GOOD:
+			text = uiText("Producer.Health.Good").arg(h.count).arg(h.total);
+			break;
+		case PRODUCER_HEALTH_RECOVERING:
+			text = uiText("Producer.Health.Recovering").arg(h.count).arg(h.total);
+			break;
+		case PRODUCER_HEALTH_WAITING:
+			text = uiText("Producer.Health.Waiting");
+			break;
+		case PRODUCER_HEALTH_DOWN:
+			text = uiText("Producer.Health.Down").arg(h.count).arg(h.total);
+			break;
+		}
+		QString html;
+		if (!text.isEmpty()) {
+			const char *color = h.problem                          ? "#e5a50a"
+					    : h.health == PRODUCER_HEALTH_GOOD ? "#39e7ff"
+									       : "#8ba3af";
+			html = QString("<span style='color:%1'>\u25CF %2</span>")
+				       .arg(QLatin1String(color), text.toHtmlEscaped());
+			if (h.problem)
+				html += QString(" <a style='color:#39e7ff' href='relay'>%1</a>")
+						.arg(uiText("Producer.Health.Link")
+							     .toHtmlEscaped()
+							     .replace(' ', "&nbsp;"));
+		}
+		if (html != health_->text())
+			health_->setText(html);
+		health_->setVisible(!html.isEmpty());
 	}
 
 	/* ------------------------------------------------------------- chat: the model --- */
@@ -1236,6 +1297,7 @@ private:
 	QWidget *chipsHost_;
 	FlowLayout *chips_;
 	QLabel *noDestinations_;
+	QLabel *health_;
 	std::vector<DestChip *> chipWidgets_;
 	std::vector<QString> destIds_;
 

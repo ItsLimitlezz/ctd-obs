@@ -31,6 +31,8 @@ public:
 
 	/* False on stock OBS: there are no show profiles, and the dock leaves the page out. */
 	bool available() const { return available_; }
+	/* The card is waiting for an answer (which version to keep): the dock marks the page's tab. */
+	bool asks() const { return ask_ != Ask::None; }
 
 private:
 	/* which "which one do you want to keep?" the card is asking */
