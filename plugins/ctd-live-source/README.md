@@ -242,6 +242,9 @@ loads; the two that are gone just aren't there. Other code opens a page with the
 `void ctd_relay_show_page(in string page)` (`stream`, `show`, `overlays`, `feeds`, `chat`); the older
 `ctd_overlays_show` and `ctd_relay_show_pairing` still work and open the Overlays and Stream pages.
 
+CTD OBS has a third CTD dock, **CTD Vertical**, from the vertical canvas (`plugins/ctd-vertical-canvas`): the vertical
+preview and its buttons, with Scenes, Sources and Scene Transitions as pages under them, picked with the same tabs.
+
 ### CTD Relay dock
 
 **Docks ▸ CTD Relay** connects OBS to CTD Relay (formerly CTD Multi-Stream; API v1.2 and later), the one service it
@@ -547,8 +550,10 @@ along; each commit from then names the original.
 - `src/obs/`: the OBS source around it: settings, the properties window, the reconnecting card, and the MediaMTX
   stream list.
 - `src/ui/` and `src/multistream.c`: the CTD Relay dock and its client. `src/ui/relay-pages.c` names the dock's pages
-  (and maps the old dock ids to them) and `src/ui/page-tabs.hpp` draws their tabs; `src/ui/feeds-dock.cpp` is the
-  Feeds page.
+  (and maps the old dock ids to them); `src/ui/feeds-dock.cpp` is the Feeds page. The tabs themselves are drawn by
+  `shared/ctd-ui/page-tabs.hpp`, and the brand's colours and fonts are in `shared/ctd-ui/palette.hpp`: the vertical
+  canvas's dock uses both too (CMake target `OBS::ctd-ui`). `src/ui/brand.hpp` adds what only this plugin needs (the
+  stylesheet, the buttons, the stripe).
 - `src/ui/producer-dock.cpp` and `src/ui/producer-core.c`: the CTD Producer dock. Its logic (viewer totals, the
   merged chat's ring, the one line that says all is good or what is wrong) is plain C with no OBS or Qt in it, tested by `test/producer`.
 - `src/ui/overlays-dock.cpp`, `src/ui/overlay-sources.cpp` and `src/overlays-core.c`: the Overlays page.

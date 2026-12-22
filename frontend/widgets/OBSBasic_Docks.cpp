@@ -49,20 +49,19 @@ void setupDockAction(QDockWidget *dock)
 
 /* CTD OBS: dock ids of CTD OBS's built-in modules (CTD plugin, vertical canvas). They're part of the app: Reset UI
  * doesn't warn about them and docks them like OBS's own. These are the modules' saved dock ids; never rename them.
- * The CTD plugin has two docks: CTD Relay (everything that is set up, on pages) and CTD Producer (the simple one for
- * the show). "ctd-hub" (CTD Relay · Feeds) and "ctd-overlays" (CTD Overlays) were docks until December 2026 and are
- * pages of CTD Relay now; a saved layout that names them just has nothing to put there. */
+ * There are three CTD docks. The CTD plugin has two: CTD Relay (everything that is set up, on pages) and CTD Producer
+ * (the simple one for the show). The vertical canvas has one, CTD Vertical: the preview and its buttons, with the
+ * Scenes, Sources and Transitions pages under them.
+ * Docks until December 2026 and pages now: "ctd-hub" (CTD Relay · Feeds) and "ctd-overlays" (CTD Overlays) in CTD
+ * Relay; "VerticalCanvasDockScenes", "VerticalCanvasDockSources" and "VerticalCanvasDockTransitions" in CTD Vertical.
+ * A saved layout that names them just has nothing to put there. */
 static const char *const kCtdRelayDock = "ctd-multistream";
 static const char *const kCtdProducerDock = "ctd_producer";
 static const char *const kCtdVerticalDock = "VerticalCanvasDock";
-static const char *const kCtdVerticalScenesDock = "VerticalCanvasDockScenes";
-static const char *const kCtdVerticalSourcesDock = "VerticalCanvasDockSources";
-static const char *const kCtdVerticalTransitionsDock = "VerticalCanvasDockTransitions";
 
 bool OBSBasic::IsCtdBuiltInDock(const QString &name)
 {
-	for (const char *id : {kCtdRelayDock, kCtdProducerDock, kCtdVerticalDock, kCtdVerticalScenesDock,
-			       kCtdVerticalSourcesDock, kCtdVerticalTransitionsDock}) {
+	for (const char *id : {kCtdRelayDock, kCtdProducerDock, kCtdVerticalDock}) {
 		if (name == QLatin1String(id)) {
 			return true;
 		}
@@ -80,9 +79,9 @@ QDockWidget *OBSBasic::FindExtraDock(const char *name) const
 	return nullptr;
 }
 
-/* CTD OBS: the vertical canvas on the right with its Scenes / Sources / Transitions docks under OBS's own (where the
- * vertical canvas puts them on its first run), CTD Relay docked right of it and visible, CTD Producer tabbed behind
- * Relay (the two Relay docks only while paired with CTD Relay) */
+/* CTD OBS: the vertical canvas's one dock on the right (where the vertical canvas puts it on its first run; its
+ * Scenes / Sources / Transitions are pages inside it), CTD Relay docked right of it and visible, CTD Producer tabbed
+ * behind Relay (the two Relay docks only while paired with CTD Relay) */
 void OBSBasic::ResetCtdDocks()
 {
 	/* Without a CTD Relay pairing the two Relay docks (CTD Relay, CTD Producer) are put in their places but
@@ -96,28 +95,6 @@ void OBSBasic::ResetCtdDocks()
 		vertical->setFloating(false);
 		addDockWidget(Qt::RightDockWidgetArea, vertical);
 		vertical->setVisible(true);
-
-		const std::pair<const char *, QDockWidget *> companions[] = {
-			{kCtdVerticalScenesDock, ui->scenesDock},
-			{kCtdVerticalSourcesDock, ui->sourcesDock},
-			{kCtdVerticalTransitionsDock, ui->transitionsDock},
-		};
-		for (const auto &[id, beside] : companions) {
-			QDockWidget *dock = FindExtraDock(id);
-			if (!dock) {
-				continue;
-			}
-			dock->setFloating(false);
-			const Qt::DockWidgetArea area = beside ? dockWidgetArea(beside) : Qt::NoDockWidgetArea;
-			if (area == Qt::NoDockWidgetArea || beside->isFloating()) {
-				addDockWidget(Qt::RightDockWidgetArea, dock);
-				splitDockWidget(vertical, dock, Qt::Horizontal);
-			} else {
-				addDockWidget(area, dock);
-				splitDockWidget(beside, dock, Qt::Vertical);
-			}
-			dock->setVisible(true);
-		}
 	}
 
 	if (relay) {

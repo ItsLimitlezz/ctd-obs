@@ -10,7 +10,8 @@ CanvasTransitionsDock::CanvasTransitionsDock(CanvasDock *canvas_dock, QWidget *p
 {
 
 	setMinimumWidth(100);
-	setMinimumHeight(50);
+	/* CTD: no minimum height of its own: as a page of the CTD Vertical dock it sits in a scroll area, which scrolls
+	 * it when the dock is too short for it (a fixed 50 px would let its buttons be cut off instead) */
 	setContentsMargins(0, 0, 0, 0);
 
 	auto mainLayout = new QVBoxLayout();

@@ -56,9 +56,11 @@
 #include <QMenu>
 #include <QMenuBar>
 
-/* Dock ids of CTD OBS's built-in modules, in menu order. These are the modules' saved dock ids; never rename them
- * ("ctd-multistream" is the CTD Relay dock, the main one: its pages hold what the CTD Overlays and CTD Relay · Feeds
- * docks did until December 2026; "ctd_producer" is the CTD Producer dock: viewers and the merged chat). */
+/* Dock ids of CTD OBS's built-in modules, in menu order: the three CTD docks. These are the modules' saved dock ids;
+ * never rename them ("ctd-multistream" is the CTD Relay dock, the main one: its pages hold what the CTD Overlays and
+ * CTD Relay · Feeds docks did until December 2026; "ctd_producer" is the CTD Producer dock: viewers and the merged
+ * chat; "VerticalCanvasDock" is the CTD Vertical dock: the vertical preview, with the pages that were its Scenes,
+ * Sources and Transitions docks until December 2026). */
 static const char *const kCtdMenuDocks[] = {"ctd-multistream", "ctd_producer", "VerticalCanvasDock"};
 
 /* The CTD plugin's module (plugins/ctd-live-source) */
