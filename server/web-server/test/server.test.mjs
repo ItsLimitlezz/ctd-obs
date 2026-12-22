@@ -649,6 +649,7 @@ describe('the seam: /api/video', () => {
   });
 
   it('PUT while NDI sends a picture: 409 names NDI; paused or off, it applies', async () => {
+    await until(async () => { const { landscape, vertical } = (await read()).sending; return !landscape && !vertical; }); // the show before this has ended
     const st = obs.fake.state;
     Object.assign(st, { ndiConfigured: 'send', ndiProgram: true, ndiVertical: false, ndiFilters: [] });
     const v = await read();
