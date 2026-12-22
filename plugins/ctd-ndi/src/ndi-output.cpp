@@ -105,14 +105,23 @@ static void *SourceCreate(obs_data_t *settings, obs_output_t *output)
 	return CreateCommon(settings, output, true);
 }
 
-static void OutputStop(void *data, uint64_t ts);
+/* Lets go of the sender. Only while no raw_video / raw_audio call can be running: before the data capture has begun, or
+ * once libobs has disconnected it (OutputDestroy, or the next OutputStart). */
+static void ReleaseSender(NdiOutput *o)
+{
+	o->capturing = false;
+	if (o->sender) {
+		o->sender->StopVideo();
+	}
+	/* the program / vertical sender goes with its output; a per-source sender stays with its filter */
+	o->sender.reset();
+}
 
+/* libobs stops an active output, waits for its end_data_capture_thread and only then calls this */
 static void OutputDestroy(void *data)
 {
 	auto *o = static_cast<NdiOutput *>(data);
-	if (o->capturing.load() || o->sender) {
-		OutputStop(o, 0);
-	}
+	ReleaseSender(o);
 	delete o;
 }
 
@@ -141,6 +150,7 @@ static void OutputRawAudio(void *data, audio_data *frames)
 static bool OutputStart(void *data)
 {
 	auto *o = static_cast<NdiOutput *>(data);
+	ReleaseSender(o); /* of an earlier run: libobs waits for its data capture to end before it starts again */
 	if (!Running()) {
 		obs_output_set_last_error(o->output, "NDI is off");
 		return false;
@@ -213,7 +223,7 @@ static bool OutputStart(void *data)
 	o->capturing = true;
 	if (!obs_output_can_begin_data_capture(o->output, 0) || !obs_output_begin_data_capture(o->output, 0)) {
 		CTD_NDI_LOG(LOG_ERROR, "'%s': OBS refused to start the data capture", o->sender->Name().c_str());
-		OutputStop(o, 0);
+		ReleaseSender(o);
 		return false;
 	}
 	return true;
@@ -222,13 +232,10 @@ static bool OutputStart(void *data)
 static void OutputStop(void *data, uint64_t)
 {
 	auto *o = static_cast<NdiOutput *>(data);
-	obs_output_end_data_capture(o->output); /* no more raw_video / raw_audio after this */
 	o->capturing = false;
-	if (o->sender) {
-		o->sender->StopVideo();
-	}
-	/* the program / vertical sender goes with its output; a per-source sender stays with its filter */
-	o->sender.reset();
+	/* This returns before the callbacks are disconnected: libobs does that on its end_data_capture_thread, so a
+	 * raw_video / raw_audio call can still be running here. The sender stays until OutputDestroy. */
+	obs_output_end_data_capture(o->output);
 }
 
 void RegisterOutputs()
