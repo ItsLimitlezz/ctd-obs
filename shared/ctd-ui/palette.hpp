@@ -103,20 +103,23 @@ inline QString family(Face face)
 				       "fonts/ChakraPetch-SemiBold.ttf", "fonts/ChakraPetch-Bold.ttf"};
 		for (const char *file : files) {
 			char *path = fontFile(file);
-			if (!path)
+			if (!path) {
 				continue;
+			}
 			const int id = QFontDatabase::addApplicationFont(QString::fromUtf8(path));
 			bfree(path);
 			const QStringList families = id >= 0 ? QFontDatabase::applicationFontFamilies(id)
 							     : QStringList();
-			if (families.isEmpty())
+			if (families.isEmpty()) {
 				continue;
-			if (families.first().contains("Mono"))
+			}
+			if (families.first().contains("Mono")) {
 				mono = families.first();
-			else if (families.first().contains("Grotesk"))
+			} else if (families.first().contains("Grotesk")) {
 				heading = families.first();
-			else if (families.first().contains("Chakra"))
+			} else if (families.first().contains("Chakra")) {
 				display = families.first();
+			}
 		}
 	}
 	return face == Face::Mono ? mono : face == Face::Heading ? heading : display;
@@ -128,10 +131,12 @@ inline QFont font(Face face, int px, int weight = QFont::Normal, bool upper = fa
 	QFont f(family(face));
 	f.setPixelSize(px);
 	f.setWeight(static_cast<QFont::Weight>(weight));
-	if (upper)
+	if (upper) {
 		f.setCapitalization(QFont::AllUppercase);
-	if (spacing > 0)
+	}
+	if (spacing > 0) {
 		f.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
+	}
 	f.setStyleHint(face == Face::Mono ? QFont::Monospace : QFont::SansSerif);
 	return f;
 }

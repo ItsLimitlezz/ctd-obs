@@ -41,8 +41,9 @@ public:
 
 	void setAttention(bool on)
 	{
-		if (attention_ == on)
+		if (attention_ == on) {
 			return;
+		}
 		attention_ = on;
 		update();
 	}
@@ -64,8 +65,9 @@ protected:
 		p.setPen(on ? ink() : underMouse() ? cyan() : inkMuted());
 		const QRect area = rect().adjusted(0, 0, 0, -kUnderline);
 		p.drawText(area, Qt::AlignCenter, text());
-		if (on)
+		if (on) {
 			p.fillRect(QRect(0, height() - kUnderline, width(), kUnderline), cyan());
+		}
 		if (attention_) {
 			p.setPen(Qt::NoPen);
 			p.setBrush(magenta());
@@ -111,45 +113,55 @@ public:
 
 	void select(int index)
 	{
-		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden())
+		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden()) {
 			return;
-		for (int i = 0; i < tabs_.size(); i++)
+		}
+		for (int i = 0; i < tabs_.size(); i++) {
 			tabs_[i]->setChecked(i == index);
-		if (index == current_)
+		}
+		if (index == current_) {
 			return;
+		}
 		current_ = index;
-		if (onSelected)
+		if (onSelected) {
 			onSelected(index);
+		}
 	}
 
 	/* A page that isn't there (Show profile on stock OBS). When it was the one in view, the first one is. */
 	void setTabVisible(int index, bool visible)
 	{
-		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden() == !visible)
+		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden() == !visible) {
 			return;
+		}
 		tabs_[index]->setVisible(visible);
 		place(width());
-		if (!visible && index == current_)
-			for (int i = 0; i < tabs_.size(); i++)
+		if (!visible && index == current_) {
+			for (int i = 0; i < tabs_.size(); i++) {
 				if (!tabs_[i]->isHidden()) {
 					select(i);
 					break;
 				}
+			}
+		}
 	}
 
 	void setAttention(int index, bool on)
 	{
-		if (index >= 0 && index < tabs_.size())
+		if (index >= 0 && index < tabs_.size()) {
 			tabs_[index]->setAttention(on);
+		}
 	}
 
 	QSize sizeHint() const override { return QSize(rowWidth(), rowsHeight(1)); }
 	QSize minimumSizeHint() const override
 	{
 		int widest = 0;
-		for (const PageTab *tab : tabs_)
-			if (!tab->isHidden())
+		for (const PageTab *tab : tabs_) {
+			if (!tab->isHidden()) {
 				widest = qMax(widest, tab->sizeHint().width());
+			}
+		}
 		return QSize(widest, rowsHeight(1));
 	}
 
@@ -164,8 +176,9 @@ protected:
 	{
 		/* a hairline under each row, which the page in view's underline sits on */
 		QPainter p(this);
-		for (int row = 1; row <= rows_; row++)
+		for (int row = 1; row <= rows_; row++) {
 			p.fillRect(QRect(0, rowsHeight(row) - 1, width(), 1), line());
+		}
 	}
 
 private:
@@ -174,9 +187,11 @@ private:
 	int rowWidth() const
 	{
 		int width = 0;
-		for (const PageTab *tab : tabs_)
-			if (!tab->isHidden())
+		for (const PageTab *tab : tabs_) {
+			if (!tab->isHidden()) {
 				width += tab->sizeHint().width() + kGap;
+			}
+		}
 		return width > 0 ? width - kGap : 0;
 	}
 
@@ -185,8 +200,9 @@ private:
 	{
 		int x = 0, row = 1;
 		for (PageTab *tab : tabs_) {
-			if (tab->isHidden())
+			if (tab->isHidden()) {
 				continue;
+			}
 			const QSize size = tab->sizeHint();
 			if (x > 0 && x + size.width() > width) {
 				x = 0;
@@ -197,8 +213,9 @@ private:
 		}
 		rows_ = row;
 		const int height = rowsHeight(row);
-		if (minimumHeight() != height || maximumHeight() != height)
+		if (minimumHeight() != height || maximumHeight() != height) {
 			setFixedHeight(height);
+		}
 		update();
 	}
 
