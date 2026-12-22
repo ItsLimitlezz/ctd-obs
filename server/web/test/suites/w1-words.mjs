@@ -152,7 +152,7 @@ export default async function ({ browser, check, until }) {
           if (supervised) {
             const list = [...r.hits].map(([what, where]) => `${where}: ${what}`);
             check(list.length === 0, `${tag}: no "CTD OBS" anywhere a person reads${list.length ? ` — ${list.join(' | ')}` : ''}`);
-            check(r.title === 'Switcher', `${tag}: the document title is "Switcher" (${r.title})`);
+            check(r.title === 'Switcher · Relay Pro Max', `${tag}: the document title is "Switcher · <Relay's name>", as Relay titles its pages (${r.title})`);
             check(r.heading === 'Switcher', `${tag}: the screen-reader heading is "Switcher"`);
             check(/Video isn't responding/.test(r.banner) && /Video isn't responding/.test(r.toasts), `${tag}: a dropped connection says "Video isn't responding"`);
             check(/The video engine is free software under the GNU GPL/.test(r.help), `${tag}: the licence line stays, naming the engine`);

@@ -230,6 +230,18 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   with Log out, and the live side (profile switcher, live pills, pairing banner) from `GET /api/pro/status`. The live
   side is polled every `live.everyMs` while the tab is visible. Our own bar stays under it, with Start
   streaming/recording, stats and connection, and without our wordmark.
+- **Same words and sizes as Relay's pages:** the pills are in Relay's order (live summary, TEST MODE, VIDEO, stream
+  status, account) and heights (pills 32 px, profile button 34, account button 36), and follow Relay's rules for
+  narrow screens (≤ 480 px: "TEST", no brand text; ≤ 380 px: no timer).
+  - **TEST MODE** is Relay's orange pill with its flask and explanation.
+  - **VIDEO** is Relay's Video chip, from `video` in the status answer: `{ label, tone, pulse, quiet }`, `label` one
+    of Running, Starting, Restarting, Stopped, Problem. Anything else, or no `video`, shows no chip. A `quiet` chip
+    steps back at ≤ 900 px, where the others show only the word VIDEO. It is a link only when Relay sends `href`.
+  - **Tab:** the title is "<page> · <product>" ("Switcher · Relay Max") once the shell answered, and the icon is
+    Relay's `/favicon.svg`.
+  - **Footer:** Relay's version line ("Relay Max v… · build … · API …", the build linked to its commit), then the
+    engine's licence line with the link to licences and source. It is under the page; on a phone it ends above the
+    tab bar.
 - **Untrusted input:** both answers are treated as untrusted.
   - A link is used only if its href starts with exactly one `/` and has no backslash or control characters.
   - Labels are set as text.
