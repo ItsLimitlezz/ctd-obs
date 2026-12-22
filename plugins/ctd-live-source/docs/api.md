@@ -129,6 +129,20 @@ the fields a list needs and none it can't honestly fill:
   sync group requests work as before. An app should not offer those for `kind: "relay"`.
 - No `FeedStateChanged` event for relay feeds yet: ask `GetFeeds` (CTD OBS Web does, every 2 s).
 
+**`GetRelayFeedChoices`** `{sourceName}` — the cameras a CTD Relay Feed source can show, for a one-click chooser: the
+extra feeds of the source's profile (this OBS's own profile when the source names none), the ones sending now first.
+
+```json
+{"ok": true, "connected": true, "known": true, "profile": "default", "feed": "",
+ "choices": [{"feed": "guest/k3v9x0a2bq", "name": "Stage camera", "online": true},
+             {"feed": "guest/p0s8d7f6g5", "name": "Guest laptop", "online": false}]}
+```
+
+`known: false` means the list hasn't arrived yet (or this CTD Relay has no extra feeds). To choose one, use
+obs-websocket's own `SetInputSettings` with `{"profile": "<profile>", "feed": "<feed>", "feed_label": "<name>"}`
+(`overlay: true`). In supervised mode the plugin then shows the source and removes the "Waiting for a camera" text
+(docs/supervised.md, section 5). Any other source: `{"ok": false, "error": "no such CTD Relay Feed source"}`.
+
 **`AddFeedToScene`** `{serverId?, path, sceneName?, sourceName?}` — a CTD Live Source for `path`, added to `sceneName`
 (the current program scene by default) and fitted to the canvas.
 
