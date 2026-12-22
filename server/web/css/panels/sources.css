@@ -29,3 +29,5 @@
 #sources .tag-8 { --w1-tag: var(--magenta); }
 #sources .tag-9 { --w1-tag: var(--text-faint); }
 .w1-color { width: 100%; min-height: var(--touch); padding: var(--space-1); background: var(--bg-elev); border: 1px solid var(--border-control); border-radius: var(--radius); }
+/* "Choose camera" on a relay feed source that has none yet: its own line under the name, never squeezing it */
+#sources .name-wrap .choose-camera { align-self: flex-start; margin-top: var(--space-1); }

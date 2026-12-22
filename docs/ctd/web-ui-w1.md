@@ -46,3 +46,4 @@ Also from #82, in the Sources menu:
 - Capture devices (ALSA, PulseAudio, V4L2, JACK, Blackmagic) only work with a device passed into the server's container:
   - Relay Max: all of them are under **More ▸**, and the engine is never asked for devices.
   - Standalone: they stay on the main list unless the engine says it has no such device. Only ALSA and PulseAudio are asked (their device list, by kind, each time the menu opens). V4L2 is never asked by kind, because that ended OBS on engines before the plugin's check, so it stays on the main list. JACK has nothing to ask and is under **More ▸**.
+- A CTD Relay Feed source with no feed has a **Choose camera** button on its row (and in Feeds): the cameras from the plugin's `GetRelayFeedChoices`, the ones sending now first. With a plugin that has no such request the button opens the source's Properties.

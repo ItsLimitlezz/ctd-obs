@@ -6,6 +6,7 @@
 
 import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModule, NEEDS_PLUGIN } from './scene-tools.js';
 import { overlayMenuItem, watchAddOverlay } from './overlay-sources.js';
+import { chooseCamera, RELAY_FEED_KIND } from './relay-feed-choice.js';
 import { overlaysOn as overlaysShown } from '../core/relay-overlays.js';
 
 // source types that mean nothing on a headless server (no desktop, no speakers): shown greyed out, never created
@@ -600,6 +601,18 @@ export const panel = {
 
     // ------------------------------------------------------------ the list
 
+    // CTD Relay Feed sources that have no feed yet (Relay Max's first "Camera 1" while it waits): their row offers
+    // "Choose camera". Filled in by load().
+    const needsCamera = new Set(); // source names
+    async function pickCamera(i, anchor) {
+      const offered = await chooseCamera(ctx, i.sourceName, anchor, { onChosen: async () => {
+        // an engine whose plugin doesn't show the source by itself after a choice: it was hidden while it waited
+        if (!i.sceneItemEnabled) await obs.call('SetSceneItemEnabled', { sceneName: i.parent, sceneItemId: i.sceneItemId, sceneItemEnabled: true }).catch(() => {});
+        await load();
+      } });
+      if (!offered) openProperties(i); // an older plugin: its Properties have the list
+    }
+
     // the colour tag as a bar at the row's edge: presets through tokens (class), a custom colour from OBS's value
     function tagBar(i) {
       const tag = tagOf(i);
@@ -640,7 +653,11 @@ export const panel = {
         tagBar(i),
         h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
           h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind))),
-            i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')))),
+            i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden'))),
+          // a relay feed source with no camera yet: the one thing to do with it, on its own line under the name
+          needsCamera.has(i.sourceName) ? ui.button({ label: t('Choose camera'), variant: 'primary', size: 'sm', class: 'choose-camera',
+            attrs: { 'data-choose-camera': i.sourceName, 'aria-label': t('Choose camera for {name}', { name: i.sourceName }), 'aria-haspopup': 'menu' },
+            onclick: (e) => pickCamera(i, e.currentTarget) }) : null),
         h('span', { class: 'row-actions' },
           ui.iconButton({ icon: i.sceneItemEnabled ? 'eye' : 'eye-off', class: `eye ${i.sceneItemEnabled ? 'on' : ''}`,
             label: i.sceneItemEnabled ? t('Hide {name}', { name: i.sourceName }) : t('Show {name}', { name: i.sourceName }),
@@ -759,6 +776,16 @@ export const panel = {
         }
       }
       if (n !== seq) return;
+      // relay feed sources without a feed (an explicit empty "feed": a new source's default is a feed already)
+      const waiting = new Set();
+      for (const name of new Set(rows.filter((x) => x.inputKind === RELAY_FEED_KIND).map((x) => x.sourceName))) {
+        const r = await obs.call('GetInputSettings', { inputName: name }).catch(() => null);
+        const set = r && r.inputSettings;
+        if (set && Object.prototype.hasOwnProperty.call(set, 'feed') && !set.feed) waiting.add(name);
+      }
+      if (n !== seq) return;
+      needsCamera.clear();
+      for (const name of waiting) needsCamera.add(name);
       list.update(rows);
       const keys = new Set(rows.map(key));
       const kept = selection.filter((k) => keys.has(k));
@@ -771,6 +798,8 @@ export const panel = {
     for (const k of ['program', 'preview', 'studio']) store.on(k, load, { now: false });
     for (const e of ['SceneItemEnableStateChanged', 'SceneItemLockStateChanged', 'SceneItemCreated', 'SceneItemRemoved',
       'SceneItemListReindexed', 'InputNameChanged', 'SceneNameChanged']) obs.on(e, load);
+    // a feed chosen elsewhere (the engine filling the waiting camera, the Feeds panel, another browser)
+    obs.on('InputSettingsChanged', (d) => d && needsCamera.has(d.inputName) && load());
     obs.onConnect(() => {
       load();
       capabilities(obs).then((c) => {
