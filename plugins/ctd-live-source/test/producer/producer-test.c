@@ -587,6 +587,125 @@ static void test_chat_text(void)
 
 /* ids the ring can never hold (a repeat, an empty one) are passed over: the lines after them stay as they are, so a
  * sync never drops and re-adds them (each re-add rebuilt the whole chat view, up to ten times a second) */
+/* ------------------------------------------------------------- emotes --- */
+
+static const char kappa[] = "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0";
+static const char kappa_still[] = "https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/2.0";
+static const char kick[] = "https://files.kick.com/emotes/37226/fullsize";
+
+static void test_emote_image(void)
+{
+	char out[PRODUCER_IMAGE_MAX];
+	/* Twitch: the still picture, not the one that may be an animation; every other address as it is */
+	CHECK(producer_emote_image(kappa, out, sizeof(out)));
+	CHECK_STR(out, kappa_still);
+	CHECK(producer_emote_image(kappa_still, out, sizeof(out)));
+	CHECK_STR(out, kappa_still);
+	CHECK(producer_emote_image(kick, out, sizeof(out)));
+	CHECK_STR(out, kick);
+	CHECK(producer_emote_image("https://example.com/default/x", out, sizeof(out)));
+	CHECK_STR(out, "https://example.com/default/x");
+	/* nothing but https, and nothing that ends a string or a line */
+	static const char *const refused[] = {NULL,
+					      "",
+					      "https://",
+					      "http://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0",
+					      "file:///etc/passwd",
+					      "data:image/png;base64,AAAA",
+					      "/etc/passwd",
+					      "HTTPS://example.com/a",
+					      "https://example.com/a b",
+					      "https://example.com/a'b",
+					      "https://example.com/a\"b",
+					      "https://example.com/<b>",
+					      "https://example.com/a\nb",
+					      "https://example.com/\xc3\xa9"};
+	for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); i++) {
+		CHECK(!producer_emote_image(refused[i], out, sizeof(out)));
+		CHECK_STR(out, "");
+	}
+	/* one that doesn't fit isn't cut */
+	char small[sizeof(kick) - 1];
+	CHECK(!producer_emote_image(kick, small, sizeof(small)));
+	CHECK_STR(small, "");
+}
+
+/* the emotes of one line as "start+length name|..." */
+static void emotes_of(const char *text, const struct producer_part *parts, size_t count, char *out, size_t size)
+{
+	struct producer_chat *chat = producer_chat_create();
+	struct producer_line_in in = {.platform = "twitch",
+				      .author = "a",
+				      .text = text,
+				      .parts = parts,
+				      .part_count = count};
+	CHECK(producer_chat_add(chat, "1", &in));
+	const struct producer_line *line = producer_chat_at(chat, 0);
+	size_t n = 0;
+	out[0] = '\0';
+	for (size_t i = 0; line && i < line->emote_count; i++) {
+		const struct producer_emote *e = &line->emotes[i];
+		CHECK(e->start + e->length <= strlen(line->text));
+		n += (size_t)snprintf(out + n, size - n, "%zu+%zu %.*s|", e->start, e->length, (int)e->length,
+				      line->text + e->start);
+	}
+	producer_chat_destroy(chat);
+}
+
+static void test_chat_emotes(void)
+{
+	char got[4096];
+	const struct producer_part hello[] = {{"hello ", NULL}, {"Kappa", kappa}, {" ", ""}, {"Kappa", kappa}};
+	emotes_of("hello Kappa Kappa", hello, 4, got, sizeof(got));
+	CHECK_STR(got, "6+5 Kappa|12+5 Kappa|");
+
+	/* parts that don't spell the text, or too many of them: no emotes, just the text */
+	emotes_of("hello Kappa", hello, 4, got, sizeof(got));
+	CHECK_STR(got, "");
+	emotes_of("hello Kappa Kappa!", hello, 4, got, sizeof(got));
+	CHECK_STR(got, "");
+	emotes_of("hello", NULL, 0, got, sizeof(got));
+	CHECK_STR(got, "");
+	CHECK(!producer_parts_match("", hello, 0));
+	CHECK(!producer_parts_match(NULL, hello, 4));
+
+	/* an address that isn't loaded: the emote stays text, the others are still pictures */
+	const struct producer_part mixed[] = {{"Bad", "http://example.com/a.png"}, {" ", NULL}, {"OK", kick}};
+	emotes_of("Bad OK", mixed, 3, got, sizeof(got));
+	CHECK_STR(got, "4+2 OK|");
+
+	/* cleaning the text moves the emotes with it: leading spaces, a line break of three bytes, multi-byte text */
+	const struct producer_part moved[] = {{"  \n", NULL},
+					      {"One", kick},
+					      {"\xe2\x80\xa8\xc3\xa9 ", NULL},
+					      {"Two", kick},
+					      {"  ", NULL}};
+	emotes_of("  \nOne\xe2\x80\xa8\xc3\xa9 Two  ", moved, 5, got, sizeof(got));
+	CHECK_STR(got, "0+3 One|7+3 Two|");
+
+	/* cut text: an emote on the cut or after it goes; one that ends right before it stays */
+	char text[PRODUCER_TEXT_MAX + 64], filler[PRODUCER_TEXT_MAX + 1];
+	for (int room = 4; room <= 6; room++) {
+		memset(filler, 'x', sizeof(filler));
+		filler[PRODUCER_TEXT_MAX - room] = '\0';
+		const struct producer_part cut[] = {{filler, NULL}, {"Kappa", kappa}, {" and ", NULL}, {"Kappa", kappa}};
+		snprintf(text, sizeof(text), "%sKappa and Kappa", filler);
+		emotes_of(text, cut, 4, got, sizeof(got));
+		CHECK_STR(got, room == 4 ? "" : room == 5 ? "595+5 Kappa|" : "594+5 Kappa|");
+	}
+
+	/* a wall of emotes */
+	static struct producer_part wall[PRODUCER_PARTS_MAX + 1];
+	static char wall_text[PRODUCER_PARTS_MAX + 2];
+	for (size_t i = 0; i <= PRODUCER_PARTS_MAX; i++) {
+		wall[i] = (struct producer_part){"K", kick};
+		wall_text[i] = 'K';
+	}
+	CHECK(!producer_parts_match(wall_text, wall, PRODUCER_PARTS_MAX + 1));
+	wall_text[PRODUCER_PARTS_MAX] = '\0';
+	CHECK(producer_parts_match(wall_text, wall, PRODUCER_PARTS_MAX));
+}
+
 static void test_chat_unholdable_ids(void)
 {
 	struct producer_chat *chat = producer_chat_create();
@@ -675,6 +794,8 @@ int main(void)
 	test_chat_replaced();
 	test_chat_ring();
 	test_chat_text();
+	test_emote_image();
+	test_chat_emotes();
 	test_chat_unholdable_ids();
 	test_chat_filters();
 	if (failures) {
