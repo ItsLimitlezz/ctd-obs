@@ -40,6 +40,19 @@
                           out bool vertical, out string system_pieces)
       void ctd_ndi_filter_state(in ptr filter, out string state)
           The state line of one NDI Output filter (Settings' outputs list).
+      void ctd_ndi_switch_over()
+          The app's profile / scene collection switch code has returned,
+          whether it worked or not, and no other switch is running. A switch
+          that failed partway never gets its CHANGED event; this is what
+          lets the senders start again after one. UI thread.
+      void ctd_ndi_release_video(in ptr video)
+          Stops what NDI sends from this video_t (the vertical canvas's, or
+          the main one) and waits until its output has let go of it, so the
+          caller can remake or remove that video: libobs refuses while an
+          output uses it. UI thread.
+      void ctd_ndi_video_changed()
+          The change is over (also when it was given up): NDI starts again
+          what it should be sending, on the video that exists now. UI thread.
 
     Called here, registered by the CTD OBS app before modules load:
 
@@ -58,6 +71,7 @@
 
 #include <obs-frontend-api.h>
 #include <util/config-file.h>
+#include <util/platform.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -85,7 +99,8 @@ static const char *const kVerticalCanvas = "Vertical";
 static Mode configuredMode = Mode::Off;
 static std::atomic<Mode> currentMode{Mode::Off};
 static std::atomic<bool> paused{false};
-/* true until loading finishes, during profile / collection switches and from exit on: no sender starts */
+/* true until loading finishes, during profile / collection switches and from exit on: no sender starts. The other
+ * threads' copy of gate.Switching() (video_tick reads it) */
 static std::atomic<bool> switching{true};
 static std::atomic<uint64_t> runGeneration{0};
 /* true from exit on: vendor requests stop waiting for the UI thread */
@@ -95,8 +110,8 @@ static bool sendProgram = true;
 static bool sendVertical = false;
 static std::string lastMessage;
 
-/* UI thread only */
-static bool loadingFinished = false;
+/* UI thread only: what OBS is doing (loading, switching profile / collection, exiting), ndi-logic.cpp */
+static SwitchGate gate;
 
 struct CanvasSend {
 	obs_output_t *output = nullptr;
@@ -179,6 +194,13 @@ static void StopSend(CanvasSend &send)
 	if (send.output) {
 		if (obs_output_active(send.output)) {
 			obs_output_force_stop(send.output);
+			/* libobs lets go of the video on the output's own thread. The release below waits for that thread
+			 * when it frees the output; should someone else hold a reference just now (an obs-websocket client
+			 * listing outputs), it wouldn't, so wait here: whoever asked for the stop may remake the video
+			 * next, which libobs refuses while the output still uses it. Normally a few milliseconds. */
+			for (int i = 0; i < 2000 && obs_output_active(send.output); i++) {
+				os_sleep_ms(1);
+			}
 		}
 		obs_output_release(send.output);
 		send.output = nullptr;
@@ -188,9 +210,6 @@ static void StopSend(CanvasSend &send)
 
 static void StartSend(CanvasSend &send, const char *ndiName, video_t *video, audio_t *audio)
 {
-	if (send.output && obs_output_active(send.output)) {
-		return;
-	}
 	StopSend(send);
 	if (!video || !audio) {
 		CTD_NDI_LOG(LOG_WARNING, "'%s': nothing to send yet", ndiName);
@@ -231,28 +250,63 @@ static video_t *VerticalVideo()
 	return video;
 }
 
+/* What to do with the program or vertical sender (DecideCanvasSend, ndi-logic.cpp). `video` is what its canvas has
+ * now. The output's own video pointer is only compared, never read: once a canvas's video has been remade, the old one
+ * is freed. libobs doesn't remake a video an active output uses, and whoever remakes the vertical canvas's asks NDI to
+ * let go first (ctd_ndi_release_video), so an active output on another video than its canvas's shouldn't exist; if it
+ * ever does, it is restarted on the right one, not left running. */
+static CanvasSendAction SendAction(const CanvasSend &send, bool wanted, video_t *video)
+{
+	const bool active = send.output && obs_output_active(send.output);
+	const bool sameVideo = active && obs_output_video(send.output) == video;
+	return DecideCanvasSend(wanted, active, sameVideo, video != nullptr);
+}
+
 /* Starts or stops every sender to match the mode, the settings and what OBS is doing. UI thread. */
 static void ReconcileSends()
 {
-	const bool allowed = loadingFinished && !switching.load() && Running();
-	/* stops first, so their slots are free for what starts */
-	if (!(allowed && sendProgram)) {
+	const bool allowed = gate.Loaded() && !gate.Switching() && Running();
+	video_t *programVideo = obs_get_video();
+	video_t *verticalVideo = VerticalVideo();
+	const CanvasSendAction program = SendAction(programSend, allowed && sendProgram, programVideo);
+	const CanvasSendAction vertical = SendAction(verticalSend, allowed && sendVertical, verticalVideo);
+	/* stops first, so their slots are free for what starts. An unwanted one is stopped even when it isn't running:
+	 * that frees an output that failed or ended by itself, and its slot. */
+	if (program != CanvasSendAction::None || !(allowed && sendProgram)) {
 		StopSend(programSend);
 	}
-	if (!(allowed && sendVertical)) {
+	if (vertical != CanvasSendAction::None || !(allowed && sendVertical)) {
 		StopSend(verticalSend);
 	}
 	if (!allowed) {
 		FiltersStopAll();
 		return;
 	}
-	if (sendProgram) {
-		StartSend(programSend, kProgramName, obs_get_video(), obs_get_audio());
+	if (program == CanvasSendAction::Start || program == CanvasSendAction::Restart) {
+		StartSend(programSend, kProgramName, programVideo, obs_get_audio());
 	}
-	if (sendVertical) {
-		StartSend(verticalSend, kVerticalName, VerticalVideo(), obs_get_audio());
+	if (vertical == CanvasSendAction::Start || vertical == CanvasSendAction::Restart) {
+		StartSend(verticalSend, kVerticalName, verticalVideo, obs_get_audio());
 	}
 	FiltersReconcileAll();
+}
+
+/* ctd_ndi_release_video: the caller is about to remake or remove `video`. Stops the program / vertical sender that
+ * runs on it; StopSend returns once the output has let go. The per-source senders aren't touched: each has a private
+ * canvas with a video of its own. UI thread. */
+static void ReleaseVideo(video_t *video)
+{
+	if (!video) {
+		return;
+	}
+	CanvasSend *const sends[] = {&programSend, &verticalSend};
+	const char *const names[] = {kProgramName, kVerticalName};
+	for (size_t i = 0; i < 2; i++) {
+		if (sends[i]->output && obs_output_video(sends[i]->output) == video) {
+			CTD_NDI_LOG(LOG_INFO, "'%s' stops while its video is changed", names[i]);
+			StopSend(*sends[i]);
+		}
+	}
 }
 
 static void StopEverything()
@@ -351,6 +405,23 @@ static void ProcFilterState(void *, calldata_t *cd)
 {
 	auto *filter = static_cast<obs_source_t *>(calldata_ptr(cd, "filter"));
 	calldata_set_string(cd, "state", FilterState(filter).c_str());
+}
+
+static void GateEvent(SwitchGate::Event event);
+
+static void ProcSwitchOver(void *, calldata_t *)
+{
+	GateEvent(SwitchGate::Event::SwitchOver);
+}
+
+static void ProcReleaseVideo(void *, calldata_t *cd)
+{
+	ReleaseVideo(static_cast<video_t *>(calldata_ptr(cd, "video")));
+}
+
+static void ProcVideoChanged(void *, calldata_t *)
+{
+	ReconcileSends();
 }
 
 /* ------------------------------------------------------------------------------------------------ actions for the vendor requests */
@@ -462,33 +533,58 @@ void FiltersToArray(obs_data_array_t *array)
 
 /* ------------------------------------------------------------------------------------------------ frontend events */
 
-static void OnFrontendEvent(enum obs_frontend_event event, void *)
+/* Every change of what OBS is doing goes through the gate (SwitchGate, ndi-logic.cpp). UI thread. */
+static void GateEvent(SwitchGate::Event event)
 {
+	const bool recheck = gate.On(event);
+	switching = gate.Switching();
+
 	switch (event) {
-	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
-		loadingFinished = true;
-		switching = false;
+	case SwitchGate::Event::FinishedLoading:
 		runGeneration++;
 		/* on the next turn of the UI loop: the vertical canvas creates its canvas in its own FINISHED_LOADING */
 		obs_queue_task(OBS_TASK_UI, [](void *) { ReconcileSends(); }, nullptr, false);
 		break;
 	/* a profile or collection switch may reset video, which OBS refuses while an output is active */
-	case OBS_FRONTEND_EVENT_PROFILE_CHANGING:
-	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
-		switching = true;
+	case SwitchGate::Event::Changing:
+	case SwitchGate::Event::Exit:
 		StopEverything();
 		break;
-	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
-	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
-		switching = false;
+	case SwitchGate::Event::Changed:
 		runGeneration++;
 		ReconcileSends();
 		break;
+	case SwitchGate::Event::SwitchOver:
+		/* Only when a switch was left open: one that failed after its CHANGING event (a file that couldn't be
+		 * moved, a profile or collection that didn't load) never gets its CHANGED. The app says here that its
+		 * switch code has returned, so the senders come back now and not at the next switch that works. */
+		if (recheck) {
+			CTD_NDI_LOG(LOG_INFO, "A profile or scene collection switch ended without finishing: "
+					      "NDI senders start again");
+			runGeneration++;
+			ReconcileSends();
+		}
+		break;
+	}
+}
+
+static void OnFrontendEvent(enum obs_frontend_event event, void *)
+{
+	switch (event) {
+	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
+		GateEvent(SwitchGate::Event::FinishedLoading);
+		break;
+	case OBS_FRONTEND_EVENT_PROFILE_CHANGING:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		GateEvent(SwitchGate::Event::Changing);
+		break;
+	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		GateEvent(SwitchGate::Event::Changed);
+		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		quitting = true;
-		loadingFinished = false;
-		switching = true; /* nothing starts again */
-		StopEverything();
+		GateEvent(SwitchGate::Event::Exit); /* nothing starts again */
 		break;
 	default:
 		break;
@@ -515,6 +611,9 @@ bool obs_module_load(void)
 			 "out bool vertical, out string system_pieces)",
 			 ProcStatus, nullptr);
 	proc_handler_add(ph, "void ctd_ndi_filter_state(in ptr filter, out string state)", ProcFilterState, nullptr);
+	proc_handler_add(ph, "void ctd_ndi_switch_over()", ProcSwitchOver, nullptr);
+	proc_handler_add(ph, "void ctd_ndi_release_video(in ptr video)", ProcReleaseVideo, nullptr);
+	proc_handler_add(ph, "void ctd_ndi_video_changed()", ProcVideoChanged, nullptr);
 
 	calldata_t cd = {};
 	if (proc_handler_call(ph, "ctd_ndi_launch_disabled", &cd)) {
@@ -542,6 +641,5 @@ void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
 	quitting = true;
-	switching = true;
-	StopEverything();
+	GateEvent(SwitchGate::Event::Exit);
 }

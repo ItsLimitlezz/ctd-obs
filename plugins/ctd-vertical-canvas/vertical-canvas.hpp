@@ -517,6 +517,10 @@ public:
 	bool UseProfileStreamEncoder(std::string &error);
 	// CTD: ctd_vertical_set_video (Relay Pro Max's fresh supervised profile): canvas size, refused while an output runs
 	bool CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error);
+	// CTD: the size change itself, also for the Settings dialog; false (and nothing changed) when libobs refuses
+	bool CtdApplyCanvasSize(uint32_t width, uint32_t height, std::string &error);
+	// CTD: the active outputs on this canvas's video, as "'a', 'b'" (who is in the way of a size change)
+	std::string CtdVideoUsers() const;
 	void KeepCtdKeyint();
 	// CTD: the on/off switch (procs ctd_vertical_set_enabled / ctd_vertical_get_enabled); UI thread for the setter
 	inline bool CtdEnabled() const { return ctd_enabled.load(); }
