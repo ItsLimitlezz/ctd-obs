@@ -1,0 +1,43 @@
+name: CTD Vertical Tests
+run-name: ${{ github.ref_name }} vertical tests
+# The vertical canvas's own tests (plugins/ctd-vertical-canvas/tests). ctd-build.yaml builds the canvas itself, inside
+# CTD OBS.
+on:
+  pull_request:
+    paths:
+      - 'plugins/ctd-vertical-canvas/**'
+      - '!plugins/ctd-vertical-canvas/**.md'
+      - '.github/workflows/ctd-vertical-tests.yaml'
+  push:
+    branches:
+      - 'ctd/main'
+    paths:
+      - 'plugins/ctd-vertical-canvas/**'
+      - '!plugins/ctd-vertical-canvas/**.md'
+      - '.github/workflows/ctd-vertical-tests.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ctd-vertical-tests-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: plugins/ctd-vertical-canvas
+jobs:
+  tests:
+    name: Vertical canvas tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: tests/ctd-regression-guards/check.sh
+      - name: libobs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libobs-dev
+      - run: tests/ctd-config-save/run.sh
+      - run: tests/ctd-keyint/run.sh
