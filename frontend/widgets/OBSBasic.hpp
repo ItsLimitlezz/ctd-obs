@@ -1737,6 +1737,16 @@ private:
 	void CtdShowFinishLoading();
 	void CtdUpdateSwitchMenus(bool menuOpen);
 	bool CtdSwitchBlocked();
+	/* Declared in every function that sends PROFILE_CHANGING / SCENE_COLLECTION_CHANGING, before it does. When
+	 * the outermost one goes out of scope, however the function ends (a return, an exception), the NDI module is
+	 * told that no switch is running any more (frontend/ctd/ctd-ndi.cpp): a switch that fails partway never
+	 * sends its CHANGED event, and NDI, stopped since CHANGING, would stay stopped. */
+	struct CtdSwitchScope {
+		CtdSwitchScope();
+		~CtdSwitchScope();
+		CtdSwitchScope(const CtdSwitchScope &) = delete;
+		CtdSwitchScope &operator=(const CtdSwitchScope &) = delete;
+	};
 
 public:
 	/* UI thread only; the procs ctd_show_apply / ctd_show_refresh marshal to it. */
