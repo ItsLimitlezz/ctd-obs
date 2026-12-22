@@ -284,6 +284,10 @@ static bool resolve(obs_data_t *request, struct target *t, bool allow_kind, obs_
 			fail(response, "no such kind");
 			return false;
 		}
+		if (t->kind == T_INPUT && pj_kind_needs_source(kind)) {
+			fail(response, "this kind's properties need a source: create it, then ask with sourceName");
+			return false;
+		}
 		t->type_id = kind;
 		return true;
 	}

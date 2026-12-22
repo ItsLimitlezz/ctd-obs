@@ -389,6 +389,10 @@ callbacks set visibility, enabled state and list items, as in OBS's window), the
   "Defaults" button restores.
 - `deferUpdate` true: send changes on OK/Apply, not on every keystroke (OBS does the same).
 - `roots`: the folders a path picker may open (see `ListDirectory`).
+- **By kind, one exception**: `{"target": "input", "kind": "v4l2_input"}` answers
+  `{"ok": false, "error": "this kind's properties need a source: create it, then ask with sourceName"}`. OBS's V4L2
+  source reads its own instance when it builds its properties, so asking the kind alone crashed OBS (until this
+  check). Create the input, then ask with `sourceName`.
 - **Secrets**: password text properties, and settings called `key`, `stream_key`, `password`, `passwd`, `passphrase`,
   `bearer_token`, `token` or `secret`, read as `"••••••••"` (8 × U+2022), or `""` when they are empty. They are listed
   in `maskedKeys` as `[{"name": "key"}]` (obs-websocket carries only objects inside arrays). Send the mask back unchanged

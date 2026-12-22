@@ -421,6 +421,18 @@ static void test_escaping_and_numbers(void)
 	pj_buf_free(&b);
 }
 
+static void test_kind_needs_source(void)
+{
+	/* a schema by kind would crash OBS for these: refused before libobs is asked */
+	CHECK(pj_kind_needs_source("v4l2_input"));
+	CHECK(!pj_kind_needs_source("v4l2_input_v2")); /* exact ids only: nothing is guessed */
+	CHECK(!pj_kind_needs_source("ffmpeg_source"));
+	CHECK(!pj_kind_needs_source("browser_source"));
+	CHECK(!pj_kind_needs_source("alsa_input_capture"));
+	CHECK(!pj_kind_needs_source(""));
+	CHECK(!pj_kind_needs_source(NULL));
+}
+
 static void test_secret_names(void)
 {
 	CHECK(pj_is_secret_name("key"));
@@ -597,6 +609,7 @@ int main(void)
 	test_deep_groups_stop();
 	test_escaping_and_numbers();
 	test_secret_names();
+	test_kind_needs_source();
 	test_path_clean();
 	test_path_within();
 	test_parse_roots();
