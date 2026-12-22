@@ -35,6 +35,7 @@
 !README.rst
 !CTD-CHANGES.md
 !CTD-VERSION
+!t3.json
 
 # Exclude lock files
 *.lock.json
