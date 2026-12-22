@@ -68,9 +68,11 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 {"ok": true, "message": "Kicked the publisher of \"mob944\": the camera should reconnect."}
 ```
 
-### Feeds (CTD Live sources)
+### Feeds (CTD Live and CTD Relay Feed sources)
 
-**`GetFeeds`** — every CTD source, each as `GetFeed`'s `feed`. **`GetFeed`** `{sourceName}`:
+**`GetFeeds`** — every CTD Live, CTD Live Audio and CTD Relay Feed source, each as `GetFeed`'s `feed`. Tell them apart
+by `kind`: `video`, `audio`, or `relay` (see "Relay feeds" below, a shorter object). **`GetFeed`** `{sourceName}`,
+for a CTD Live source:
 
 ```json
 {"feed": {
@@ -94,7 +96,38 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 `state` is `CONNECTING`, `LIVE`, `STALLED`, `RECONNECTING`, `NO SIGNAL`, `DISCONNECTED` (not in an active scene, on
 purpose) or `STOPPED`.
 
-**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once.
+**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once. For a relay feed: asks CTD Relay
+again at once instead of after its wait (nothing to do while it is `DISCONNECTED`: showing it starts it).
+
+#### Relay feeds (`kind: "relay"`)
+
+A CTD Relay Feed source (`ctd_relay_feed_source`) plays one feed of a CTD Relay profile. It is in the same list, with
+the fields a list needs and none it can't honestly fill:
+
+```json
+{"feed": {
+  "sourceName": "Stage camera (Relay)", "kind": "relay", "state": "LIVE",
+  "relayState": "live", "text": "Live.",
+  "profile": "default", "feed": "guest/k3v9x0a2bq", "feedLabel": "Stage camera",
+  "width": 1920, "height": 1080, "fps": 29.97, "nominalFps": 30, "transport": "rtsp"}}
+```
+
+- `state` uses the words above, so one list reads the same for both kinds: `CONNECTING`, `LIVE`, `RECONNECTING`,
+  `STOPPED` (no feed chosen yet), `DISCONNECTED` (no scene shows it, so on purpose nothing plays and no player is held
+  open on Relay) and `NO SIGNAL` for every reason Relay gives for not playing. Never `STALLED`.
+- `relayState` says which reason: `idle`, `not-connected`, `connecting`, `live`, `reconnecting`, `need-video`,
+  `offline`, `codec`, `viewer-cap`, `watch-off`, `unknown-feed`, `profile-forbidden`, `token-refused`, `unsupported`,
+  `unreachable`, or `hidden`. `text` is the same explanation the source's Properties show (empty while hidden).
+- `feed` is `landscape`, `vertical` or `guest/<slot>` (empty: none chosen); `feedLabel` the feed's name when it was
+  chosen; `profile` the CTD Relay profile's id.
+- `width`, `height` (the feed's own size, before "Scale to the canvas"), `fps` (measured), `nominalFps` (what the
+  stream says, 0 when it doesn't) and `transport` (`rtsp` or `hls`) are known only while it is `LIVE`: otherwise 0 and
+  empty, never the last known or a guess.
+- No `serverId`, `host`, `port`, `path`, audio repair, delay or timecode fields: an app that reads them gets
+  obs-websocket's "missing" values. `SetAudioRepair`, `ResetAudio`, `SetDelays`, `SetTimecodeInput`, `StartSyncCheck`
+  and `ApplySyncCheck` answer `{"ok": false, "error": "not for a CTD Relay Feed source"}`; `GetFeedTiming` and the
+  sync group requests work as before. An app should not offer those for `kind: "relay"`.
+- No `FeedStateChanged` event for relay feeds yet: ask `GetFeeds` (CTD OBS Web does, every 2 s).
 
 **`AddFeedToScene`** `{serverId?, path, sceneName?, sourceName?}` — a CTD Live Source for `path`, added to `sceneName`
 (the current program scene by default) and fitted to the canvas.

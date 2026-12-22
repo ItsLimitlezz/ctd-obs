@@ -95,6 +95,7 @@ struct rf_source {
 	uint64_t card_sent_ns;
 	unsigned probe_failures;
 	volatile long video_cx, video_cy;
+	volatile long feed_cx, feed_cy; /* the feed's own size, before any scaling: what GetFeeds reports */
 
 	/* scale to the canvas: the setting (any thread), then the engine thread's own */
 	volatile long scale_mode; /* enum rf_scale_mode */
@@ -373,6 +374,8 @@ static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestam
 	const enum video_format format = obs_format_from_av(picture->format);
 	if (format == VIDEO_FORMAT_NONE)
 		return false;
+	os_atomic_set_long(&ctx->feed_cx, (long)picture->width);
+	os_atomic_set_long(&ctx->feed_cy, (long)picture->height);
 	/* scale to the canvas: before OBS copies it, so OBS (and llvmpipe) only ever handle the smaller picture */
 	if (rf_scale_wanted((int)os_atomic_load_long(&ctx->scale_mode), renderer_is_software())) {
 		const AVFrame *scaled = scale_picture(ctx, picture);
@@ -663,6 +666,8 @@ static void *worker_thread(void *opaque)
 		ctx->card_sent_ns = 0;
 		os_atomic_set_long(&ctx->video_cx, 0);
 		os_atomic_set_long(&ctx->video_cy, 0);
+		os_atomic_set_long(&ctx->feed_cx, 0);
+		os_atomic_set_long(&ctx->feed_cy, 0);
 	}
 	return NULL;
 }
@@ -779,6 +784,67 @@ static void proc_state(void *data, calldata_t *cd)
 	dstr_free(&text);
 }
 
+/* "void get_feed(out string json)": this source's row in the "ctd" vendor's GetFeeds list (docs/api.md "Relay
+ * feeds"). state is in the CTD Live source's words (rf_list_state); relayState and text say exactly why. The size and
+ * frame rate are the feed's own, and 0 until pictures arrive: nothing here is a guess. */
+static void proc_get_feed(void *data, calldata_t *cd)
+{
+	struct rf_source *ctx = data;
+	const enum rf_state state = get_state(ctx);
+	const bool showing = os_atomic_load_bool(&ctx->showing);
+	struct ctd_engine_stats st = {0};
+	pthread_mutex_lock(&ctx->engine_mutex);
+	if (ctx->engine)
+		ctd_engine_get_stats(ctx->engine, &st);
+	pthread_mutex_unlock(&ctx->engine_mutex);
+	const bool live = showing && state == RF_STATE_LIVE;
+
+	obs_data_t *feed = obs_data_create();
+	struct dstr text = {0};
+	dstr_copy(&text, obs_module_text(rf_state_text_key(state)));
+	char setting[32];
+	pthread_mutex_lock(&ctx->mutex);
+	if (*ctx->detail)
+		dstr_catf(&text, " (%s)", ctx->detail);
+	rf_feed_setting(&ctx->feed, setting, sizeof(setting));
+	obs_data_set_string(feed, "sourceName", ctx->name ? ctx->name : "");
+	obs_data_set_string(feed, "profile", ctx->profile_id ? ctx->profile_id : "");
+	obs_data_set_string(feed, "feedLabel", ctx->feed_label ? ctx->feed_label : "");
+	pthread_mutex_unlock(&ctx->mutex);
+	obs_data_set_string(feed, "kind", "relay");
+	obs_data_set_string(feed, "feed", setting);
+	obs_data_set_string(feed, "state", rf_list_state(state, showing));
+	obs_data_set_string(feed, "relayState", showing ? rf_state_name(state) : "hidden");
+	/* hidden: the last reason is old news, and nothing is wrong */
+	obs_data_set_string(feed, "text", showing && text.array ? text.array : "");
+	obs_data_set_int(feed, "width", live ? os_atomic_load_long(&ctx->feed_cx) : 0);
+	obs_data_set_int(feed, "height", live ? os_atomic_load_long(&ctx->feed_cy) : 0);
+	obs_data_set_double(feed, "fps", live ? st.fps_x100 / 100.0 : 0.0);
+	obs_data_set_double(feed, "nominalFps", live ? st.nominal_fps : 0.0);
+	const long transport = os_atomic_load_long(&ctx->transport);
+	obs_data_set_string(feed, "transport",
+			    !live                         ? ""
+			    : transport == TRANSPORT_RTSP ? "rtsp"
+			    : transport == TRANSPORT_HLS  ? "hls"
+							  : "");
+	calldata_set_string(cd, "json", obs_data_get_json(feed));
+	obs_data_release(feed);
+	dstr_free(&text);
+}
+
+/* "void reconnect()": ask CTD Relay again at once instead of after the wait (ReconnectFeed). Nothing to do while
+ * hidden: no player runs then, and showing it starts one. */
+static void proc_reconnect(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(cd);
+	struct rf_source *ctx = data;
+	rf_log(ctx, LOG_INFO, "reconnect asked for");
+	pthread_mutex_lock(&ctx->engine_mutex);
+	if (ctx->engine)
+		ctd_engine_reconnect_now(ctx->engine);
+	pthread_mutex_unlock(&ctx->engine_mutex);
+}
+
 /* "void get_sync(in ptr info)": what the sync group manager needs this round (F6, as the CTD Live source's) */
 static void proc_get_sync(void *data, calldata_t *cd)
 {
@@ -854,6 +920,8 @@ static void *rf_create(obs_data_t *settings, obs_source_t *source)
 		"void ctd_relay_feed_state(out string state, out string text, out string profile, out string feed)",
 		proc_state, ctx);
 	proc_handler_t *ph = obs_source_get_proc_handler(source);
+	proc_handler_add(ph, "void get_feed(out string json)", proc_get_feed, ctx);
+	proc_handler_add(ph, "void reconnect()", proc_reconnect, ctx);
 	proc_handler_add(ph, "void get_sync(in ptr info)", proc_get_sync, ctx);
 	proc_handler_add(
 		ph,
