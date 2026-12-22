@@ -20,6 +20,8 @@ on:
       - 'frontend/OBSApp.cpp'
       - 'plugins/CMakeLists.txt'
       - 'plugins/ctd-live-source/**'
+      - 'plugins/ctd-ndi/**'
+      - 'plugins/ctd-vertical-canvas/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   push:
@@ -33,6 +35,8 @@ on:
       - 'frontend/OBSApp.cpp'
       - 'plugins/CMakeLists.txt'
       - 'plugins/ctd-live-source/**'
+      - 'plugins/ctd-ndi/**'
+      - 'plugins/ctd-vertical-canvas/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   workflow_dispatch:
@@ -78,7 +82,6 @@ jobs:
           {
             echo "short=$(git rev-parse --short=7 HEAD)"
             echo "full=$(git rev-parse HEAD)"
-            echo "canvas=$(git rev-parse HEAD:plugins/ctd-vertical-canvas)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build the image
@@ -89,7 +92,6 @@ jobs:
           build-args: |
             CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
             CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
-            CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
           tags: ${{ env.IMAGE }}
           load: true
           push: false
@@ -198,7 +200,6 @@ jobs:
           build-args: |
             CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
             CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
-            CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
           tags: ctd-obs-bookworm:ci
           load: true
           push: false
