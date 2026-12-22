@@ -29,7 +29,6 @@
 #include <QLayout>
 #include <QMainWindow>
 #include <QPainter>
-#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollBar>
@@ -47,6 +46,7 @@
 #include <vector>
 
 #include "../multistream.h"
+#include "chat-emotes.hpp"
 #include "icons.hpp"
 #include "producer-core.h"
 
@@ -515,7 +515,7 @@ public:
 		QObject::connect(joins_, &QAbstractButton::toggled, this, [this] { filtersChanged(); });
 		layout->addWidget(filtersHost_);
 
-		chat_ = new QPlainTextEdit(this);
+		chat_ = new ctd::emotes::PlainView(this);
 		chat_->setReadOnly(true);
 		chat_->setUndoRedoEnabled(false);
 		chat_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
@@ -620,6 +620,12 @@ private:
 			syncChat(s);
 		}
 		ms_snapshot_free(&s);
+		/* emotes whose pictures have arrived turn from names into pictures */
+		const uint64_t emotes = ctd::emotes::Store::get().poll();
+		if (emotes != emotes_) {
+			emotes_ = emotes;
+			chat_->redrawEmotes();
+		}
 	}
 
 	/* ------------------------------------------------------------- connection and permissions --- */
@@ -814,8 +820,14 @@ private:
 		const std::vector<obs_data_t *> *envelopes;
 		obs_data_t *data = nullptr;
 		obs_data_t *user = nullptr;
+		std::vector<obs_data_t *> fragments;
+		std::vector<struct producer_part> parts;
 		void release()
 		{
+			for (obs_data_t *fragment : fragments)
+				obs_data_release(fragment);
+			fragments.clear();
+			parts.clear();
 			obs_data_release(user);
 			obs_data_release(data);
 			data = user = nullptr;
@@ -841,6 +853,9 @@ private:
 		out->highlighted = obs_data_get_bool(ctx->data, "highlighted");
 		out->action = obs_data_get_bool(ctx->data, "action");
 		out->ts = obs_data_get_int(envelope, "ts");
+		ctd::loadParts(ctx->data, ctx->fragments, ctx->parts);
+		out->parts = ctx->parts.data();
+		out->part_count = ctx->parts.size();
 		return true;
 	}
 
@@ -996,8 +1011,25 @@ private:
 		marker_.setFontWeight(QFont::Bold);
 	}
 
-	/* One line at the end of the document: a platform badge, the author in their colour, the text. Emotes and emoji
-	 * are the text CTD Relay sends for them (v1 loads no images). */
+	/* a line's text at the cursor, its emotes as pictures */
+	void insertMessage(QTextCursor &cursor, const struct producer_line *line, const QTextCharFormat &format)
+	{
+		size_t at = 0;
+		for (size_t i = 0; i < line->emote_count; i++) {
+			const struct producer_emote &emote = line->emotes[i];
+			if (emote.start > at)
+				cursor.insertText(QString::fromUtf8(line->text + at, qsizetype(emote.start - at)),
+						  format);
+			chat_->insertEmote(cursor, QString::fromUtf8(emote.image),
+					   QString::fromUtf8(line->text + emote.start, qsizetype(emote.length)),
+					   format);
+			at = emote.start + emote.length;
+		}
+		cursor.insertText(QString::fromUtf8(line->text + at), format);
+	}
+
+	/* One line at the end of the document: a platform badge, the author in their colour, the text with its emotes
+	 * (Unicode emoji are text, and drawn by the system's font). */
 	void appendLine(QTextCursor &cursor, const struct producer_line *line)
 	{
 		if (!shown_.empty())
@@ -1024,7 +1056,10 @@ private:
 		cursor.insertText(" ", text_);
 		if (line->event) {
 			/* a platform notice (a sub, a raid, a song request's answer): its own line says who and what */
-			cursor.insertText(text.isEmpty() ? author : text, notice_);
+			if (text.isEmpty())
+				cursor.insertText(author, notice_);
+			else
+				insertMessage(cursor, line, notice_);
 			return;
 		}
 		if (line->highlighted)
@@ -1040,9 +1075,9 @@ private:
 		if (line->action) {
 			name.setFontWeight(QFont::Normal);
 			name.setFontItalic(true);
-			cursor.insertText(text, name);
+			insertMessage(cursor, line, name);
 		} else {
-			cursor.insertText(text, line->highlighted ? strong_ : text_);
+			insertMessage(cursor, line, line->highlighted ? strong_ : text_);
 		}
 	}
 
@@ -1218,7 +1253,8 @@ private:
 	QStringList hiddenPlatforms_;
 	bool loading_ = false;
 
-	QPlainTextEdit *chat_;
+	ctd::emotes::PlainView *chat_;
+	uint64_t emotes_ = 0; /* the pictures the view was last drawn with */
 	QPushButton *jump_;
 	QTimer *scrollCheck_;
 	QTimer *timer_;

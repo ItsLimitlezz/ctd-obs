@@ -301,7 +301,10 @@ producer watches during a show. It uses the CTD Relay dock's connection and prof
 - If the connection was approved in CTD Relay without **Read chat** or **Read status**, the dock says so and offers
   **Pair again to show chat**: approve the new code in CTD Relay (the current connection keeps working meanwhile).
 
-Emotes and emoji are shown as text. Sending chat is not part of it yet.
+Twitch and Kick emotes are shown as pictures here and in the CTD Relay dock's chat (still ones, also for animated
+emotes). OBS gets each picture once from the platform's own server, over https, and keeps it in the plugin's config
+folder (`emotes`). Until it has one, or when it can't get it, the emote is its name. Copied chat has the names. Sending
+chat is not part of it yet.
 
 ### CTD Overlays dock
 

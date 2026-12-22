@@ -190,16 +190,21 @@ static void free_line(struct producer_line *line)
 {
 	free(line->author);
 	free(line->text);
+	for (size_t i = 0; i < line->emote_count; i++)
+		free(line->emotes[i].image);
+	free(line->emotes);
 	memset(line, 0, sizeof(*line));
 }
 
 /* A copy of at most `max` bytes of text as one clean line: control characters (line breaks, tabs) and Unicode's line
  * and paragraph separators become spaces, runs of spaces at the ends go, and a text that is cut ends in "…" on a
- * UTF-8 boundary. Never NULL unless out of memory. */
-static char *clean_copy(const char *text, size_t max)
+ * UTF-8 boundary. Never NULL unless out of memory. `map` (may be NULL) has room for strlen(text) + 1 entries and gets,
+ * for every byte of text and its end, where that is in the copy; SIZE_MAX for what was cut off. */
+static char *clean_copy(const char *text, size_t max, size_t *map)
 {
 	if (!text)
 		text = "";
+	const char *const start = text;
 	while (*text == ' ' || (unsigned char)*text < 0x20) {
 		if (!*text)
 			break;
@@ -219,24 +224,35 @@ static char *clean_copy(const char *text, size_t max)
 	if (!out)
 		return NULL;
 	size_t n = 0;
+	const size_t skipped = (size_t)(text - start);
+	for (size_t i = 0; map && i < skipped; i++)
+		map[i] = 0;
 	for (size_t i = 0; i < keep; i++) {
 		const unsigned char c = (unsigned char)text[i];
+		if (map)
+			map[skipped + i] = n;
 		if (c < 0x20 || c == 0x7f) {
 			out[n++] = ' ';
 		} else if (c == 0xe2 && i + 2 < keep && (unsigned char)text[i + 1] == 0x80 &&
 			   ((unsigned char)text[i + 2] == 0xa8 || (unsigned char)text[i + 2] == 0xa9)) {
 			/* U+2028 / U+2029 */
+			if (map)
+				map[skipped + i + 1] = map[skipped + i + 2] = n;
 			out[n++] = ' ';
 			i += 2;
 		} else if (c == 0xef && i + 2 < keep && (unsigned char)text[i + 1] == 0xb7 &&
 			   (unsigned char)text[i + 2] >= 0x90 && (unsigned char)text[i + 2] <= 0xaf) {
 			/* U+FDD0..U+FDEF: QTextCursor::insertText starts a new block at U+FDD0 and U+FDD1 */
+			if (map)
+				map[skipped + i + 1] = map[skipped + i + 2] = n;
 			out[n++] = ' ';
 			i += 2;
 		} else {
 			out[n++] = (char)c;
 		}
 	}
+	for (size_t i = keep; map && i <= length; i++)
+		map[skipped + i] = i == keep ? n : SIZE_MAX;
 	while (n > 0 && out[n - 1] == ' ')
 		n--;
 	if (cut) {
@@ -245,6 +261,75 @@ static char *clean_copy(const char *text, size_t max)
 	}
 	out[n] = '\0';
 	return out;
+}
+
+bool producer_parts_match(const char *text, const struct producer_part *parts, size_t count)
+{
+	if (!text || !parts || !count || count > PRODUCER_PARTS_MAX)
+		return false;
+	for (size_t i = 0; i < count; i++) {
+		const char *part = parts[i].text ? parts[i].text : "";
+		const size_t length = strlen(part);
+		if (strncmp(text, part, length) != 0)
+			return false;
+		text += length;
+	}
+	return !*text;
+}
+
+bool producer_emote_image(const char *url, char *out, size_t size)
+{
+	static const char https[] = "https://";
+	static const char twitch[] = "https://static-cdn.jtvnw.net/emoticons/v2/";
+	static const char animated[] = "/default/";
+	static const char still[] = "/static/";
+	if (size)
+		*out = '\0';
+	if (!url || strncmp(url, https, sizeof(https) - 1) != 0 || !url[sizeof(https) - 1])
+		return false;
+	for (const char *c = url; *c; c++) {
+		if ((unsigned char)*c <= 0x20 || (unsigned char)*c >= 0x7f || strchr("\"'<>\\", *c))
+			return false;
+	}
+	const char *swap = strncmp(url, twitch, sizeof(twitch) - 1) == 0 ? strstr(url + sizeof(twitch) - 1, animated)
+									 : NULL;
+	const int n = swap ? snprintf(out, size, "%.*s%s%s", (int)(swap - url), url, still, swap + sizeof(animated) - 1)
+			   : snprintf(out, size, "%s", url);
+	if (n < 0 || (size_t)n >= size) {
+		if (size)
+			*out = '\0';
+		return false;
+	}
+	return true;
+}
+
+/* The emotes of a new line, placed in its cleaned text. A line that can't have them (or no memory) just has none. */
+static void add_emotes(struct producer_line *line, const struct producer_line_in *in, const size_t *map)
+{
+	size_t images = 0;
+	for (size_t i = 0; i < in->part_count; i++)
+		images += in->parts[i].image && *in->parts[i].image;
+	if (!images)
+		return;
+	line->emotes = calloc(images, sizeof(*line->emotes));
+	if (!line->emotes)
+		return;
+	const size_t text_length = strlen(line->text);
+	size_t at = 0; /* in the text as it was sent */
+	for (size_t i = 0; i < in->part_count; i++) {
+		const size_t begin = at;
+		at += in->parts[i].text ? strlen(in->parts[i].text) : 0;
+		char image[PRODUCER_IMAGE_MAX];
+		if (map[begin] == SIZE_MAX || map[at] == SIZE_MAX || map[at] <= map[begin] || map[at] > text_length ||
+		    !producer_emote_image(in->parts[i].image, image, sizeof(image)))
+			continue;
+		const size_t length = strlen(image) + 1;
+		char *copy = malloc(length);
+		if (!copy)
+			break;
+		memcpy(copy, image, length);
+		line->emotes[line->emote_count++] = (struct producer_emote){map[begin], map[at] - map[begin], copy};
+	}
 }
 
 static void copy_fixed(char *out, size_t size, const char *text)
@@ -315,11 +400,14 @@ bool producer_chat_add(struct producer_chat *chat, const char *id, const struct 
 {
 	if (!chat || !in || !id || !*id || strlen(id) >= PRODUCER_ID_MAX || holds_id(chat, id))
 		return false;
-	char *author = clean_copy(in->author, PRODUCER_AUTHOR_MAX);
-	char *text = clean_copy(in->text, PRODUCER_TEXT_MAX);
+	const bool parts = producer_parts_match(in->text, in->parts, in->part_count);
+	size_t *map = parts ? malloc((strlen(in->text) + 1) * sizeof(*map)) : NULL;
+	char *author = clean_copy(in->author, PRODUCER_AUTHOR_MAX, NULL);
+	char *text = clean_copy(in->text, PRODUCER_TEXT_MAX, map);
 	if (!author || !text) {
 		free(author);
 		free(text);
+		free(map);
 		return false;
 	}
 	if (chat->count == PRODUCER_CHAT_KEEP) {
@@ -336,6 +424,9 @@ bool producer_chat_add(struct producer_chat *chat, const char *id, const struct 
 		*c = lower(*c);
 	line->author = author;
 	line->text = text;
+	if (map)
+		add_emotes(line, in, map);
+	free(map);
 	line->has_color = producer_parse_color(in->color, &line->color);
 	line->join = in->join;
 	line->event = in->event || in->join; /* a presence line is always a notice, never a comment */

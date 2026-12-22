@@ -50,6 +50,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Emotes in the docks' chat
+            packages: qt6-base-dev libobs-dev
+            run: |
+              cmake -S test/chat-emotes -B build-chat-emotes -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+                -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+              cmake --build build-chat-emotes
+              # leaks: Qt and fontconfig keep theirs until exit
+              ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-chat-emotes --output-on-failure --no-tests=error
           - name: OBS uplink, end to end
             packages: libcurl4-openssl-dev
             run: |
