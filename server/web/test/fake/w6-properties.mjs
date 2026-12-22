@@ -1,5 +1,5 @@
 // Fake obs-websocket plugin (lane W6, loaded by ../fake-obs.mjs): the CTD plugin's GetPropertiesSchema /
-// SetPropertiesSettings / PressPropertiesButton / ListDirectory / RevealStreamKey (ctd-obs-plugin docs/api.md, #81/#82),
+// SetPropertiesSettings / PressPropertiesButton / ListDirectory / RevealStreamKey (plugins/ctd-live-source/docs/api.md, #81/#82),
 // with schemas modelled on OBS's own sources, filters, transitions, x264 and the custom RTMP service. Visibility and
 // enabled flags change with the settings, as in OBS. Objects it doesn't know (W4's Settings encoders and services)
 // go to the next handler. Helpers: fake.plugins['w6-properties'].{ user, pressed, reset() }.

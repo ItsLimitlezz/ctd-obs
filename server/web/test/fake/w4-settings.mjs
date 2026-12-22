@@ -1,6 +1,6 @@
 // Lane W4's fake obs-websocket requests: Settings, Profiles and Scene Collections (loaded by ../fake-obs.mjs).
 // obs-websocket's profile, profile-parameter, video, record-directory and scene-collection requests, and the CTD
-// plugin's requests from ctd-obs-plugin docs/api.md (W5: Properties schema for encoders and services, profiles and
+// plugin's requests from plugins/ctd-live-source/docs/api.md (W5: Properties schema for encoders and services, profiles and
 // collections, capabilities, global config, ResetOutputs).
 //   state.w4vendor = false  an older CTD plugin without those vendor requests
 //   state.hooks = true      a CTD OBS with its frontend hooks (scene collection rename/remove, ResetOutputs)
@@ -23,7 +23,7 @@ const profileDefaults = (extra = {}) => ({ ...extra });
 export default ({ state: st, emit }) => {
   const outputsActive = () => st.streaming || st.recording || st.replay;
   const nameTaken = (list, n) => list.some((x) => x.toLowerCase() === String(n).toLowerCase());
-  // the CTD plugin's requests for Settings, Profiles and Scene Collections (W5, ctd-obs-plugin docs/api.md)
+  // the CTD plugin's requests for Settings, Profiles and Scene Collections (W5, plugins/ctd-live-source/docs/api.md)
   const X264_SCHEMA = () => [
     { name: 'rate_control', type: 'list', description: 'Rate Control', longDescription: '', visible: true, enabled: true, listType: 'combo', format: 'string',
       items: ['CBR', 'ABR', 'VBR', 'CRF'].map((v) => ({ name: v, value: v, enabled: true })) },

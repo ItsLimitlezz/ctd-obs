@@ -8,7 +8,7 @@
           <config>/ctd-obs/ctd (portable mode included; created if needed),
           next to plugin_config. CTD modules keep their settings files here.
 
-    Called here, registered by the CTD plugin (ctd-obs-plugin, src/obs/ctd-settings.c):
+    Called here, registered by the CTD plugin (plugins/ctd-live-source/src/obs/ctd-settings.c):
 
       void ctd_settings_export(in string dir, out bool success, out string message)
       void ctd_settings_import(in string dir, out bool success, out string message)

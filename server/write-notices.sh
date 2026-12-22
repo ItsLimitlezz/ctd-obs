@@ -3,7 +3,7 @@
 # runtime stage, after the packages are installed.
 #   write-notices.sh <ctd-obs source dir> [<doc dir>]
 # The source dir is the ctd-obs checkout (with its submodules) the image was built from; the commits are read from
-# git when it is a checkout, else from CTD_OBS_REVISION / CTD_OBS_PLUGIN_REVISION / CTD_OBS_CANVAS_REVISION.
+# git when it is a checkout, else from CTD_OBS_REVISION / CTD_OBS_CANVAS_REVISION.
 set -eu
 
 src="${1:?usage: write-notices.sh <ctd-obs source dir> [<doc dir>]}"
@@ -15,7 +15,6 @@ pinned() { # pinned <path> <fallback>
   git -C "$src" rev-parse "HEAD:$1" 2> /dev/null || printf '%s\n' "${2:-unknown}"
 }
 obs_rev="$(git -C "$src" rev-parse HEAD 2> /dev/null || printf '%s\n' "${CTD_OBS_REVISION:-unknown}")"
-plugin_rev="$(pinned plugins/ctd-live-source "${CTD_OBS_PLUGIN_REVISION:-}")"
 canvas_rev="$(pinned plugins/ctd-vertical-canvas "${CTD_OBS_CANVAS_REVISION:-}")"
 
 cp "$src/server/NOTICES.md" "$doc/NOTICES.md"
@@ -32,7 +31,7 @@ CTD OBS in this image is free software under the GNU General Public License, ver
 Its complete corresponding source is public:
 
   CTD OBS          https://github.com/ItsLimitlezz/ctd-obs             $obs_rev
-  CTD OBS plugin   https://github.com/ItsLimitlezz/ctd-obs-plugin      $plugin_rev
+                   (with the CTD plugin, plugins/ctd-live-source)
   Vertical canvas  https://github.com/ItsLimitlezz/ctd-vertical-canvas $canvas_rev
 
 The Ubuntu packages in this image, with their exact versions, are in packages.txt; their sources are in Ubuntu's

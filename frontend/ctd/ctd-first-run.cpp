@@ -8,7 +8,7 @@
     Wizard, CTD ▸ CTD Relay).
     Without the CTD plugin it runs the wizard as OBS does.
 
-    Called here, registered by the CTD plugin (ctd-obs-plugin, src/ui/multistream-dock.cpp):
+    Called here, registered by the CTD plugin (plugins/ctd-live-source/src/ui/multistream-dock.cpp):
 
       void ctd_relay_show_pairing()
           Shows and raises the CTD Relay dock and focuses its address field

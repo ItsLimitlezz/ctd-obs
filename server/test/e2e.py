@@ -39,7 +39,7 @@ except ImportError:  # pragma: no cover
 
 RPC_VERSION = 1
 AUTH_FAILED = 4009  # obs-websocket WebSocketCloseCode::AuthenticationFailed
-VENDOR = "ctd"  # the CTD plugin's obs-websocket vendor (ctd-obs-plugin src/obs/ws-vendor.c)
+VENDOR = "ctd"  # the CTD plugin's obs-websocket vendor (plugins/ctd-live-source/src/obs/ws-vendor.c)
 
 
 class Failure(Exception):

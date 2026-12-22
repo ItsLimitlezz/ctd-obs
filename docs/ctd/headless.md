@@ -17,7 +17,7 @@ server, run remote". A step toward CTD Server.
 
 - **Image**: Ubuntu 26.04 (planned as 24.04; OBS Studio 33 needs FFmpeg 8, which Ubuntu ships from 26.04 on, and
   upstream OBS builds on 26.04 too). CTD OBS is built from this repository for Linux x86_64 (`cmake --preset ubuntu`,
-  with the CTD plugin and vertical canvas submodules) into a relocatable `/opt/ctd-obs`. The Dockerfile's `ctd-obs`
+  with the CTD plugin, and the vertical canvas submodule) into a relocatable `/opt/ctd-obs`. The Dockerfile's `ctd-obs`
   stage makes it a self-contained bundle (`server/bundle.sh`: every library down to glibc and its loader, Xvfb, Mesa,
   Qt's plugins, CEF, patched to load only from `/opt/ctd-obs`) that Relay Max's runtime (Debian 12,
   node:24-bookworm-slim) copies in unchanged. Runtime parts (`server/runtime-packages.sh`, the one list): Xvfb (a screen in
