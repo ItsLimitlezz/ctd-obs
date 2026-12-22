@@ -140,7 +140,13 @@ int CompareVersions(const std::string &a, const std::string &b)
 
 const char *LibraryFileName(Platform platform)
 {
-	return platform == Platform::Windows ? "Processing.NDI.Lib.x64.dll" : "libndi.dylib";
+	if (platform == Platform::Windows) {
+		return "Processing.NDI.Lib.x64.dll";
+	}
+	if (platform == Platform::Linux) {
+		return "libndi.so.6";
+	}
+	return "libndi.dylib";
 }
 
 const char *LicenseFileName(Platform platform)
@@ -189,6 +195,13 @@ std::vector<std::string> RuntimeLibraryCandidates(Platform platform, const std::
 			out.push_back(Join(Join(programFiles, "NDI\\NDI 6 Runtime\\v6", platform), lib, platform));
 			out.push_back(Join(Join(programFiles, "NDI\\NDI 6 Runtime", platform), lib, platform));
 		}
+	} else if (platform == Platform::Linux) {
+		if (!ndiRuntimeDirEnv.empty()) {
+			out.push_back(Join(ndiRuntimeDirEnv, lib, platform));
+		}
+		out.push_back(std::string("/usr/local/lib/") + lib);
+		out.push_back(std::string("/usr/lib/x86_64-linux-gnu/") + lib);
+		out.push_back(std::string("/usr/lib/") + lib);
 	}
 	return out;
 }
@@ -196,6 +209,19 @@ std::vector<std::string> RuntimeLibraryCandidates(Platform platform, const std::
 std::string LicensePathBeside(const std::string &libraryPath, Platform platform)
 {
 	return Join(Dirname(libraryPath), LicenseFileName(platform), platform);
+}
+
+std::string SdkLicensePath(const std::string &libraryPath, Platform platform)
+{
+	if (platform != Platform::Linux) {
+		return "";
+	}
+	/* <SDK>/lib/x86_64-linux-gnu/libndi.so.6 -> <SDK> */
+	const std::string p = Dirname(Dirname(Dirname(libraryPath)));
+	if (p.empty()) {
+		return "";
+	}
+	return Join(Join(p, "licenses", platform), "libndi_licenses.txt", platform);
 }
 
 std::string PrivateLibraryPath(const std::string &runtimeRoot, const std::string &version, Platform platform)
@@ -308,6 +334,9 @@ bool PathIsForbidden(const std::string &path, Platform platform, const std::vect
 		roots = {"/usr", "/opt", "/Library", "/System", "/bin", "/sbin", "/private/etc"};
 	} else if (platform == Platform::Windows) {
 		roots = {"C:\\Program Files\\NDI", "C:\\Program Files (x86)\\NDI", "C:\\Windows"};
+	} else if (platform == Platform::Linux) {
+		roots = {"/usr", "/opt", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/snap",
+			 "/var/lib/flatpak"};
 	}
 	for (const std::string &extra : extraForbiddenRoots) {
 		if (!extra.empty()) {

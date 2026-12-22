@@ -145,10 +145,11 @@ jobs:
   release:
     name: Release
     needs: [setup, unit-tests, windows, macos]
-    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough
+    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough. 'cancelled': GitHub found no Mac for one
+    # of them (cancelling the whole run still stops here); with no Mac build at all, "Release payload" fails
     if: >-
       !cancelled() && needs.setup.result == 'success' && needs.unit-tests.result == 'success' &&
-      needs.windows.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'failure')
+      needs.windows.result == 'success' && contains(fromJSON('["success", "failure", "cancelled"]'), needs.macos.result)
     runs-on: ubuntu-24.04
     permissions:
       contents: write

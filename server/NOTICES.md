@@ -10,7 +10,7 @@ Not legal advice; Juan decides how CTD sells it.
 |---|---|---|
 | **CTD OBS** (fork of OBS Studio 33.0.1) | GPL-2.0-or-later | github.com/ItsLimitlezz/ctd-obs, at the commit the image names |
 | **CTD OBS plugin** (built in, `plugins/ctd-live-source`) | GPL-2.0-or-later | the ctd-obs commit |
-| **Vertical canvas** (fork of Aitum Vertical, built in) | GPL-2.0 | github.com/ItsLimitlezz/ctd-vertical-canvas, at the submodule commit |
+| **Vertical canvas** (fork of Aitum Vertical, built in) | GPL-2.0 | the ctd-obs commit |
 | obs-websocket and OBS's other bundled plugins | GPL-2.0-or-later (each its own notice) | the ctd-obs commit (submodules pinned) |
 | **CTD OBS Web** (page and its server, `server/web`, `server/web-server`) | GPL-2.0-or-later (part of ctd-obs) | the ctd-obs commit |
 | Chakra Petch font (bundled in CTD OBS Web, `server/web/assets/fonts`) | SIL Open Font License 1.1 (`OFL.txt` next to it) | github.com/m4rc1e/Chakra-Petch |
@@ -32,8 +32,7 @@ Not legal advice; Juan decides how CTD sells it.
 1. **Name the exact sources.** OCI labels on the image:
    - `org.opencontainers.image.source`: the product repository;
    - `org.opencontainers.image.revision`: its commit;
-   - `com.cinetechdigital.ctd-obs.revision`, `.vertical-canvas.revision`: the CTD OBS and
-     vertical canvas commits.
+   - `com.cinetechdigital.ctd-obs.revision`: the CTD OBS commit.
 
    The same commits are listed in `/usr/share/doc/ctd-obs/SOURCES.txt`.
 2. **Carry the notices.** `/usr/share/doc/ctd-obs/` holds:
