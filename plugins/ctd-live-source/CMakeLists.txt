@@ -11,6 +11,11 @@ find_package(
 # Show Profiles file transfers (S2): the libcurl OBS itself builds against
 find_package(CURL REQUIRED)
 
+# the page tabs and the brand's colours and fonts, shared with the vertical canvas (shared/ctd-ui)
+if(NOT TARGET OBS::ctd-ui)
+  add_subdirectory("${CMAKE_SOURCE_DIR}/shared/ctd-ui" "${CMAKE_BINARY_DIR}/shared/ctd-ui")
+endif()
+
 add_library(ctd-engine STATIC)
 target_sources(
   ctd-engine
@@ -131,6 +136,7 @@ target_link_libraries(
     FFmpeg::avutil
     FFmpeg::swresample
     FFmpeg::swscale
+    OBS::ctd-ui
     OBS::frontend-api
     OBS::libobs
     Qt::Core
