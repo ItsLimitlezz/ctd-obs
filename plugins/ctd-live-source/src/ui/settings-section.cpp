@@ -1,8 +1,9 @@
 /*
  * The CTD plugin's part of CTD OBS's Settings ▸ CTD page (integration gap 7): connecting and pairing with CTD Relay,
  * which profile this CTD OBS goes to, sharing the WebSocket settings, the feed servers, and whether CTD apps may keep
- * their multiview scenes live (src/obs/keep-live.h). It works on the same state as the CTD Relay dock
- * (src/multistream.c), so both always agree; the dock keeps the live status and the show actions.
+ * their multiview scenes live (src/obs/keep-live.h) and find this OBS on the network (src/obs/discovery.h). It works
+ * on the same state as the CTD Relay dock (src/multistream.c), so both always agree; the dock keeps the live status
+ * and the show actions.
  *
  * Nothing here waits for Settings' OK: Connect / Disconnect, the profile, sharing and the multiview switch act at once,
  * like the dock. The address only takes effect through Connect (it's read-only while connected), so editing it and
@@ -32,6 +33,7 @@
 #include <QVBoxLayout>
 
 #include "../multistream.h"
+#include "../obs/discovery.h"
 #include "../obs/keep-live.h"
 #include "../obs/servers.h"
 
@@ -103,6 +105,17 @@ public:
 		auto *keepLiveText = new QLabel(text("Settings.Apps.KeepLiveText"), apps);
 		keepLiveText->setWordWrap(true);
 		appsLayout->addWidget(keepLiveText);
+		/* network discovery (src/obs/discovery.h): the switch, what it shares, and whether it is shared now */
+		discoverable_ = new QCheckBox(text("Settings.Apps.Discoverable"), apps);
+		discoverable_->setChecked(discovery_supported() && discovery_enabled());
+		discoverable_->setEnabled(discovery_supported());
+		appsLayout->addWidget(discoverable_);
+		auto *discoverableText = new QLabel(text("Settings.Apps.DiscoverableText"), apps);
+		discoverableText->setWordWrap(true);
+		appsLayout->addWidget(discoverableText);
+		discoveryStatus_ = new QLabel(apps);
+		discoveryStatus_->setWordWrap(true);
+		appsLayout->addWidget(discoveryStatus_);
 		layout->addWidget(apps);
 
 		/* Nextcloud uploads (F9): for everyone, with or without CTD Relay */
@@ -119,6 +132,10 @@ public:
 		QObject::connect(servers, &QPushButton::clicked, this, [] { ctd_servers_dialog_open(); });
 		/* acts at once, like the rest of this section */
 		QObject::connect(keepLive_, &QCheckBox::toggled, this, [](bool on) { keep_live_set_enabled(on); });
+		QObject::connect(discoverable_, &QCheckBox::toggled, this, [this](bool on) {
+			discovery_set_enabled(on);
+			showDiscovery();
+		});
 
 		auto *timer = new QTimer(this);
 		QObject::connect(timer, &QTimer::timeout, this, [this] { refresh(); });
@@ -141,8 +158,47 @@ protected:
 	}
 
 private:
+	/* what the switch does right now: discovery's own thread decides, this only reads it */
+	void showDiscovery()
+	{
+		char name[128];
+		QString line;
+		switch (discovery_status(name, sizeof(name))) {
+		case DISC_ANNOUNCE:
+			line = *name ? text("Settings.Apps.Discovery.On").arg(QString::fromUtf8(name))
+				     : text("Settings.Apps.Discovery.OnNoName");
+			break;
+		case DISC_WS_OFF:
+			line = text("Settings.Apps.Discovery.WsOff");
+			break;
+		case DISC_WS_LOOPBACK:
+		case DISC_SERVER_MODE:
+			line = text("Settings.Apps.Discovery.Loopback");
+			break;
+		case DISC_NO_NETWORK:
+			line = text("Settings.Apps.Discovery.NoNetwork");
+			break;
+		case DISC_FAILED:
+			line = text("Settings.Apps.Discovery.Failed");
+			break;
+		case DISC_UNSUPPORTED:
+			line = text("Settings.Apps.Discovery.Unsupported");
+			break;
+		case DISC_STARTING:
+		case DISC_SWITCHED_OFF:
+			break; /* nothing to add to the switch itself */
+		}
+		/* the thread acts a moment after the switch: never "on now" under an unticked box, or the reverse */
+		if (discovery_supported() && !discoverable_->isChecked())
+			line.clear();
+		if (line != discoveryStatus_->text())
+			discoveryStatus_->setText(line);
+		discoveryStatus_->setVisible(!line.isEmpty());
+	}
+
 	void refresh()
 	{
+		showDiscovery();
 		/* an open profile drop-down is left alone; the change shows once it closes */
 		if (profile_->view()->isVisible())
 			return;
@@ -250,6 +306,8 @@ private:
 	QCheckBox *share_;
 	QLabel *shareStatus_;
 	QCheckBox *keepLive_;
+	QCheckBox *discoverable_;
+	QLabel *discoveryStatus_;
 	QString approveUrl_;
 	QStringList labels_, ids_;
 	QString current_;

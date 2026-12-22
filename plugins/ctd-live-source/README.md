@@ -444,6 +444,14 @@ only covers the main one. `GetProgramScenes` returns the current one per canvas.
 `obs.scene`, so an overlay fed by CTD Relay can switch too. An overlay running as a browser source on the main canvas
 can also listen to the browser source's own `obsSceneChanged` event.
 
+**Finding this OBS on the network:** while OBS's WebSocket server is on, the plugin announces this OBS on the local
+network (Bonjour / mDNS, service `_ctd-obs._tcp`), so CTD Live Studio lists it and nobody types an address. It shares
+the computer's name and address, the WebSocket port, whether a password is needed, and the plugin's and OBS's
+versions. Never the password. It is on by default: **Settings ▸ CTD ▸ Let CTD apps on this network find this OBS**
+turns it off, and unticking it withdraws the announcement at once. Windows 10 (1809 or later) and macOS; not Linux
+yet, and never in CTD OBS Server or when Relay Pro runs CTD OBS. The contract is in
+[docs/api.md](docs/api.md#finding-obs-on-the-network).
+
 ### Stream list and paths (MediaMTX API)
 
 The **Stream** dropdown lists every path on the server, live ones first, and
