@@ -262,6 +262,9 @@ frontend use is `obs_frontend_get_user_config` and frontend events.
     (`obs_output_set_video_conversion`).
   - The frame rate is the exact `fps_num/fps_den`.
 - **Audio:** planar float, copied into one reusable buffer, sent with `NDIlib_send_send_audio_v3`.
+- **Stopping** (`ndi-output.cpp`): libobs disconnects a raw output's callbacks on its own thread, after `stop` has
+  returned, so a frame can still be on its way in. The output's `stop` therefore only ends the data capture; the sender
+  is released in `destroy`, which libobs calls once that thread is done.
 - **Names:** the cleaned name (trimmed, no control characters, at most 63 bytes, never splitting a UTF-8 character)
   must be unique among running senders. A second sender with a taken name waits, with the state "Another sender
   already uses this name".
