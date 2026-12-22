@@ -12,8 +12,8 @@
 
     Mode ([CTD] NDIMode in user.ini): off (default) / send. While off, the
     NDI library isn't loaded. CTD_OBS_NDI=send|off in the environment
-    overrides it at launch (CTD OBS Server in a container), until a
-    SetNdiMode request sets the mode.
+    overrides it at launch (CTD OBS Server in a container), until someone
+    chooses a mode: a SetNdiMode request, or OK/Apply in Settings.
     --ctd-no-ndi and OBS's safe mode force off for the launch. Switching to
     off stops every sender at once.
 
@@ -88,6 +88,8 @@ static std::atomic<bool> paused{false};
 /* true until loading finishes, during profile / collection switches and from exit on: no sender starts */
 static std::atomic<bool> switching{true};
 static std::atomic<uint64_t> runGeneration{0};
+/* true from exit on: vendor requests stop waiting for the UI thread */
+static std::atomic<bool> quitting{false};
 static bool launchDisabled = false;
 static bool sendProgram = true;
 static bool sendVertical = false;
@@ -125,6 +127,11 @@ bool Switching()
 	return switching.load();
 }
 
+bool Quitting()
+{
+	return quitting.load();
+}
+
 uint64_t RunGeneration()
 {
 	return runGeneration.load();
@@ -137,8 +144,8 @@ SenderSlots &Slots()
 
 /* ------------------------------------------------------------------------------------------------ config */
 
-/* true once a SetNdiMode request has set the mode; CTD_OBS_NDI stops applying then */
-static bool modeSetByRequest = false;
+/* true once someone has chosen the mode (a SetNdiMode request, or OK/Apply in Settings); CTD_OBS_NDI stops applying then */
+static bool modeChosen = false;
 
 static void ReadConfig()
 {
@@ -151,9 +158,9 @@ static void ReadConfig()
 	config_set_default_bool(config, kSection, kKeySendProgram, true);
 	config_set_default_bool(config, kSection, kKeySendVertical, false);
 	configuredMode = ParseMode(config_get_string(config, kSection, kKeyMode));
-	/* CTD OBS Server in a container: CTD_OBS_NDI=send|off overrides the saved setting at launch (#134), until a
-	 * SetNdiMode request (Relay, CTD OBS Web) chooses the mode; after that the request's choice stands. */
-	const char *env = modeSetByRequest ? nullptr : std::getenv("CTD_OBS_NDI");
+	/* CTD OBS Server in a container: CTD_OBS_NDI=send|off overrides the saved setting at launch (#134), until
+	 * Relay, CTD OBS Web or Settings chooses the mode; after that the choice stands, so Off is always off. */
+	const char *env = modeChosen ? nullptr : std::getenv("CTD_OBS_NDI");
 	if (env) {
 		if (std::strcmp(env, "send") == 0) {
 			configuredMode = Mode::Send;
@@ -289,6 +296,7 @@ void SetPaused(bool want);
 
 static void ProcApply(void *, calldata_t *)
 {
+	modeChosen = true; /* Settings has just saved it */
 	ReadConfig();
 	Apply();
 }
@@ -396,7 +404,7 @@ bool SetMode(const char *mode, int program, int vertical, std::string &error)
 		config_set_bool(config, kSection, kKeySendVertical, vertical != 0);
 	}
 	config_save_safe(config, "tmp", nullptr);
-	modeSetByRequest = true;
+	modeChosen = true;
 	ReadConfig();
 	Apply();
 	return true;
@@ -477,6 +485,7 @@ static void OnFrontendEvent(enum obs_frontend_event event, void *)
 		ReconcileSends();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		quitting = true;
 		loadingFinished = false;
 		switching = true; /* nothing starts again */
 		StopEverything();
@@ -532,6 +541,7 @@ void obs_module_post_load(void)
 void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(OnFrontendEvent, nullptr);
+	quitting = true;
 	switching = true;
 	StopEverything();
 }

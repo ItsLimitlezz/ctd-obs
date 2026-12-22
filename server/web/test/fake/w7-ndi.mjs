@@ -29,6 +29,7 @@ export default ({ state }) => {
   return {
     state: {
       ndiAvailable: true,
+      ndiBusy: false, // the UI thread doesn't answer in time: {ok: false, error}
       ndiConfigured: 'off',
       ndiPaused: false,
       ndiLoaded: true,
@@ -43,6 +44,7 @@ export default ({ state }) => {
       'ctd-ndi': {
         GetNdiStatus: () => {
           need();
+          if (state.ndiBusy) return { ok: false, error: "CTD OBS is busy and hasn't answered yet; a change may still be made" };
           return status();
         },
         SetNdiMode: (d) => {

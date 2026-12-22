@@ -366,7 +366,7 @@ own, so both are covered. How to run it is in `server/README.md` ("NDI® send").
   mDNS discovery, talks to an Avahi daemon over D-Bus. The NDI Discovery Server works without it.
 - **No desktop needed:** the obs-websocket vendor `ctd-ndi` (`plugins/ctd-ndi/src/ndi-vendor.cpp`) does what
   Settings ▸ CTD ▸ NDI does: `GetNdiStatus`, `SetNdiMode`, `SetupNdi`, `SetNdiPaused`, `GetNdiFilters`.
-  `CTD_OBS_NDI=send|off` sets the mode at launch (a later `SetNdiMode` takes over from it), and `--ctd-no-ndi` still forces it off. In Relay Max,
+  `CTD_OBS_NDI=send|off` sets the mode at launch (a later `SetNdiMode`, or OK in Settings, takes over from it), and `--ctd-no-ndi` still forces it off. In Relay Max,
   Relay controls NDI from its web app. Standalone, CTD OBS Web does.
 - **Not done yet:**
   - The memory watchdog on Linux reads `/proc/self/statm` (resident memory, no GPU memory). It logs its warning, but

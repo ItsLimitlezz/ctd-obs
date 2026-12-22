@@ -167,6 +167,8 @@ export function createWebServer(opts = {}) {
     encoder: 'Stop the show to change the encoder or bitrate.',
     audio: 'Stop the show to change the audio. It applies after Restart video.',
     verticalSize: 'Stop the vertical to change its size.',
+    videoWhileNdi: 'Pause NDI or turn it off to change the picture size or frame rate.',
+    verticalSizeWhileNdi: 'Pause NDI or turn it off to change the size of the vertical.',
     recording: 'Stop the recording to change its format or quality.',
     videoWhileRecording: 'Stop the recording to change the picture size or frame rate.',
     encoderWhileRecording: 'Stop the recording to change the encoder or bitrate.',
@@ -227,7 +229,7 @@ export function createWebServer(opts = {}) {
         ? { enabled: vs.enabled !== false, warning: software ? (await words).SOFTWARE_WARNING || '' : '', width: vs.width ?? null, height: vs.height ?? null }
         : null, // no vertical canvas
       recording,
-      sending: sendingNow(),
+      sending: { ...sendingNow(), ...(await ndiSending()) },
       resetNeeded: RESET_NEEDED,
     };
   }
@@ -241,13 +243,16 @@ export function createWebServer(opts = {}) {
   const NDI_STATUS_KEYS = ['mode', 'configured', 'paused', 'launchDisabled', 'loaded', 'version', 'installed', 'message',
     'senders', 'maxSenders', 'dropped', 'program', 'vertical', 'sendProgram', 'sendVertical'];
   const ndiStatus = (d) => Object.fromEntries(NDI_STATUS_KEYS.filter((k) => k in d).map((k) => [k, d[k]]));
+  // throws when the module is there but doesn't answer (CTD OBS busy or quitting)
   async function ndi() {
     let status;
     try {
       status = await ndiCall('GetNdiStatus');
-    } catch {
-      return { available: false };
+    } catch (err) {
+      if (err.code === 600) return { available: false }; // obs-websocket: no vendor by that name
+      throw err;
     }
+    if (status.ok === false) throw new Error(status.error || 'NDI gave no answer');
     let filters = [];
     try {
       const f = await ndiCall('GetNdiFilters');
@@ -256,6 +261,12 @@ export function createWebServer(opts = {}) {
       // left empty
     }
     return { available: true, status: ndiStatus(status), filters };
+  }
+  // An NDI sender with a picture is an active output to OBS, which then refuses a video reset. An audio-only one isn't.
+  async function ndiSending() {
+    const { status, filters } = await ndi().catch(() => ({}));
+    const on = !!status && status.mode === 'send' && !status.paused;
+    return { ndi: on && (!!status.program || !!status.vertical || filters.some((f) => f.state === 'Sending')), ndiVertical: on && !!status.vertical };
   }
 
   // check a PUT body: { plan: [[group, apply()]] } or { error, status, group }
@@ -289,6 +300,7 @@ export function createWebServer(opts = {}) {
         // OBS refuses a video reset while any output runs; the words say which one to stop
         if (live) needStop.push('video');
         else if (sending.recording) needStop.push('videoWhileRecording');
+        else if (sending.ndi) needStop.push('videoWhileNdi');
         plan.push(['video', () => call('SetVideoSettings', d)]);
       }
     }
@@ -360,6 +372,7 @@ export function createWebServer(opts = {}) {
         const h = int(v.height, 64, 8192);
         if (w === null || h === null) return bad('width and height go together, 64 to 8192', 'verticalSize');
         if (sending.vertical) needStop.push('verticalSize');
+        else if (sending.ndiVertical) needStop.push('verticalSizeWhileNdi');
         plan.push(['verticalSize', async () => {
           const r = await vertical('set_size', { width: w, height: h });
           if (!r.success) throw new Error(r.error || 'the vertical size was not set');
@@ -375,7 +388,7 @@ export function createWebServer(opts = {}) {
     }
     if (conflict) return conflict;
     if (needStop.length) {
-      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder' })[g] || g);
+      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder', videoWhileNdi: 'video', verticalSizeWhileNdi: 'verticalSize' })[g] || g);
       return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };
     }
     return { plan };
@@ -441,7 +454,13 @@ export function createWebServer(opts = {}) {
       if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
       if (req.method === 'PUT' && (!req.identity || req.identity.role !== 'admin'))
         return json(res, 403, { error: 'Only an admin can change NDI.' });
-      if (req.method !== 'PUT') return json(res, 200, await ndi());
+      if (req.method !== 'PUT') {
+        try {
+          return json(res, 200, await ndi());
+        } catch (err) {
+          return json(res, 503, { error: String(err.message || 'no answer').slice(0, 200) });
+        }
+      }
       const body = await readJson(req, 1024);
       if (!body) return json(res, 400, { error: 'The body is a JSON object.' });
       const { mode, program, vertical, paused, setup } = body;
@@ -451,14 +470,15 @@ export function createWebServer(opts = {}) {
       if (setup !== undefined && setup !== true) return json(res, 400, { error: 'setup is true.' });
       if (mode === undefined && program === undefined && vertical === undefined && paused === undefined && setup === undefined)
         return json(res, 400, { error: 'Nothing to change.' });
-      const before = await ndi();
-      if (!before.available) return json(res, 404, { error: 'This CTD OBS has no NDI.' });
       let message;
+      let after;
       try {
+        const before = await ndi();
+        if (!before.available) return json(res, 404, { error: 'This CTD OBS has no NDI.' });
         if (setup) {
           const r = await ndiCall('SetupNdi');
           message = typeof r.message === 'string' ? r.message.slice(0, 300) : undefined;
-          if (r.ok === false) return json(res, 409, { error: message || 'NDI could not be set up.' });
+          if (r.ok === false) return json(res, 409, { error: message || String(r.error || 'NDI could not be set up.').slice(0, 200) });
         }
         if (mode !== undefined || program !== undefined || vertical !== undefined) {
           const data = { mode: mode !== undefined ? mode : before.status.configured };
@@ -471,11 +491,12 @@ export function createWebServer(opts = {}) {
           const r = await ndiCall('SetNdiPaused', { paused });
           if (r.ok === false) return json(res, 409, { error: String(r.error || 'refused').slice(0, 200) });
         }
+        after = await ndi();
       } catch (err) {
         return json(res, 503, { error: String(err.message || 'no answer').slice(0, 200) });
       }
       logf('info', `NDI changed: ${JSON.stringify({ mode, program, vertical, paused, setup })} (${req.identity && req.identity.role})`);
-      return json(res, 200, { ...(await ndi()), ...(message ? { message } : {}) });
+      return json(res, 200, { ...after, ...(message ? { message } : {}) });
     }
 
     if (path === '/api/recordings' || path.startsWith('/api/recordings/')) {

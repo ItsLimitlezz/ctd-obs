@@ -100,7 +100,7 @@ that copy. The mount is only needed for that first set-up. Any other version: "i
 and NDI stays off.
 
 **2. Switching it on.**
-- `CTD_OBS_NDI=send` (or `off`) in the environment sets the mode at launch; a later `SetNdiMode` request (Relay, CTD OBS Web) takes over from it.
+- `CTD_OBS_NDI=send` (or `off`) in the environment sets the mode at launch; choosing a mode later (Relay, CTD OBS Web, or Settings) takes over from it.
 - Or, over obs-websocket, the vendor `ctd-ndi`: `GetNdiStatus`, `SetNdiMode {mode, program?, vertical?}`,
   `SetupNdi`, `SetNdiPaused {paused}` (every sender off at once, the setting kept) and `GetNdiFilters`. Per-source
   senders are obs-websocket's own `CreateSourceFilter` / `RemoveSourceFilter` with `filterKind: "ctd_ndi_filter"`.
@@ -168,6 +168,8 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
     to stop the recording.
   - `sending.recording` says whether one is.
+  - `sending.ndi` says whether NDI sends a picture (`sending.ndiVertical`: the vertical). OBS can't change the picture
+    size or frame rate then either; the 409's words say to pause NDI or turn it off.
   - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
   - The vertical canvas has its own size and shares that encoder.
   - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,

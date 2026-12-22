@@ -275,8 +275,8 @@ void OBSBasicSettings::CtdInitNdiSection(QWidget *body, QVBoxLayout *layout)
 	ctdNdiMode = new QComboBox(group);
 	ctdNdiMode->addItem(QTStr("CTD.Settings.NDI.Mode.Off"), QStringLiteral("off"));
 	ctdNdiMode->addItem(QTStr("CTD.Settings.NDI.Mode.Send"), QStringLiteral("send"));
-	const char *mode = config_get_string(config, kCtdNdiSection, kCtdNdiKeyMode);
-	const int index = ctdNdiMode->findData(QString::fromUtf8(mode ? mode : "off"));
+	/* the mode in force, not user.ini's: CTD_OBS_NDI can override that one, and OK would then save the wrong mode */
+	const int index = ctdNdiMode->findData(QString::fromStdString(status.configured));
 	ctdNdiMode->setCurrentIndex(index >= 0 ? index : 0);
 	form->addRow(QTStr("CTD.Settings.NDI.Mode"), ctdNdiMode);
 	groupLayout->addLayout(form);

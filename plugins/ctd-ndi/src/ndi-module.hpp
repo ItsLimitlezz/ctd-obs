@@ -80,6 +80,8 @@ std::string FilterState(obs_source_t *filter);
 
 /* Prevents a profile / collection switch from racing a sender start (ndi-plugin.cpp) */
 bool Switching();
+/* CTD OBS is quitting: the UI thread may never run another task (ndi-plugin.cpp) */
+bool Quitting();
 
 /* ---------------------------------------------------------------- actions for the vendor requests (ndi-plugin.cpp) */
 
