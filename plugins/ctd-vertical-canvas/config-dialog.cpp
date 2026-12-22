@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -23,6 +24,7 @@
 #include "version.h"
 #include "vertical-canvas.hpp"
 #include <util/dstr.h>
+#include <util/platform.h>
 #include <util/config-file.h>
 
 /* CTD: send a checkbox's current state to the handler connected to it (checkStateChanged on Qt 6.7+, stateChanged
@@ -1191,32 +1193,25 @@ void OBSBasicSettings::SaveSettings()
 	    (width != canvasDock->canvas_width || height != canvasDock->canvas_height)) {
 		if (obs_output_active(canvasDock->replayOutput)) {
 			obs_output_stop(canvasDock->replayOutput);
+			/* CTD: it stops on its own thread, and libobs refuses a new size while it still holds the video:
+			 * wait for it, at most 5 s */
+			for (int i = 0; i < 500 && obs_output_active(canvasDock->replayOutput); i++) {
+				os_sleep_ms(10);
+			}
 		}
 
-		blog(LOG_INFO, "[CTD] vertical: resolution changed from %dx%d to %dx%d", canvasDock->canvas_width,
-		     canvasDock->canvas_height, width, height);
-
-		canvasDock->canvas_width = width;
-		canvasDock->canvas_height = height;
-		obs_video_info ovi;
-		obs_get_video_info(&ovi);
-		ovi.base_width = width;
-		ovi.base_height = height;
-		ovi.output_width = width;
-		ovi.output_height = height;
-		/* CTD: while the vertical canvas is off it has no video mix; the new size is used when it is turned on */
-		if (canvasDock->CtdEnabled()) {
-			obs_canvas_reset_video(canvasDock->canvas, &ovi);
+		/* CTD: the same change as ctd_vertical_set_video (CtdApplyCanvasSize): NDI's vertical sender stops for it
+		 * and starts again by itself, and a size libobs refused is said, not saved as if it had worked */
+		std::string error;
+		if (!canvasDock->CtdApplyCanvasSize(width, height, error)) {
+			const std::string users = canvasDock->CtdVideoUsers();
+			const QString size =
+				QString::number(canvasDock->canvas_width) + "x" + QString::number(canvasDock->canvas_height);
+			const QString text = users.empty() ? QString::fromUtf8(obs_module_text("ResolutionNotChanged")).arg(size)
+							   : QString::fromUtf8(obs_module_text("ResolutionInUse"))
+								     .arg(QString::fromUtf8(users.c_str()), size);
+			QMessageBox::warning(this, QString::fromUtf8(obs_module_text("Resolution")), text);
 		}
-
-		auto t = obs_weak_source_get_source(canvasDock->source);
-		if (obs_source_get_type(t) == OBS_SOURCE_TYPE_TRANSITION) {
-			obs_transition_set_size(t, width, height);
-		}
-		obs_source_release(t);
-
-		canvasDock->LoadScenes();
-		canvasDock->ProfileChanged();
 	}
 	if (virtualCameraMode->currentIndex() >= 0) {
 		canvasDock->virtual_cam_mode = virtualCameraMode->currentIndex();

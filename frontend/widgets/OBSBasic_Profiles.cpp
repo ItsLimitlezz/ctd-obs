@@ -295,6 +295,7 @@ void OBSBasic::ChangeProfile()
 		return;
 	}
 
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 	OnEvent(OBS_FRONTEND_EVENT_PROFILE_CHANGING);
 
 	ActivateProfile(selectedProfile, true);
@@ -548,6 +549,7 @@ void OBSBasic::on_actionRemoveProfile_triggered(bool skipConfirmation)
 	}
 
 	OBSProfile currentProfile;
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 
 	try {
 		currentProfile = GetCurrentProfile();

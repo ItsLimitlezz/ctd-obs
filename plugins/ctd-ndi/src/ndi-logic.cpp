@@ -707,6 +707,90 @@ const char *SenderStateText(SenderState state)
 	return "Sending";
 }
 
+std::string SenderNameFor(const std::string &requestedName, const std::string &sourceName)
+{
+	const std::string own = CleanSenderName(requestedName);
+	return own.empty() ? CleanSenderName(sourceName) : own;
+}
+
+static uint64_t Mix(uint64_t h, uint64_t v)
+{
+	return (h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2)));
+}
+
+uint64_t SenderSignature(const SenderSignatureInputs &in)
+{
+	uint64_t h = 1469598103934665603ull;
+	h = Mix(h, in.ndiOn);
+	h = Mix(h, in.paused);
+	h = Mix(h, in.runGeneration);
+	h = Mix(h, in.settingsGeneration);
+	h = Mix(h, in.sourceNameGeneration);
+	h = Mix(h, in.filterEnabled);
+	h = Mix(h, in.sourceId);
+	if (in.sourceId) {
+		h = Mix(h, in.sourceActive);
+		h = Mix(h, in.width);
+		h = Mix(h, in.height);
+		h = Mix(h, in.hasVideo);
+	}
+	/* one more round before the lowest bit is forced: without it, a change of only the last value mixed in (1 or
+	 * 0) could flip nothing but that bit and go unseen */
+	h = Mix(h, 0x2545f4914f6cdd1dull);
+	return h | 1;
+}
+
+/* --------------------------------------------------------- switch gate */
+
+bool SwitchGate::On(Event event)
+{
+	if (exited) {
+		return false; /* nothing starts again */
+	}
+	switch (event) {
+	case Event::FinishedLoading:
+		loaded = true;
+		switching = false;
+		return true;
+	case Event::Changing:
+		switching = true;
+		return false;
+	case Event::Changed:
+		switching = false;
+		return true;
+	case Event::SwitchOver:
+		/* Only a switch that never got its CHANGED is left to end here. Before OBS has finished loading, the
+		 * first collection is still on its way: FinishedLoading ends that. */
+		if (!switching || !loaded) {
+			return false;
+		}
+		switching = false;
+		return true;
+	case Event::Exit:
+		exited = true;
+		loaded = false;
+		switching = true;
+		return false;
+	}
+	return false;
+}
+
+/* --------------------------------------------------------- program / vertical */
+
+CanvasSendAction DecideCanvasSend(bool wanted, bool active, bool sameVideo, bool videoExists)
+{
+	if (!wanted) {
+		return active ? CanvasSendAction::Stop : CanvasSendAction::None;
+	}
+	if (!active) {
+		return CanvasSendAction::Start; /* with no video yet, the start itself says "nothing to send yet" */
+	}
+	if (sameVideo) {
+		return CanvasSendAction::None;
+	}
+	return videoExists ? CanvasSendAction::Restart : CanvasSendAction::Stop;
+}
+
 void SenderCanvasSize(uint32_t width, uint32_t height, uint32_t &outWidth, uint32_t &outHeight)
 {
 	outWidth = 0;
