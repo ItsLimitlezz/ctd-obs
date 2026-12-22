@@ -57,7 +57,7 @@ inline bool ModeSends(Mode mode)
  * Platforms and the allow-list
  * ---------------------------------------------------------------------- */
 
-enum class Platform { MacOS, Windows, Other };
+enum class Platform { MacOS, Windows, Linux, Other };
 
 constexpr Platform CurrentPlatform()
 {
@@ -65,6 +65,8 @@ constexpr Platform CurrentPlatform()
 	return Platform::MacOS;
 #elif defined(_WIN32)
 	return Platform::Windows;
+#elif defined(__linux__) && defined(__x86_64__)
+	return Platform::Linux;
 #else
 	return Platform::Other;
 #endif
@@ -93,7 +95,7 @@ int CompareVersions(const std::string &a, const std::string &b);
  * Path policy
  * ---------------------------------------------------------------------- */
 
-/* The library's file name: libndi.dylib / Processing.NDI.Lib.x64.dll */
+/* The library's file name: libndi.dylib / Processing.NDI.Lib.x64.dll / libndi.so.6 */
 const char *LibraryFileName(Platform platform);
 /* NDI's licence file that must travel with the library */
 const char *LicenseFileName(Platform platform);
@@ -101,11 +103,15 @@ const char *LicenseFileName(Platform platform);
 /* Where the official NDI 6 Runtime puts its library, in order. Only ever hashed and copied from, never loaded:
  *   macOS    /usr/local/lib/libndi.dylib, then <NDI_RUNTIME_DIR_V6>/libndi.dylib if that is set
  *   Windows  <NDI_RUNTIME_DIR_V6>\…dll if set, <programFiles>\NDI\NDI 6 Runtime\v6\…dll, <programFiles>\NDI\NDI 6 Runtime\…dll
+ *   Linux    <NDI_RUNTIME_DIR_V6>/libndi.so.6 if set, then /usr/local/lib/libndi.so.6,
+ *            /usr/lib/x86_64-linux-gnu/libndi.so.6, /usr/lib/libndi.so.6
  * The SHA-256 allow-list decides whether a file found there is accepted. */
 std::vector<std::string> RuntimeLibraryCandidates(Platform platform, const std::string &programFiles,
 						  const std::string &ndiRuntimeDirEnv);
 /* NDI's licence file in the same folder as a library */
 std::string LicensePathBeside(const std::string &libraryPath, Platform platform);
+/* Linux NDI SDK layout: <library folder>/../../licenses/libndi_licenses.txt. Empty on other platforms. */
+std::string SdkLicensePath(const std::string &libraryPath, Platform platform);
 
 /* CTD OBS's own copy: <runtimeRoot>/<version>/<library> (runtimeRoot is the module's config folder + "/runtime") */
 std::string PrivateLibraryPath(const std::string &runtimeRoot, const std::string &version, Platform platform);
@@ -118,6 +124,7 @@ std::string BundledLibraryPath(const std::string &bundleOrModuleDir, Platform pl
  *   macOS    /usr (/usr/lib, /usr/local/lib, Homebrew on Intel), /opt (Homebrew, MacPorts), /Library (NDI SDK, DAL, HAL,
  *            Frameworks), /System
  *   Windows  C:\Program Files\NDI, C:\Program Files (x86)\NDI, C:\Windows
+ *   Linux    /usr (/usr/lib, /usr/local/lib), /opt, /lib, /lib64, /lib32, /bin, /sbin, /etc, /snap, /var/lib/flatpak
  * plus the given extra roots (the real Program Files\NDI and Windows folders, NDI_RUNTIME_DIR_V6). Case-insensitive on
  * Windows, either slash. The app bundle (/Applications/…) and the user's own folders are not in it. */
 bool PathIsForbidden(const std::string &path, Platform platform, const std::vector<std::string> &extraForbiddenRoots);

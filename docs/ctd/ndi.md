@@ -8,8 +8,8 @@ CTD OBS **sends** NDI. It doesn't receive it. You can send:
 - the vertical canvas ("CTD OBS Vertical")
 - any source, scene or group, each as its own NDI sender (the **NDI® Output** filter)
 
-It works on macOS and Windows, without putting anything system-wide on the machine and without being able to take a
-live show down with it. Juan, 2026-11-23: "our only role in this software is adding support to export NDI; we should be
+It works on macOS, Windows and Linux (x86_64, including CTD OBS Server: [Linux](#linux-and-ctd-obs-server)), without
+putting anything system-wide on the machine and without being able to take a live show down with it. Juan, 2026-11-23: "our only role in this software is adding support to export NDI; we should be
 able to select individual sources and send it out."
 
 **Why this design:** on 2026-11-22 Juan's NDI install (NDI Tools + Runtime + DistroAV, which also installed
@@ -349,6 +349,33 @@ with the maths in `ctd-memory-watchdog-logic.cpp` (unit-tested).
   - The signing script signs it with every other Mach-O.
 - **Soak test** on a real Mac: `test/ctd-ndi/ctd-ndi-soak.sh`, steps below. CI can't do it: GitHub's Macs can't start
   CTD OBS, and there's no NDI network.
+
+## Linux and CTD OBS Server
+
+Linux has the same rules, for x86_64 only (#134). CTD OBS Server is Relay Max's engine and also an application of its
+own, so both are covered. How to run it is in `server/README.md` ("NDI® send").
+
+- **The library:** NDI ships the Linux runtime only inside the NDI SDK for Linux
+  (`lib/x86_64-linux-gnu/libndi.so.6.4.0`, plus the `libndi.so.6` link). It isn't in CTD OBS or the image: same
+  licence finding as above. The user installs the SDK.
+- **Set up:** CTD OBS looks only at `$NDI_RUNTIME_DIR_V6/libndi.so.6` (the SDK's `lib/x86_64-linux-gnu`), then
+  `/usr/local/lib`, `/usr/lib/x86_64-linux-gnu` and `/usr/lib`. It hashes the file without loading it and accepts only
+  the allow-listed SHA-256 (NDI 6.4.0.2:
+  `802ed10b68ef73068e197009c31f9a5bfc5f54d8f9046fbc1c3d101a68e405e4`). It copies the file, with the SDK's
+  `licenses/libndi_licenses.txt`, to `~/.config/ctd-obs/plugin_config/ctd-ndi/runtime/<version>/` (in the image:
+  `/config/ctd-obs/…`), and loads only that copy. `/usr`, `/opt`, `/lib*`, `/bin`, `/sbin`, `/etc`, `/snap` and
+  Flatpak's folders are never load paths.
+- **It needs Avahi:** `libndi.so.6` links `libavahi-client.so.3` (the image already has `libavahi-client3`) and, for
+  mDNS discovery, talks to an Avahi daemon over D-Bus. The NDI Discovery Server works without it.
+- **No desktop needed:** the obs-websocket vendor `ctd-ndi` (`plugins/ctd-ndi/src/ndi-vendor.cpp`) does what
+  Settings ▸ CTD ▸ NDI does: `GetNdiStatus`, `SetNdiMode`, `SetupNdi`, `SetNdiPaused`, `GetNdiFilters`.
+  `CTD_OBS_NDI=send|off` sets the mode at launch (a later `SetNdiMode`, or OK in Settings, takes over from it), and `--ctd-no-ndi` still forces it off. In Relay Max,
+  Relay controls NDI from its web app. Standalone, CTD OBS Web does.
+- **Not done yet:**
+  - The memory watchdog on Linux reads `/proc/self/statm` (resident memory, no GPU memory). It logs its warning, but
+    when headless its dialog opens on a screen nobody sees. It should report through the log and `/healthz` instead,
+    and Relay can pause NDI with `SetNdiPaused`.
+  - A Linux soak test, standalone and in the Relay Max container, with the same pass rule as the Mac's.
 
 ## Soak test (Mac, before merge)
 

@@ -167,7 +167,7 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
         pending.delete(msg.d.requestId);
         clearTimeout(p.timer);
         if (msg.d.requestStatus && msg.d.requestStatus.result) p.resolve(msg.d.responseData || {});
-        else p.reject(new Error((msg.d.requestStatus && msg.d.requestStatus.comment) || msg.d.requestType));
+        else p.reject(Object.assign(new Error((msg.d.requestStatus && msg.d.requestStatus.comment) || msg.d.requestType), { code: msg.d.requestStatus && msg.d.requestStatus.code }));
       }
     });
     ws.on('close', (code) => {

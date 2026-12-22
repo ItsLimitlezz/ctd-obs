@@ -75,6 +75,51 @@ Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD R
 Nothing needs to reach into the container but the web page. With a GPU and drivers passed in (NVIDIA Container
 Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the CPU (Mesa llvmpipe, x264).
 
+## NDI® send
+
+CTD OBS Server can send NDI: the program, the vertical canvas, and any source with an **NDI® Output** filter. The rules
+are the desktop's (`docs/ctd/ndi.md`): off until switched on, only an approved NDI library, and only CTD OBS's own
+verified copy of it is ever loaded. x86_64 only.
+
+**1. The NDI library.** NDI ships it for Linux only inside the NDI SDK for Linux, under NDI's licence, so it isn't in
+the image. Download the SDK on the host (<https://ndi.video/for-developers/ndi-sdk/>), run its installer to accept the
+licence, and mount its library folder:
+
+```sh
+docker run ... \
+  --network host \
+  -v "$HOME/NDI SDK for Linux":/ndi:ro \
+  -e NDI_RUNTIME_DIR_V6=/ndi/lib/x86_64-linux-gnu \
+  -e CTD_OBS_NDI=send \
+  ctd-obs-server
+```
+
+On first use CTD OBS hashes `libndi.so.6` there (without loading it). If it's NDI 6.4.0.2, CTD OBS copies it, with the
+SDK's `licenses/libndi_licenses.txt`, to `/config/ctd-obs/plugin_config/ctd-ndi/runtime/`, and from then on loads only
+that copy. The mount is only needed for that first set-up. Any other version: "isn't a version approved for CTD OBS",
+and NDI stays off.
+
+**2. Switching it on.**
+- `CTD_OBS_NDI=send` (or `off`) in the environment sets the mode at launch; choosing a mode later (Relay, CTD OBS Web, or Settings) takes over from it.
+- Or, over obs-websocket, the vendor `ctd-ndi`: `GetNdiStatus`, `SetNdiMode {mode, program?, vertical?}`,
+  `SetupNdi`, `SetNdiPaused {paused}` (every sender off at once, the setting kept) and `GetNdiFilters`. Per-source
+  senders are obs-websocket's own `CreateSourceFilter` / `RemoveSourceFilter` with `filterKind: "ctd_ndi_filter"`.
+- In Relay Max, Relay owns these (its web app's NDI controls), like streaming and recording.
+- `CTD_OBS_ARGS=--ctd-no-ndi` starts with NDI off whatever the setting says.
+
+**3. The network.** Receivers have to find the senders and connect to them, which Docker's bridge network prevents:
+the container advertises its internal address. Use the host's network (`--network host`, or `network_mode: host` in
+compose). Then:
+- **mDNS** (NDI's default, same subnet): the library talks to an Avahi daemon over D-Bus. Use the host's: install
+  `avahi-daemon` on the host and add `-v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro`.
+- **NDI Discovery Server** (venues, other subnets, no mDNS): run `ndi-discovery-server` from the SDK's `bin/` on a
+  machine everyone can reach, and give CTD OBS an NDI config with its address. Put
+  `{"ndi": {"networks": {"discovery": "192.0.2.10:5959"}}}` in `ndi-config.v1.json` in a folder you mount, and set
+  `NDI_CONFIG_DIR` to that folder.
+
+With `--network host`, the web server's port is on the host's interfaces directly (`-p` is ignored): keep
+`CTD_OBS_WEB_PORT` behind a firewall, or use `CTD_OBS_DOMAIN` for HTTPS.
+
 ## Supervised mode (Relay Max)
 
 In Relay Max, Relay Pro runs CTD OBS as a child process: `/opt/ctd-obs/bin/ctd-obs-server` (no arguments;
@@ -123,6 +168,8 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
     to stop the recording.
   - `sending.recording` says whether one is.
+  - `sending.ndi` says whether NDI sends a picture (`sending.ndiVertical`: the vertical). OBS can't change the picture
+    size or frame rate then either; the 409's words say to pause NDI or turn it off.
   - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
   - The vertical canvas has its own size and shares that encoder.
   - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,

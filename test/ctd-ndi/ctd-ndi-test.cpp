@@ -657,12 +657,68 @@ static void TestWatchdog()
 	      "[ctd-watchdog] footprint 700 MB (+0 MB/min over 3 min), NDI off");
 }
 
+static void TestLinux()
+{
+	const std::string lin = "802ed10b68ef73068e197009c31f9a5bfc5f54d8f9046fbc1c3d101a68e405e4";
+
+	const auto &list = AllowList();
+	const AllowEntry *e = FindAllowed(list, Platform::Linux, lin);
+	CHECK(e != nullptr);
+	CHECK(e && std::strcmp(e->version, "6.4.0.2") == 0);
+	CHECK(FindAllowed(list, Platform::MacOS, lin) == nullptr);
+	CHECK(FindAllowed(list, Platform::Linux,
+			  "b10315f9435c59a5db76dd44d27ea809432468151aea458359129f279ca6f09c") == nullptr);
+
+	CHECK(std::string(LibraryFileName(Platform::Linux)) == "libndi.so.6");
+
+	const std::vector<std::string> expectedSys = {"/usr/local/lib/libndi.so.6",
+						      "/usr/lib/x86_64-linux-gnu/libndi.so.6",
+						      "/usr/lib/libndi.so.6"};
+	const auto sysCandidates = RuntimeLibraryCandidates(Platform::Linux, "", "");
+	CHECK(sysCandidates == expectedSys);
+
+	const std::string sdkDir = "/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu";
+	const auto sdkCandidates = RuntimeLibraryCandidates(Platform::Linux, "", sdkDir);
+	CHECK(sdkCandidates.size() == 4);
+	CHECK(!sdkCandidates.empty() && sdkCandidates[0] == sdkDir + "/libndi.so.6");
+
+	CHECK(SdkLicensePath("/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", Platform::Linux) ==
+	      "/home/u/NDI SDK for Linux/licenses/libndi_licenses.txt");
+	CHECK(SdkLicensePath("/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", Platform::MacOS) == "");
+
+	for (const std::string path :
+	     {"/usr/local/lib/libndi.so.6", "/usr/lib/x86_64-linux-gnu/libndi.so.6", "/opt/ndi/libndi.so.6",
+	      "/lib/libndi.so.6", "/home/u/../../usr/lib/libndi.so.6", "libndi.so.6"}) {
+		CHECK(PathIsForbidden(path, Platform::Linux, {}));
+	}
+	CHECK(!PathIsForbidden("/home/u/.config/ctd-obs/plugin_config/ctd-ndi/runtime/6.4.0.2/libndi.so.6",
+			       Platform::Linux, {}));
+
+	const std::string root = "/home/u/.config/ctd-obs/plugin_config/ctd-ndi/runtime";
+	CHECK(PrivateLibraryPath(root, "6.4.0.2", Platform::Linux) == root + "/6.4.0.2/libndi.so.6");
+	CHECK(LoadPathAllowed(root + "/6.4.0.2/libndi.so.6", {root}, Platform::Linux, {}));
+	CHECK(!LoadPathAllowed(root + "/6.4.0.2/libndi.dylib", {root}, Platform::Linux, {})); /* wrong name */
+	CHECK(!LoadPathAllowed("/usr/lib/libndi.so.6", {root}, Platform::Linux, {}));
+	CHECK(!LoadPathAllowed(root + "/6.4.0.2/libndi.so.6", {root}, Platform::Other, {}));
+
+	LoaderInputs in;
+	in.platform = Platform::Linux;
+	in.runtimeRoot = root;
+	in.presentVersions = {"6.4.0.2", "9.9.9.9", ".."};
+	const auto loadPaths = LoadCandidates(in, list);
+	CHECK(loadPaths.size() == 1);
+	CHECK(!loadPaths.empty() && loadPaths[0] == root + "/6.4.0.2/libndi.so.6");
+
+	CHECK(SystemNdiPiecePaths(Platform::Linux, "").empty());
+}
+
 int main()
 {
 	TestMode();
 	TestAllowList();
 	TestPathPolicy();
 	TestLoaderPaths();
+	TestLinux();
 	TestSha256();
 	TestBoundedQueue();
 	TestSenderSlots();
