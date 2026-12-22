@@ -1,6 +1,7 @@
-/* ctd-failover-tests: the auto-failover rules (src/obs/failover-core.c). No libobs. A tiny fake show (scenes, the
- * sources visible in them, each source's health) is stepped through time; every test reads like a night at the
- * club. Run with ctest (test/failover/CMakeLists.txt). */
+/* ctd-failover-tests: the auto-failover rules (src/obs/failover-core.c). No libobs. A tiny fake show (the scenes of
+ * the main and the vertical canvas, the sources visible in them, each source's health, the links from main scenes to
+ * vertical ones) is stepped through time; every test reads like a night at the club. Run with ctest
+ * (test/failover/CMakeLists.txt). */
 #include "failover-core.h"
 
 #include <stdio.h>
@@ -129,6 +130,29 @@ static void test_saved_picture(void)
 #define SOURCES 4
 static const char *const NAMES[SOURCES] = {"Club cam", "DJ cam", "Crowd cam", "Roof cam"};
 
+/* Main canvas scenes: "Club" shows Club cam; "DJ" shows DJ cam; "Wide" shows Crowd cam and Roof cam; "BRB" and "Logo"
+ * show no feed at all. */
+static const char *const CLUB_SOURCES[] = {"Club cam"};
+static const char *const DJ_SOURCES[] = {"DJ cam"};
+static const char *const WIDE_SOURCES[] = {"Crowd cam", "Roof cam"};
+static const struct fo_scene SCENES[] = {
+	{"Club", CLUB_SOURCES, 1, NULL}, {"DJ", DJ_SOURCES, 1, NULL}, {"Wide", WIDE_SOURCES, 2, NULL},
+	{"BRB", NULL, 0, NULL},          {"Logo", NULL, 0, NULL},
+};
+#define SCENE_COUNT (sizeof(SCENES) / sizeof(SCENES[0]))
+
+/* Vertical canvas scenes. "V Club" shows Club cam, "V DJ" shows DJ cam, "V Logo" shows no feed. Two carry a name the
+ * main canvas has too, and are not the same scene: the vertical "Club" shows Roof cam (main's shows Club cam), and
+ * the vertical "BRB" shows Crowd cam (main's shows no feed). */
+static const char *const V_NAMESAKE_CLUB_SOURCES[] = {"Roof cam"};
+static const char *const V_NAMESAKE_BRB_SOURCES[] = {"Crowd cam"};
+static const struct fo_scene V_SCENES[] = {
+	{"V Club", CLUB_SOURCES, 1, NULL},        {"V DJ", DJ_SOURCES, 1, NULL},
+	{"Club", V_NAMESAKE_CLUB_SOURCES, 1, NULL}, {"BRB", V_NAMESAKE_BRB_SOURCES, 1, NULL},
+	{"V Logo", NULL, 0, NULL},
+};
+#define V_SCENE_COUNT (sizeof(V_SCENES) / sizeof(V_SCENES[0]))
+
 struct show {
 	struct fo_config config;
 	struct fo_state state;
@@ -136,32 +160,46 @@ struct show {
 	long frozen[SOURCES];
 	const uint8_t *grid[SOURCES];
 	bool gone[SOURCES]; /* not sampled at all (removed, or disconnected on purpose) */
-	char program[FO_NAME_MAX];
+	char program[FO_NAME_MAX]; /* the main canvas */
 	uint64_t now;
-	int switches;
+	int switches; /* the plugin's, on the main canvas */
 	struct fo_decision last;
+
+	/* the vertical canvas */
+	char vertical[FO_NAME_MAX];
+	bool vertical_off; /* switched off, missing or without scenes */
+	int vswitches;
+	struct fo_decision vlast;
+	/* linked scenes, as the vertical canvas does them: a main scene pulls its vertical scene along when main's
+	 * transition starts, and again when it ends */
+	const char *link[SCENE_COUNT];
+	uint64_t transition_ms;  /* how long main's transitions take */
+	uint64_t transition_end; /* 0 when none runs */
+	int pulls;               /* times a link really moved the vertical canvas */
 };
 
 static struct show show;
-
-/* Scenes: "Club" shows Club cam; "DJ" shows DJ cam; "Wide" shows Crowd cam and Roof cam; "BRB" and "Logo" show no
- * feed at all. */
-static const char *const CLUB_SOURCES[] = {"Club cam"};
-static const char *const DJ_SOURCES[] = {"DJ cam"};
-static const char *const WIDE_SOURCES[] = {"Crowd cam", "Roof cam"};
-static const struct fo_scene SCENES[] = {
-	{"Club", CLUB_SOURCES, 1}, {"DJ", DJ_SOURCES, 1}, {"Wide", WIDE_SOURCES, 2},
-	{"BRB", NULL, 0},          {"Logo", NULL, 0},
-};
-#define SCENE_COUNT (sizeof(SCENES) / sizeof(SCENES[0]))
+static int vertical_switches_ever; /* over every show: the tests written for main alone must leave it at 0 */
 
 static void fallback(const char *a, const char *b, const char *c)
 {
 	const char *list[] = {a, b, c};
-	show.config.scene_count = 0;
+	struct fo_canvas_config *main_canvas = &show.config.canvas[FO_MAIN];
+	main_canvas->scene_count = 0;
 	for (int i = 0; i < 3; i++) {
 		if (list[i])
-			snprintf(show.config.scenes[show.config.scene_count++], FO_NAME_MAX, "%s", list[i]);
+			snprintf(main_canvas->scenes[main_canvas->scene_count++], FO_NAME_MAX, "%s", list[i]);
+	}
+}
+
+static void vfallback(const char *a, const char *b, const char *c)
+{
+	const char *list[] = {a, b, c};
+	struct fo_canvas_config *vertical = &show.config.canvas[FO_VERTICAL];
+	vertical->scene_count = 0;
+	for (int i = 0; i < 3; i++) {
+		if (list[i])
+			snprintf(vertical->scenes[vertical->scene_count++], FO_NAME_MAX, "%s", list[i]);
 	}
 }
 
@@ -176,29 +214,91 @@ static struct fo_rule *rule(const char *source)
 	return r;
 }
 
+/* a feed's own scene ("Go to") on one canvas */
+static void target(const char *source, enum fo_canvas canvas, const char *scene)
+{
+	snprintf(rule(source)->target[canvas], FO_NAME_MAX, "%s", scene);
+}
+
+/* A show with failover on for the main canvas only, as it was before the vertical canvas had any: the vertical canvas
+ * is there, on "V Club" (which shows Club cam, like main's "Club"), and nothing may ever switch it. */
 static void start(const char *program)
 {
 	memset(&show, 0, sizeof(show));
 	fo_config_defaults(&show.config);
-	show.config.enabled = true;
+	show.config.canvas[FO_MAIN].enabled = true;
 	fo_state_init(&show.state);
 	for (int i = 0; i < SOURCES; i++)
 		show.signal[i] = true;
 	snprintf(show.program, sizeof(show.program), "%s", program);
+	snprintf(show.vertical, sizeof(show.vertical), "%s", "V Club");
 	show.now = 100000;
 	fallback("BRB", NULL, NULL);
 }
 
-/* the operator cuts to a scene */
+/* The same show with the vertical canvas's failover on too, its fallback list "V Logo". */
+static void start_both(const char *program, const char *vertical)
+{
+	start(program);
+	show.config.canvas[FO_VERTICAL].enabled = true;
+	snprintf(show.vertical, sizeof(show.vertical), "%s", vertical);
+	vfallback("V Logo", NULL, NULL);
+}
+
+/* link a main scene to a vertical scene (NULL: no link) */
+static void link_scene(const char *scene, const char *vertical)
+{
+	for (size_t i = 0; i < SCENE_COUNT; i++) {
+		if (strcmp(SCENES[i].name, scene) == 0)
+			show.link[i] = vertical;
+	}
+}
+
+/* the vertical canvas follows main's scene if that scene has a link to one of its scenes */
+static void pull(void)
+{
+	for (size_t i = 0; i < SCENE_COUNT; i++) {
+		if (strcmp(SCENES[i].name, show.program) != 0 || !show.link[i])
+			continue;
+		for (size_t k = 0; k < V_SCENE_COUNT; k++) {
+			if (strcmp(V_SCENES[k].name, show.link[i]) == 0 && strcmp(show.vertical, show.link[i]) != 0) {
+				snprintf(show.vertical, sizeof(show.vertical), "%s", show.link[i]);
+				show.pulls++;
+			}
+		}
+	}
+}
+
+/* main's program scene changed (anyone's doing): its transition starts, and the link is followed */
+static void main_changed(void)
+{
+	show.transition_end = show.transition_ms ? show.now + show.transition_ms : 0;
+	pull();
+}
+
+/* the operator cuts main to a scene */
 static void cut(const char *scene)
 {
 	snprintf(show.program, sizeof(show.program), "%s", scene);
+	main_changed();
 }
 
-/* one tick of the plugin, ms later; the switch it asks for happens at once */
-static enum fo_action tick(uint64_t ms)
+/* the operator cuts the vertical canvas to a scene */
+static void vcut(const char *scene)
 {
-	show.now += ms;
+	snprintf(show.vertical, sizeof(show.vertical), "%s", scene);
+}
+
+static struct fo_scene main_scenes[SCENE_COUNT];
+
+/* what the plugin reads this tick, and what it decides; nothing is switched yet */
+static void look(struct fo_world world[FO_CANVASES], struct fo_decision d[FO_CANVASES])
+{
+	/* main's transition ended since the last look: the vertical canvas follows the link once more */
+	if (show.transition_end && show.now >= show.transition_end) {
+		show.transition_end = 0;
+		pull();
+	}
 	struct fo_sample samples[SOURCES];
 	size_t count = 0;
 	for (int i = 0; i < SOURCES; i++) {
@@ -211,26 +311,68 @@ static enum fo_action tick(uint64_t ms)
 		count++;
 	}
 	fo_observe(&show.state, &show.config, samples, count, show.now);
-	const struct fo_world world = {show.program, SCENES, SCENE_COUNT};
-	struct fo_decision d;
-	fo_decide(&show.state, &show.config, &world, show.now, &d);
-	if (d.action != FO_NONE) {
-		CHECK_STR(d.from, show.program);
-		fo_committed(&show.state, &d, show.now);
-		snprintf(show.program, sizeof(show.program), "%s", d.to);
-		show.switches++;
-		show.last = d;
+	for (size_t i = 0; i < SCENE_COUNT; i++) {
+		main_scenes[i] = SCENES[i];
+		main_scenes[i].linked = show.link[i];
 	}
-	return d.action;
+	memset(world, 0, sizeof(world[0]) * FO_CANVASES);
+	world[FO_MAIN].program = show.program;
+	world[FO_MAIN].scenes = main_scenes;
+	world[FO_MAIN].scene_count = SCENE_COUNT;
+	world[FO_MAIN].transitioning = show.transition_end != 0;
+	world[FO_VERTICAL].program = show.vertical;
+	world[FO_VERTICAL].scenes = V_SCENES;
+	world[FO_VERTICAL].scene_count = V_SCENE_COUNT;
+	world[FO_VERTICAL].off = show.vertical_off;
+	fo_decide(&show.state, &show.config, world, show.now, d);
 }
 
-/* ticks every 500 ms for a while; returns how many switches happened */
+/* one tick of the plugin, ms later; the switches it asks for happen at once, main's first (as OBS's UI thread runs
+ * them), and then the link is followed. Returns what it did on the main canvas. */
+static enum fo_action tick(uint64_t ms)
+{
+	show.now += ms;
+	struct fo_world world[FO_CANVASES];
+	struct fo_decision d[FO_CANVASES];
+	look(world, d);
+	CHECK(d[FO_MAIN].canvas == FO_MAIN);
+	CHECK(d[FO_VERTICAL].canvas == FO_VERTICAL);
+	if (d[FO_MAIN].action != FO_NONE) {
+		CHECK_STR(d[FO_MAIN].from, show.program);
+		fo_committed(&show.state, &d[FO_MAIN], show.now);
+		snprintf(show.program, sizeof(show.program), "%s", d[FO_MAIN].to);
+		show.switches++;
+		show.last = d[FO_MAIN];
+	}
+	if (d[FO_VERTICAL].action != FO_NONE) {
+		CHECK(!show.vertical_off);
+		CHECK_STR(d[FO_VERTICAL].from, show.vertical);
+		fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+		snprintf(show.vertical, sizeof(show.vertical), "%s", d[FO_VERTICAL].to);
+		show.vswitches++;
+		vertical_switches_ever++;
+		show.vlast = d[FO_VERTICAL];
+	}
+	if (d[FO_MAIN].action != FO_NONE)
+		main_changed();
+	return d[FO_MAIN].action;
+}
+
+/* ticks every 500 ms for a while; returns how many switches happened on the main canvas */
 static int run(uint64_t ms)
 {
 	const int before = show.switches;
 	for (uint64_t t = 0; t < ms; t += 500)
 		tick(500);
 	return show.switches - before;
+}
+
+/* the same, counting the vertical canvas's switches */
+static int vrun(uint64_t ms)
+{
+	const int before = show.vswitches;
+	run(ms);
+	return show.vswitches - before;
 }
 
 static void test_dead_feed_on_program(void)
@@ -310,7 +452,7 @@ static void test_a_sources_own_scene(void)
 {
 	start("Club");
 	fallback("BRB", NULL, NULL);
-	snprintf(rule("Club cam")->target, FO_NAME_MAX, "%s", "DJ");
+	target("Club cam", FO_MAIN, "DJ");
 	show.signal[0] = false;
 	CHECK(run(2500) == 1);
 	CHECK_STR(show.program, "DJ");
@@ -319,7 +461,7 @@ static void test_a_sources_own_scene(void)
 
 	/* its own scene is unfit: the list instead */
 	start("Club");
-	snprintf(rule("Club cam")->target, FO_NAME_MAX, "%s", "DJ");
+	target("Club cam", FO_MAIN, "DJ");
 	show.signal[0] = false;
 	show.signal[1] = false;
 	CHECK(run(2500) == 1);
@@ -348,7 +490,7 @@ static void test_colour_bars_and_saved_pictures(void)
 	struct fo_rule *r = rule("Club cam");
 	r->has_reference = true;
 	memcpy(r->reference, slate, sizeof(slate));
-	snprintf(r->target, FO_NAME_MAX, "%s", "Logo");
+	snprintf(r->target[FO_MAIN], FO_NAME_MAX, "%s", "Logo");
 	show.grid[0] = live;
 	CHECK(run(5000) == 0);
 	show.grid[0] = slate;
@@ -502,36 +644,37 @@ static void test_switch_still_on_its_way(void)
 	show.now += 500;
 	struct fo_sample s = {"Club cam", false, 0, NULL};
 	fo_observe(&show.state, &show.config, &s, 1, show.now);
-	struct fo_world world = {"Club", SCENES, SCENE_COUNT};
-	struct fo_decision d;
-	fo_decide(&show.state, &show.config, &world, show.now, &d);
-	CHECK(d.action == FO_SWITCH);
-	fo_committed(&show.state, &d, show.now);
+	struct fo_world world[FO_CANVASES] = {{"Club", SCENES, SCENE_COUNT, false, false}, {"", NULL, 0, false, true}};
+	struct fo_decision d[FO_CANVASES];
+	const struct fo_canvas_state *main_state = &show.state.canvas[FO_MAIN];
+	fo_decide(&show.state, &show.config, world, show.now, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
 	for (int i = 0; i < 3; i++) { /* still "Club" on program */
 		show.now += 500;
 		fo_observe(&show.state, &show.config, &s, 1, show.now);
-		fo_decide(&show.state, &show.config, &world, show.now, &d);
-		CHECK(d.action == FO_NONE);
+		fo_decide(&show.state, &show.config, world, show.now, d);
+		CHECK(d[FO_MAIN].action == FO_NONE);
 	}
-	CHECK(show.state.overridden[0] == '\0');
-	CHECK(show.state.active);
-	world.program = "BRB";
+	CHECK(main_state->overridden[0] == '\0');
+	CHECK(main_state->active);
+	world[FO_MAIN].program = "BRB";
 	show.now += 500;
 	fo_observe(&show.state, &show.config, &s, 1, show.now);
-	fo_decide(&show.state, &show.config, &world, show.now, &d);
-	CHECK(d.action == FO_NONE);
-	CHECK(show.state.active);
+	fo_decide(&show.state, &show.config, world, show.now, d);
+	CHECK(d[FO_MAIN].action == FO_NONE);
+	CHECK(main_state->active);
 }
 
 static void test_off_quiet_and_limits(void)
 {
 	/* off is off */
 	start("Club");
-	show.config.enabled = false;
+	show.config.canvas[FO_MAIN].enabled = false;
 	show.signal[0] = false;
 	CHECK(run(20000) == 0);
 	/* switched on with the feed already long dead: it goes at once */
-	show.config.enabled = true;
+	show.config.canvas[FO_MAIN].enabled = true;
 	CHECK(tick(500) == FO_SWITCH);
 
 	/* start-up: sources need a moment to connect */
@@ -572,23 +715,24 @@ static void test_config(void)
 {
 	struct fo_config c;
 	fo_config_defaults(&c);
-	CHECK(!c.enabled);
+	CHECK(!c.canvas[FO_MAIN].enabled);
 	CHECK(c.delay_ms == 2000);
 	CHECK(c.watch_all);
 	CHECK(!c.return_when_back);
 	struct fo_rule r;
 	CHECK(fo_rule_for(&c, "Any cam", &r));
-	CHECK(r.on_signal_lost && r.on_bars && !r.on_frozen && !r.has_reference && !*r.target);
+	CHECK(r.on_signal_lost && r.on_bars && !r.on_frozen && !r.has_reference && !*r.target[FO_MAIN]);
 
 	c.delay_ms = -5;
 	c.frozen_ms = 5;
 	c.tolerance = 900;
 	c.return_after_ms = -1;
-	c.scene_count = 4;
-	snprintf(c.scenes[0], FO_NAME_MAX, "BRB");
-	snprintf(c.scenes[1], FO_NAME_MAX, "%s", "");
-	snprintf(c.scenes[2], FO_NAME_MAX, "BRB");
-	snprintf(c.scenes[3], FO_NAME_MAX, "Logo");
+	struct fo_canvas_config *list = &c.canvas[FO_MAIN];
+	list->scene_count = 4;
+	snprintf(list->scenes[0], FO_NAME_MAX, "BRB");
+	snprintf(list->scenes[1], FO_NAME_MAX, "%s", "");
+	snprintf(list->scenes[2], FO_NAME_MAX, "BRB");
+	snprintf(list->scenes[3], FO_NAME_MAX, "Logo");
 	c.rule_count = 3;
 	fo_rule_defaults(&c.rules[0], "Club cam");
 	fo_rule_defaults(&c.rules[1], "");
@@ -599,15 +743,15 @@ static void test_config(void)
 	CHECK(c.frozen_ms == 1000);
 	CHECK(c.tolerance == 64);
 	CHECK(c.return_after_ms == 0);
-	CHECK(c.scene_count == 2);
-	CHECK_STR(c.scenes[0], "BRB");
-	CHECK_STR(c.scenes[1], "Logo");
+	CHECK(list->scene_count == 2);
+	CHECK_STR(list->scenes[0], "BRB");
+	CHECK_STR(list->scenes[1], "Logo");
 	CHECK(c.rule_count == 1);
 	CHECK(c.rules[0].watch); /* the first rule for a source wins */
-	c.scene_count = 1000;
+	list->scene_count = 1000;
 	c.rule_count = 1000;
 	fo_config_sanitize(&c);
-	CHECK(c.scene_count <= FO_MAX_SCENES);
+	CHECK(list->scene_count <= FO_MAX_SCENES);
 	CHECK(c.rule_count <= FO_MAX_RULES);
 
 	/* more sources than the table holds: the extra ones are simply not tracked */
@@ -629,7 +773,797 @@ static void test_config(void)
 	CHECK(fo_source_is_down(&st, &c, "cam 0", 3000));
 }
 
+/* --------------------------------------------------- the vertical canvas -- */
+
+static void test_vertical_off_by_default(void)
+{
+	/* a new setup: off for both canvases, and then no feed is read at all (the caller asks fo_config_enabled) */
+	struct fo_config c;
+	fo_config_defaults(&c);
+	CHECK(!c.canvas[FO_MAIN].enabled);
+	CHECK(!c.canvas[FO_VERTICAL].enabled);
+	CHECK(!fo_config_enabled(&c));
+	c.canvas[FO_VERTICAL].enabled = true;
+	CHECK(fo_config_enabled(&c));
+	c.canvas[FO_VERTICAL].enabled = false;
+	c.canvas[FO_MAIN].enabled = true;
+	CHECK(fo_config_enabled(&c));
+	CHECK_STR(fo_canvas_name(FO_MAIN), "landscape");
+	CHECK_STR(fo_canvas_name(FO_VERTICAL), "vertical");
+
+	/* failover on for main only, as every setup from before this was: the vertical canvas shows the same dead
+	 * feed and has a fallback list, and still nothing switches it */
+	start("Club");
+	vfallback("V Logo", NULL, NULL);
+	show.signal[0] = false;
+	CHECK(run(2500) == 1);
+	CHECK_STR(show.program, "BRB");
+	CHECK(run(60000) == 0);
+	CHECK(show.vswitches == 0);
+	CHECK_STR(show.vertical, "V Club");
+	/* turned on with the feed already long dead: it goes at once (the feeds' timers are shared, not started over) */
+	show.config.canvas[FO_VERTICAL].enabled = true;
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 1);
+}
+
+static void test_each_canvas_on_its_own(void)
+{
+	/* a feed that only the vertical canvas shows: only the vertical canvas moves, after the same wait */
+	start_both("DJ", "V Club");
+	show.signal[0] = false; /* Club cam: in "V Club", not in main's "DJ" */
+	tick(500);
+	tick(1500);
+	CHECK(show.vswitches == 0);
+	tick(500);
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vlast.canvas == FO_VERTICAL);
+	CHECK(show.vlast.action == FO_SWITCH);
+	CHECK_STR(show.vlast.from, "V Club");
+	CHECK_STR(show.vlast.source, "Club cam");
+	CHECK(show.vlast.reason == FO_SIGNAL_LOST);
+	CHECK_STR(fo_decision_mode(&show.vlast), "list");
+	run(60000);
+	CHECK(show.switches == 0);
+	CHECK_STR(show.program, "DJ");
+	CHECK(show.vswitches == 1);
+
+	/* a feed that only main shows: only main moves */
+	start_both("Club", "V DJ");
+	show.signal[0] = false;
+	CHECK(run(2500) == 1);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.last.canvas == FO_MAIN);
+	CHECK(vrun(60000) == 0);
+	CHECK_STR(show.vertical, "V DJ");
+
+	/* a dead feed that neither canvas shows moves nothing */
+	start_both("DJ", "V DJ");
+	show.signal[0] = false;
+	run(30000);
+	CHECK(show.switches == 0 && show.vswitches == 0);
+	/* until the operator puts it on the vertical canvas: it is on program there, and already long dead */
+	vcut("V Club");
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 0);
+}
+
+static void test_both_canvases_at_once(void)
+{
+	/* one feed on both: both move in the same tick, each to its own backup */
+	start_both("Club", "V Club");
+	show.signal[0] = false;
+	tick(500);
+	tick(1500);
+	CHECK(show.switches == 0 && show.vswitches == 0);
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.last.canvas == FO_MAIN);
+	CHECK(show.vlast.canvas == FO_VERTICAL);
+	CHECK_STR(show.last.source, "Club cam");
+	CHECK_STR(show.vlast.source, "Club cam");
+	CHECK(show.last.linked[0] == '\0'); /* no linked scenes here */
+	run(60000);
+	CHECK(show.switches == 1 && show.vswitches == 1);
+
+	/* a feed's own scene ("Go to") is per canvas */
+	start_both("Club", "V Club");
+	target("Club cam", FO_MAIN, "DJ");
+	target("Club cam", FO_VERTICAL, "V DJ");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "DJ");
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(show.last.by_target && show.vlast.by_target);
+	CHECK_STR(fo_decision_mode(&show.vlast), "target");
+	/* set for one canvas only: the other uses its list */
+	start_both("Club", "V Club");
+	target("Club cam", FO_MAIN, "DJ");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "DJ");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.last.by_target && !show.vlast.by_target);
+	start_both("Club", "V Club");
+	target("Club cam", FO_VERTICAL, "V DJ");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(!show.last.by_target && show.vlast.by_target);
+
+	/* one canvas has nowhere fit to go: it stays, the other still moves */
+	start_both("Club", "V Club");
+	vfallback("V DJ", NULL, NULL);
+	show.signal[0] = false;
+	show.signal[1] = false; /* DJ cam: "V DJ" is no better */
+	run(20000);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.vswitches == 0);
+	CHECK_STR(show.vertical, "V Club");
+	show.signal[1] = true;
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V DJ");
+}
+
+static void test_same_scene_name_on_both_canvases(void)
+{
+	/* "BRB" is a scene of each canvas, and not the same one: main's shows no feed, the vertical one shows Crowd
+	 * cam. With Crowd cam down main can go to its "BRB"; the vertical canvas can't go to its own. */
+	start_both("Club", "V Club");
+	vfallback("BRB", "V Logo", NULL);
+	show.signal[0] = false;
+	show.signal[2] = false; /* Crowd cam */
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+
+	/* Crowd cam healthy: the vertical canvas goes to its "BRB". Both canvases now show a scene of that name; a
+	 * feed dying in the vertical one moves only the vertical canvas. */
+	start_both("Club", "V Club");
+	vfallback("BRB", "V Logo", NULL);
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "BRB");
+	show.signal[2] = false;
+	run(6000);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.switches == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 2);
+
+	/* main on its "Club" (Club cam), the vertical canvas on its own "Club" (Roof cam): each is judged by what its
+	 * own scene shows */
+	start_both("Club", "Club");
+	show.signal[3] = false; /* Roof cam */
+	run(2500);
+	CHECK(show.switches == 0);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V Logo");
+	start_both("Club", "Club");
+	show.signal[0] = false; /* Club cam */
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.vswitches == 0);
+	CHECK_STR(show.vertical, "Club");
+
+	/* a list or a "Go to" that names a scene only the other canvas has finds nothing */
+	start_both("Club", "V Club");
+	fallback("V Logo", NULL, NULL); /* a vertical scene */
+	vfallback("Logo", NULL, NULL);  /* a main scene */
+	target("Club cam", FO_MAIN, "V DJ");
+	target("Club cam", FO_VERTICAL, "DJ");
+	show.signal[0] = false;
+	run(20000);
+	CHECK(show.switches == 0 && show.vswitches == 0);
+}
+
+static void test_the_operator_wins_per_canvas(void)
+{
+	/* both failed over; the operator cuts the vertical canvas back to its dead scene. The plugin leaves the
+	 * vertical canvas alone, and main stays where the plugin put it. */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	run(4000);
+	vcut("V Club");
+	run(60000);
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.switches == 1);
+	/* the feed recovers: main goes back (nobody overrode it); the vertical canvas is watched again */
+	show.signal[0] = true;
+	CHECK(run(6000) == 1);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(fo_decision_mode(&show.last), "return");
+	CHECK(show.vswitches == 1);
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 2);
+
+	/* the other way round: main is cut back and left alone, the vertical canvas still goes back by itself */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	run(4000);
+	cut("Club");
+	run(30000);
+	CHECK_STR(show.program, "Club");
+	CHECK(show.switches == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	show.signal[0] = true;
+	run(6000);
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(show.vswitches == 2);
+	CHECK_STR(fo_decision_mode(&show.vlast), "return");
+	CHECK(show.switches == 1);
+
+	/* the operator moves one canvas on after a failover: nothing is returned there, the other still goes back */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	run(4000);
+	vcut("V DJ");
+	show.signal[0] = true;
+	run(60000);
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.program, "Club");
+	CHECK(show.switches == 2);
+}
+
+static void test_going_back_per_canvas(void)
+{
+	/* only the vertical canvas failed over: only it goes back */
+	start_both("DJ", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.vertical, "V Logo");
+	show.signal[0] = true;
+	CHECK(vrun(5000) == 0); /* seen healthy for 4.5 s: not 5 s yet */
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(show.vlast.action == FO_RETURN);
+	CHECK(show.vlast.canvas == FO_VERTICAL);
+	CHECK_STR(show.vlast.from, "V Logo");
+	CHECK_STR(show.vlast.source, "Club cam");
+	run(30000);
+	CHECK(show.vswitches == 2);
+	CHECK(show.switches == 0);
+
+	/* both failed over for the same feed: both go back in the same tick */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	show.signal[0] = true;
+	run(5000);
+	CHECK(show.switches == 1 && show.vswitches == 1);
+	CHECK(tick(500) == FO_RETURN);
+	CHECK(show.vswitches == 2);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V Club");
+
+	/* both away for Crowd cam. It recovers, but the scene main came from ("Wide") shows Roof cam too, now dead:
+	 * the vertical canvas goes back to its scene, main waits for its own to be whole. */
+	start_both("Wide", "BRB");
+	show.config.return_when_back = true;
+	show.signal[2] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	show.signal[3] = false;
+	show.signal[2] = true;
+	run(6000);
+	CHECK_STR(show.vertical, "BRB");
+	CHECK(show.vswitches == 2);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.switches == 1);
+	show.signal[3] = true;
+	CHECK(tick(500) == FO_RETURN);
+	CHECK_STR(show.program, "Wide");
+	CHECK(show.vswitches == 2);
+}
+
+static void test_waits_per_canvas(void)
+{
+	/* the 3 s between switches count per canvas: the vertical canvas switching doesn't hold main back */
+	start_both("DJ", "V Club");
+	show.config.delay_ms = 0;
+	vfallback("V DJ", "V Logo", NULL);
+	show.signal[0] = false; /* on the vertical canvas only */
+	CHECK(tick(500) == FO_NONE);
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.vertical, "V DJ");
+	show.signal[1] = false; /* DJ cam: on both now */
+	CHECK(tick(500) == FO_SWITCH); /* main, half a second after the vertical canvas's switch */
+	CHECK(show.vswitches == 1);    /* the vertical canvas itself waits out its 3 s */
+	tick(2000);
+	CHECK(show.vswitches == 1);
+	tick(500);
+	CHECK(show.vswitches == 2);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 1);
+
+	/* the quiet time after start-up holds for both */
+	start_both("Club", "V Club");
+	show.signal[0] = false;
+	fo_state_quiet(&show.state, show.now, 15000);
+	run(14500);
+	CHECK(show.switches == 0 && show.vswitches == 0);
+	run(1000);
+	CHECK(show.switches == 1 && show.vswitches == 1);
+
+	/* main's failover off, the vertical canvas's on */
+	start_both("Club", "V Club");
+	show.config.canvas[FO_MAIN].enabled = false;
+	show.signal[0] = false;
+	run(20000);
+	CHECK(show.switches == 0);
+	CHECK_STR(show.program, "Club");
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.vertical, "V Logo");
+}
+
+static void test_vertical_switched_off(void)
+{
+	/* switched off, missing or without scenes: nothing is decided for it, whatever it shows */
+	start_both("DJ", "V Club");
+	show.vertical_off = true;
+	show.signal[0] = false;
+	run(30000);
+	CHECK(show.vswitches == 0);
+	/* switched on with the feed long dead: it goes at once */
+	show.vertical_off = false;
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+
+	/* switched off in the middle of a failover: that failover is over. Back on, nothing is "returned". */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.state.canvas[FO_VERTICAL].active);
+	show.vertical_off = true;
+	run(2000);
+	CHECK(!show.state.canvas[FO_VERTICAL].active);
+	show.signal[0] = true;
+	run(3000);
+	show.vertical_off = false;
+	run(30000);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 1);
+	/* main was never off: it went back */
+	CHECK_STR(show.program, "Club");
+	CHECK(show.switches == 2);
+
+	/* the operator's stand-down is forgotten the same way */
+	start_both("DJ", "V Club");
+	show.signal[0] = false;
+	run(2500);
+	run(4000);
+	vcut("V Club");
+	run(5000);
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.state.canvas[FO_VERTICAL].overridden, "V Club");
+	show.vertical_off = true;
+	run(1000);
+	show.vertical_off = false;
+	CHECK(vrun(1000) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+
+	/* while it is off, main's linked scenes are no reason to wait for anything */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.vertical_off = true;
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.last.linked[0] == '\0');
+	CHECK(show.state.link_until_ms == 0);
+}
+
+/* ---------------------------------------------------------- linked scenes -- */
+
+static void test_linked_scenes_agree(void)
+{
+	/* The usual setup: every main scene pulls its vertical twin along, and the vertical canvas's backup is the
+	 * twin of main's. Both switch in the same tick; the link has nothing left to do, and nothing fights. */
+	start_both("Club", "V Club");
+	link_scene("Club", "V Club");
+	link_scene("BRB", "V Logo");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	tick(500);
+	tick(1500);
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 1 && show.vswitches == 1 && show.pulls == 0);
+	CHECK_STR(show.last.linked, "V Logo");
+	run(30000);
+	CHECK(show.switches == 1 && show.vswitches == 1);
+	/* and both go back together */
+	show.signal[0] = true;
+	run(6000);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(show.switches == 2 && show.vswitches == 2 && show.pulls == 0);
+	CHECK(show.vlast.action == FO_RETURN);
+	run(30000);
+	CHECK(show.switches == 2 && show.vswitches == 2);
+}
+
+static void test_linked_scenes_win(void)
+{
+	/* The link names another scene than the vertical canvas's own backup: the link wins. The vertical canvas
+	 * makes no switch of its own on top of it (two switches would fight), and where it lands is not the
+	 * operator's doing. */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.last.linked, "V DJ");
+	CHECK_STR(show.vertical, "V DJ"); /* not its own "V Logo" */
+	CHECK(show.vswitches == 0 && show.pulls == 1);
+	run(30000);
+	CHECK(show.vswitches == 0);
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(!show.state.canvas[FO_VERTICAL].active);
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+
+	/* It is judged again where the link put it. That scene shows a dead feed too: once main has arrived (a
+	 * second for the link to be followed), it moves on by itself. */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.signal[0] = false;
+	show.signal[1] = false; /* DJ cam, in "V DJ" */
+	run(2500);
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(vrun(1000) == 0);
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK_STR(show.vlast.from, "V DJ");
+	CHECK_STR(show.vlast.source, "DJ cam");
+	run(30000);
+	CHECK(show.vswitches == 1 && show.switches == 1);
+
+	/* Main's backup is linked to the very scene the vertical canvas is on, the one with the dead feed. The link
+	 * has nothing to move, but a switch of the vertical canvas's own would be undone by it: it waits until main
+	 * has arrived, then goes. */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V Club");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.vswitches == 0);
+	CHECK(vrun(1000) == 0);
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.pulls == 0);
+	run(30000);
+	CHECK(show.vswitches == 1);
+
+	/* a link to a scene the vertical canvas doesn't have does nothing there, so nothing waits for it */
+	start_both("Club", "V Club");
+	link_scene("BRB", "No such scene");
+	show.signal[0] = false;
+	tick(500);
+	tick(1500);
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK(show.vswitches == 1);
+	CHECK(show.last.linked[0] == '\0');
+
+	/* the vertical canvas's failover off (as in every setup from before): the link moves it as it always did,
+	 * and the plugin has no part in it */
+	start("Club");
+	link_scene("BRB", "V DJ");
+	vfallback("V Logo", NULL, NULL);
+	show.signal[0] = false;
+	run(30000);
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(show.pulls == 1 && show.vswitches == 0);
+}
+
+static void test_linked_move_is_not_the_operator(void)
+{
+	/* The vertical canvas failed over alone, away from "V Club". Then main fails over to a scene whose link puts
+	 * "V Club" back on, its feed still dead. Had the operator cut back, the plugin would stand down; this is the
+	 * plugin's own switch, so the scene is judged again and left again. */
+	start_both("DJ", "V Club");
+	link_scene("BRB", "V Club");
+	show.signal[0] = false; /* Club cam: the vertical canvas only */
+	run(2500);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 1);
+	run(4000);
+	show.signal[1] = false; /* DJ cam: main goes to "BRB" */
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.pulls == 1);
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+	run(3000);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 2);
+	run(30000);
+	CHECK(show.vswitches == 2 && show.switches == 1 && show.pulls == 1);
+
+	/* the same with the vertical canvas's switch only just made (inside its 3 s), which mustn't be mistaken for
+	 * that switch still being on its way */
+	start_both("DJ", "V Club");
+	link_scene("BRB", "V Club");
+	show.config.delay_ms = 0;
+	show.signal[0] = false;
+	tick(500);
+	CHECK_STR(show.vertical, "V Logo");
+	show.signal[1] = false;
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK_STR(show.vertical, "V Club"); /* pulled back */
+	run(4000);
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.vswitches == 2);
+
+	/* The same pull, started by the operator: they cut main to "BRB" themselves. That is their doing, on both
+	 * canvases: the plugin stands down for "V Club", as for any cut back. */
+	start_both("DJ", "V Club");
+	link_scene("BRB", "V Club");
+	show.signal[0] = false;
+	run(2500);
+	run(4000);
+	cut("BRB");
+	run(30000);
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.state.canvas[FO_VERTICAL].overridden, "V Club");
+
+	/* the plugin's own main switch, and then the operator cuts main on: what the links do from there is theirs */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	link_scene("DJ", "V Club");
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(show.state.link_own);
+	cut("DJ"); /* pulls the dead "V Club" back on */
+	tick(500);
+	CHECK(!show.state.link_own);
+	run(30000);
+	CHECK_STR(show.program, "DJ");
+}
+
+static void test_linked_scenes_and_transitions(void)
+{
+	/* Main's transition takes two seconds, and the vertical canvas follows the link again when it ends. The
+	 * operator cuts main to a scene whose link shows a long-dead feed on the vertical canvas. The vertical canvas
+	 * waits for main's transition (and a second more) before it moves on; sooner, the link would put the dead
+	 * scene back and that would look like the operator cutting back. */
+	start_both("DJ", "V Logo");
+	link_scene("BRB", "V Club");
+	show.transition_ms = 2000;
+	show.signal[0] = false;
+	run(10000);
+	CHECK(show.vswitches == 0);
+	cut("BRB");
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(vrun(2000) == 0);
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	run(30000);
+	CHECK(show.vswitches == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+	CHECK(show.pulls == 1);
+
+	/* The plugin's own main switch with a transition longer than the 3 s between switches: the same wait, and
+	 * the link is still the plugin's doing when main's transition ends. */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.transition_ms = 5000;
+	show.signal[0] = false;
+	show.signal[1] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(vrun(5000) == 0);
+	CHECK(show.state.link_own);
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	run(30000);
+	CHECK(show.vswitches == 1 && show.pulls == 1);
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+
+	/* The operator cuts main to a scene with a link, and the plugin at once takes main on to one without (the
+	 * scene they chose shows a long-dead feed). Nothing pulls the vertical canvas any more: it doesn't wait. */
+	start_both("DJ", "V Logo");
+	link_scene("Club", "V DJ");
+	show.transition_ms = 5000;
+	show.signal[0] = false;
+	run(10000);
+	cut("Club");
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK(show.last.linked[0] == '\0');
+	CHECK(show.state.link_until_ms == 0);
+
+	/* a scene without a link: a slow main transition holds the vertical canvas up for nothing */
+	start_both("DJ", "V Logo");
+	show.transition_ms = 5000;
+	show.signal[0] = false;
+	run(10000);
+	cut("BRB");
+	vcut("V Club");
+	CHECK(vrun(500) == 1);
+}
+
+static void test_linked_switch_dropped(void)
+{
+	/* The main switch the plugin asked for is not made after all (the operator moved first). No link pulls then,
+	 * and the vertical canvas, which had left the move to the link, is free again at once. */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	struct fo_world world[FO_CANVASES];
+	struct fo_decision d[FO_CANVASES];
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH);
+	CHECK_STR(d[FO_MAIN].linked, "V DJ");
+	CHECK(d[FO_VERTICAL].action == FO_NONE); /* left to the link */
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	CHECK(show.state.link_until_ms != 0);
+	fo_dropped(&show.state, FO_MAIN);
+	CHECK(show.state.link_until_ms == 0);
+	CHECK(!show.state.canvas[FO_MAIN].active);
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+
+	/* a dropped vertical switch: nothing to go back to there; main's own failover is untouched */
+	start_both("Club", "V Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH && d[FO_VERTICAL].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+	snprintf(show.program, sizeof(show.program), "%s", d[FO_MAIN].to);
+	vcut("V DJ"); /* the operator got there first */
+	fo_dropped(&show.state, FO_VERTICAL);
+	CHECK(!show.state.canvas[FO_VERTICAL].active);
+	CHECK(show.state.canvas[FO_MAIN].active);
+	show.signal[0] = true;
+	run(30000);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V DJ");
+	CHECK(show.vswitches == 0);
+}
+
+static void test_linked_scenes_never_loop(void)
+{
+	/* links everywhere, both failovers and "go back" on, a feed that keeps dying and coming back: each outage is
+	 * one switch away and one back per canvas, never more */
+	start_both("Club", "V Club");
+	link_scene("Club", "V Club");
+	link_scene("DJ", "V DJ");
+	link_scene("BRB", "V Logo");
+	show.config.return_when_back = true;
+	for (int i = 0; i < 5; i++) {
+		show.signal[0] = false;
+		run(10000);
+		CHECK_STR(show.program, "BRB");
+		CHECK_STR(show.vertical, "V Logo");
+		show.signal[0] = true;
+		run(20000);
+		CHECK_STR(show.program, "Club");
+		CHECK_STR(show.vertical, "V Club");
+	}
+	CHECK(show.switches == 10 && show.vswitches == 10 && show.pulls == 0);
+
+	/* the same with links that disagree with the vertical canvas's own backup, and slow transitions: the links
+	 * move the vertical canvas there and back, and the plugin never switches it */
+	start_both("Club", "V Club");
+	link_scene("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.config.return_when_back = true;
+	show.transition_ms = 1500;
+	for (int i = 0; i < 5; i++) {
+		show.signal[0] = false;
+		run(10000);
+		CHECK_STR(show.program, "BRB");
+		CHECK_STR(show.vertical, "V DJ");
+		show.signal[0] = true;
+		run(20000);
+		CHECK_STR(show.program, "Club");
+		CHECK_STR(show.vertical, "V Club");
+	}
+	CHECK(show.switches == 10 && show.vswitches == 0 && show.pulls == 10);
+	CHECK(show.state.canvas[FO_VERTICAL].overridden[0] == '\0');
+
+	/* every linked scene shows a dead feed: the vertical canvas settles on its own backup and stays */
+	start_both("Club", "V Club");
+	link_scene("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.signal[0] = false;
+	show.signal[1] = false;
+	run(120000);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 1 && show.vswitches == 1 && show.pulls == 1);
+}
+
+static void test_config_per_canvas(void)
+{
+	struct fo_config c;
+	fo_config_defaults(&c);
+	struct fo_canvas_config *main_list = &c.canvas[FO_MAIN];
+	struct fo_canvas_config *vertical = &c.canvas[FO_VERTICAL];
+	CHECK(main_list->scene_count == 0 && vertical->scene_count == 0);
+	/* each canvas's list is put right on its own: the same name may be in both */
+	main_list->scene_count = 2;
+	snprintf(main_list->scenes[0], FO_NAME_MAX, "BRB");
+	snprintf(main_list->scenes[1], FO_NAME_MAX, "BRB");
+	vertical->scene_count = 4;
+	snprintf(vertical->scenes[0], FO_NAME_MAX, "V Logo");
+	snprintf(vertical->scenes[1], FO_NAME_MAX, "%s", "");
+	snprintf(vertical->scenes[2], FO_NAME_MAX, "BRB");
+	snprintf(vertical->scenes[3], FO_NAME_MAX, "V Logo");
+	c.rule_count = 1;
+	fo_rule_defaults(&c.rules[0], "Club cam");
+	memset(c.rules[0].target[FO_MAIN], 'm', FO_NAME_MAX); /* not terminated */
+	memset(c.rules[0].target[FO_VERTICAL], 'v', FO_NAME_MAX);
+	fo_config_sanitize(&c);
+	CHECK(main_list->scene_count == 1);
+	CHECK_STR(main_list->scenes[0], "BRB");
+	CHECK(vertical->scene_count == 2);
+	CHECK_STR(vertical->scenes[0], "V Logo");
+	CHECK_STR(vertical->scenes[1], "BRB");
+	CHECK(strlen(c.rules[0].target[FO_MAIN]) == FO_NAME_MAX - 1);
+	CHECK(strlen(c.rules[0].target[FO_VERTICAL]) == FO_NAME_MAX - 1);
+	vertical->scene_count = 1000;
+	fo_config_sanitize(&c);
+	CHECK(vertical->scene_count <= FO_MAX_SCENES);
+	CHECK(main_list->scene_count == 1);
+
+	/* a rule made by fo_rule_defaults goes to the fallback list on both canvases */
+	struct fo_rule r;
+	fo_rule_defaults(&r, "Any cam");
+	CHECK(!*r.target[FO_MAIN] && !*r.target[FO_VERTICAL]);
+
+	/* a decision that isn't for a canvas changes nothing */
+	struct fo_state st;
+	fo_state_init(&st);
+	struct fo_decision d;
+	memset(&d, 0, sizeof(d));
+	d.canvas = FO_CANVASES;
+	d.action = FO_SWITCH;
+	fo_committed(&st, &d, 1000);
+	fo_dropped(&st, FO_CANVASES);
+	CHECK(!st.canvas[FO_MAIN].active && !st.canvas[FO_VERTICAL].active);
+}
+
 int main(void)
+
 {
 	test_bars();
 	test_saved_picture();
@@ -646,6 +1580,24 @@ int main(void)
 	test_switch_still_on_its_way();
 	test_off_quiet_and_limits();
 	test_config();
+	/* everything above is the main canvas alone, as before the vertical canvas had a failover: nothing in it may
+	 * ever have switched the vertical canvas */
+	CHECK(vertical_switches_ever == 0);
+	test_vertical_off_by_default();
+	test_each_canvas_on_its_own();
+	test_both_canvases_at_once();
+	test_same_scene_name_on_both_canvases();
+	test_the_operator_wins_per_canvas();
+	test_going_back_per_canvas();
+	test_waits_per_canvas();
+	test_vertical_switched_off();
+	test_linked_scenes_agree();
+	test_linked_scenes_win();
+	test_linked_move_is_not_the_operator();
+	test_linked_scenes_and_transitions();
+	test_linked_switch_dropped();
+	test_linked_scenes_never_loop();
+	test_config_per_canvas();
 	if (failures) {
 		printf("%d check(s) failed\n", failures);
 		return 1;
