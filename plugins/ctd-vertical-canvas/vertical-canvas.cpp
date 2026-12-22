@@ -724,7 +724,7 @@ static void ctd_vertical_failover_switch(void *data, calldata_t *cd)
 			return;
 		}
 		/* SwitchScene is a private slot; this is already the UI thread, so it runs here and now */
-		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene));
+		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene), Q_ARG(bool, true));
 		switched = dock->GetScene() == scene;
 	});
 	if (switched) {

@@ -12,6 +12,9 @@
 #   plugins/ctd-live-source/test/failover/obs/failover-obs-test.sh build-libobs
 # Linux only. Needs a C compiler, xvfb-run and Mesa's software GL (libgl1-mesa-dri, libegl-mesa0).
 #   failover-obs-test.sh <libobs build folder> [<folder for the program>]
+# SANITIZE=thread runs it with the thread sanitizer instead. That one runs with address randomisation off (setarch
+# -R; in Docker: --security-opt seccomp=unconfined), and it also reports races inside libobs's audio thread and Mesa,
+# which are not built with it: look for the plugin's files in what it prints.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,7 +33,7 @@ if [ -z "$obs_lib" ] || [ -z "$gl_lib" ] || [ -z "$effects" ]; then
 fi
 libs="$(dirname "$obs_lib"):$(dirname "$gl_lib")"
 
-cc -std=gnu17 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+cc -std=gnu17 -g -Wall -Wextra -Werror -fsanitize="${SANITIZE:-address,undefined}" -fno-omit-frame-pointer \
   -I"$repo/libobs" -I"$obs_build/config" -I"$repo/frontend/api" -I"$plugin/src/obs" \
   "$here/failover-obs-test.c" "$plugin/src/obs/failover.c" "$plugin/src/obs/failover-core.c" \
   "$plugin/src/obs/failover-settings.c" \
@@ -39,5 +42,7 @@ cc -std=gnu17 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-fr
 # libobs looks for its effects in share/obs/libobs under the folder it runs in.
 # leaks: Mesa keeps its own until exit; libobs's own allocations are counted by the test
 cd "$(dirname "$effects")/../../.."
+run=(xvfb-run -a "$out/ctd-failover-obs-test" "$plugin/data/locale/en-US.ini")
+if [ "${SANITIZE:-}" = thread ]; then run=(setarch "$(uname -m)" -R "${run[@]}"); fi
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  xvfb-run -a "$out/ctd-failover-obs-test" "$plugin/data/locale/en-US.ini"
+  "${run[@]}"
