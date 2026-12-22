@@ -13,7 +13,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const json = (res, body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
 // hidden when supervised (Relay owns them) / kept (the Switcher)
-const HIDDEN = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs'];
+const HIDDEN = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs', 'ndi'];
 const KEPT = ['transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'];
 const DOCKS = ['scenes', 'sources', 'mixer', 'transitions', 'controls'];
 

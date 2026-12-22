@@ -18,6 +18,10 @@
 //   GET  <base>/api/video    Settings › Video: {video, encoder, audio, vertical, sending, resetNeeded} (see video())
 //   PUT  <base>/api/video    any part of it (admin only); 409 {error, group} when that part can't change now, in
 //                            words for the person; nothing is ever stopped to apply it
+//   GET  <base>/api/ndi      NDI (CTD OBS's NDI module, vendor ctd-ndi): {available, status, filters}; available false
+//                            when this CTD OBS has no NDI module
+//   PUT  <base>/api/ndi      admin only: any of {mode: off|send, program, vertical, paused, setup: true} → the same
+//                            body (+ message after setup); 409 {error} when NDI says no, 404 without the NDI module
 //   GET  <base>/api/recordings        {recordings: [{name, size, duration, created, recording}], freeBytes,
 //                            totalBytes}: the recordings folder (CTD_OBS_RECORDINGS_DIR), by name only, never a path
 //   GET  <base>/api/recordings/<name> the file, with single byte ranges (206) so big downloads resume; 409 while
@@ -163,6 +167,8 @@ export function createWebServer(opts = {}) {
     encoder: 'Stop the show to change the encoder or bitrate.',
     audio: 'Stop the show to change the audio. It applies after Restart video.',
     verticalSize: 'Stop the vertical to change its size.',
+    videoWhileNdi: 'Pause NDI or turn it off to change the picture size or frame rate.',
+    verticalSizeWhileNdi: 'Pause NDI or turn it off to change the size of the vertical.',
     recording: 'Stop the recording to change its format or quality.',
     videoWhileRecording: 'Stop the recording to change the picture size or frame rate.',
     encoderWhileRecording: 'Stop the recording to change the encoder or bitrate.',
@@ -223,9 +229,44 @@ export function createWebServer(opts = {}) {
         ? { enabled: vs.enabled !== false, warning: software ? (await words).SOFTWARE_WARNING || '' : '', width: vs.width ?? null, height: vs.height ?? null }
         : null, // no vertical canvas
       recording,
-      sending: sendingNow(),
+      sending: { ...sendingNow(), ...(await ndiSending()) },
       resetNeeded: RESET_NEEDED,
     };
+  }
+
+  // ---------------------------------------------------------------- /api/ndi (Relay Max controls NDI, #134)
+  // CTD OBS's NDI module (vendor "ctd-ndi"); a CTD OBS without it: available false
+  const ndiCall = async (requestType, requestData = {}) => {
+    const r = await obsLink.call('CallVendorRequest', { vendorName: 'ctd-ndi', requestType, requestData });
+    return (r && r.responseData) || {};
+  };
+  const NDI_STATUS_KEYS = ['mode', 'configured', 'paused', 'launchDisabled', 'loaded', 'version', 'installed', 'message',
+    'senders', 'maxSenders', 'dropped', 'program', 'vertical', 'sendProgram', 'sendVertical'];
+  const ndiStatus = (d) => Object.fromEntries(NDI_STATUS_KEYS.filter((k) => k in d).map((k) => [k, d[k]]));
+  // throws when the module is there but doesn't answer (CTD OBS busy or quitting)
+  async function ndi() {
+    let status;
+    try {
+      status = await ndiCall('GetNdiStatus');
+    } catch (err) {
+      if (err.code === 600) return { available: false }; // obs-websocket: no vendor by that name
+      throw err;
+    }
+    if (status.ok === false) throw new Error(status.error || 'NDI gave no answer');
+    let filters = [];
+    try {
+      const f = await ndiCall('GetNdiFilters');
+      if (Array.isArray(f.filters)) filters = f.filters.map((x) => ({ sourceName: String(x.sourceName || ''), filterName: String(x.filterName || ''), enabled: x.enabled === true, state: String(x.state || '') }));
+    } catch {
+      // left empty
+    }
+    return { available: true, status: ndiStatus(status), filters };
+  }
+  // An NDI sender with a picture is an active output to OBS, which then refuses a video reset. An audio-only one isn't.
+  async function ndiSending() {
+    const { status, filters } = await ndi().catch(() => ({}));
+    const on = !!status && status.mode === 'send' && !status.paused;
+    return { ndi: on && (!!status.program || !!status.vertical || filters.some((f) => f.state === 'Sending')), ndiVertical: on && !!status.vertical };
   }
 
   // check a PUT body: { plan: [[group, apply()]] } or { error, status, group }
@@ -259,6 +300,7 @@ export function createWebServer(opts = {}) {
         // OBS refuses a video reset while any output runs; the words say which one to stop
         if (live) needStop.push('video');
         else if (sending.recording) needStop.push('videoWhileRecording');
+        else if (sending.ndi) needStop.push('videoWhileNdi');
         plan.push(['video', () => call('SetVideoSettings', d)]);
       }
     }
@@ -330,6 +372,7 @@ export function createWebServer(opts = {}) {
         const h = int(v.height, 64, 8192);
         if (w === null || h === null) return bad('width and height go together, 64 to 8192', 'verticalSize');
         if (sending.vertical) needStop.push('verticalSize');
+        else if (sending.ndiVertical) needStop.push('verticalSizeWhileNdi');
         plan.push(['verticalSize', async () => {
           const r = await vertical('set_size', { width: w, height: h });
           if (!r.success) throw new Error(r.error || 'the vertical size was not set');
@@ -345,7 +388,7 @@ export function createWebServer(opts = {}) {
     }
     if (conflict) return conflict;
     if (needStop.length) {
-      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder' })[g] || g);
+      const groups = needStop.map((g) => ({ videoWhileRecording: 'video', encoderWhileRecording: 'encoder', videoWhileNdi: 'video', verticalSizeWhileNdi: 'verticalSize' })[g] || g);
       return { error: STOP_WORDS[needStop[0]], group: groups[0], groups, status: 409 };
     }
     return { plan };
@@ -403,6 +446,57 @@ export function createWebServer(opts = {}) {
       if (applied.length) logf('info', `video settings changed: ${applied.join(', ')}`);
       await obsLink.refresh();
       return json(res, 200, { applied: true, groups: applied, restartNeeded: applied.includes('audio'), video: await video().catch(() => null) });
+    }
+
+    if (path === '/api/ndi') {
+      if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'PUT')
+        return send(res, 405, 'Method not allowed', undefined, { allow: 'GET, HEAD, PUT' });
+      if (!obsLink || !obsLink.connected()) return json(res, 503, { error: "Video isn't running." });
+      if (req.method === 'PUT' && (!req.identity || req.identity.role !== 'admin'))
+        return json(res, 403, { error: 'Only an admin can change NDI.' });
+      if (req.method !== 'PUT') {
+        try {
+          return json(res, 200, await ndi());
+        } catch (err) {
+          return json(res, 503, { error: String(err.message || 'no answer').slice(0, 200) });
+        }
+      }
+      const body = await readJson(req, 1024);
+      if (!body) return json(res, 400, { error: 'The body is a JSON object.' });
+      const { mode, program, vertical, paused, setup } = body;
+      if (mode !== undefined && mode !== 'off' && mode !== 'send') return json(res, 400, { error: 'mode is "off" or "send".' });
+      for (const [k, v] of [['program', program], ['vertical', vertical], ['paused', paused]])
+        if (v !== undefined && typeof v !== 'boolean') return json(res, 400, { error: `${k} is true or false.` });
+      if (setup !== undefined && setup !== true) return json(res, 400, { error: 'setup is true.' });
+      if (mode === undefined && program === undefined && vertical === undefined && paused === undefined && setup === undefined)
+        return json(res, 400, { error: 'Nothing to change.' });
+      let message;
+      let after;
+      try {
+        const before = await ndi();
+        if (!before.available) return json(res, 404, { error: 'This CTD OBS has no NDI.' });
+        if (setup) {
+          const r = await ndiCall('SetupNdi');
+          message = typeof r.message === 'string' ? r.message.slice(0, 300) : undefined;
+          if (r.ok === false) return json(res, 409, { error: message || String(r.error || 'NDI could not be set up.').slice(0, 200) });
+        }
+        if (mode !== undefined || program !== undefined || vertical !== undefined) {
+          const data = { mode: mode !== undefined ? mode : before.status.configured };
+          if (program !== undefined) data.program = program;
+          if (vertical !== undefined) data.vertical = vertical;
+          const r = await ndiCall('SetNdiMode', data);
+          if (r.ok === false) return json(res, 409, { error: String(r.error || 'refused').slice(0, 200) });
+        }
+        if (paused !== undefined) {
+          const r = await ndiCall('SetNdiPaused', { paused });
+          if (r.ok === false) return json(res, 409, { error: String(r.error || 'refused').slice(0, 200) });
+        }
+        after = await ndi();
+      } catch (err) {
+        return json(res, 503, { error: String(err.message || 'no answer').slice(0, 200) });
+      }
+      logf('info', `NDI changed: ${JSON.stringify({ mode, program, vertical, paused, setup })} (${req.identity && req.identity.role})`);
+      return json(res, 200, { ...after, ...(message ? { message } : {}) });
     }
 
     if (path === '/api/recordings' || path.startsWith('/api/recordings/')) {

@@ -25,6 +25,7 @@ target_sources(
     src/ndi-plugin.cpp
     src/ndi-sender.cpp
     src/ndi-sender.hpp
+    src/ndi-vendor.cpp
 )
 target_include_directories(ctd-ndi PRIVATE src)
 target_include_directories(ctd-ndi SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/deps/ndi/include")

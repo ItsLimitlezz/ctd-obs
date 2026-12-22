@@ -71,13 +71,38 @@ void producer_format_count(long long n, char *out, size_t size);
 #define PRODUCER_PLATFORM_MAX 24
 #define PRODUCER_TEXT_MAX 600 /* bytes of one line's text kept (cut on a UTF-8 boundary, "…" added) */
 #define PRODUCER_AUTHOR_MAX 80
+#define PRODUCER_PARTS_MAX 300 /* a message in more parts than this (a wall of emotes) is shown as text, as CTD Relay does */
+#define PRODUCER_IMAGE_MAX 2048 /* an emote picture's address, with its ending zero */
+
+/* CTD Relay sends a message whole ("text") and in parts ("fragments", docs/API.md): text, emotes, links, ... */
+struct producer_part {
+	const char *text;  /* how the part is written: an emote's name */
+	const char *image; /* an emote's picture; NULL or empty for every other part */
+};
+
+/* An emote in a line's text: the bytes [start, start + length) are its name. */
+struct producer_emote {
+	size_t start;
+	size_t length;
+	char *image; /* from producer_emote_image; never NULL */
+};
+
+/* Whether the parts can be trusted to stand for the text: not too many, and joined they spell exactly it. */
+bool producer_parts_match(const char *text, const struct producer_part *parts, size_t count);
+
+/* The address to load an emote's picture from. False when it isn't one to load: only https, with nothing in it that
+ * could end a string or a line. Twitch's "default" pictures can be animations (big, and a GIF); the same emote's
+ * "static" one is a small PNG, which is all the docks draw. */
+bool producer_emote_image(const char *url, char *out, size_t size);
 
 struct producer_line {
 	uint64_t seq; /* 1 for the first line ever added, then counting up; never reused, so newer lines sort higher */
 	char id[PRODUCER_ID_MAX]; /* CTD Relay's envelope id */
 	char platform[PRODUCER_PLATFORM_MAX];
-	char *author; /* display name; never NULL */
-	char *text;   /* one line: line breaks and control characters are spaces; never NULL */
+	char *author;                  /* display name; never NULL */
+	char *text;                    /* one line: line breaks and control characters are spaces; never NULL */
+	struct producer_emote *emotes; /* in the order they stand in the text; NULL when there are none */
+	size_t emote_count;
 	uint32_t color;
 	bool has_color;   /* the author has a colour of their own */
 	bool join;        /* a "<name> joined" presence line, not a comment */
@@ -92,7 +117,9 @@ struct producer_line_in {
 	const char *platform;
 	const char *author;
 	const char *text;
-	const char *color; /* "#RRGGBB" or empty */
+	const char *color;                 /* "#RRGGBB" or empty */
+	const struct producer_part *parts; /* the text in parts, for its emotes; may be NULL */
+	size_t part_count;
 	bool join, event, highlighted, action;
 	int64_t ts;
 };
