@@ -570,6 +570,15 @@ bool show_store_save(const char *id, struct show_bundle *b, enum show_save_origi
 			set_err(err, err_size, "can't write this machine's secrets");
 			goto done;
 		}
+		/* nothing new to keep, but the setup was looked at now: without this the dock went on showing the
+		 * date of the last save that did change something, as if this one hadn't happened */
+		if (cj_get_str(b->manifest, "savedAt"))
+			cj_set_str(meta, "checkedAt", cj_get_str(b->manifest, "savedAt"));
+		/* a head that came from CTD Relay and was never loaded turns out to be what OBS holds anyway: there
+		 * is nothing left to load, so the dock stops offering it */
+		if (cj_get_int(meta, "pulledSeq", 0) == head)
+			cj_set_int(meta, "pulledSeq", 0);
+		(void)show_store_write_meta(id, meta); /* a date and a note only: the save itself has worked */
 		if (seq_out)
 			*seq_out = head;
 		ok = true;
@@ -603,12 +612,15 @@ bool show_store_save(const char *id, struct show_bundle *b, enum show_save_origi
 	cj_set_int(meta, "headSeq", seq);
 	cj_set_str(meta, "name", cj_get_str(b->manifest, "name"));
 	cj_set_str(meta, "savedAt", cj_get_str(b->manifest, "savedAt") ? cj_get_str(b->manifest, "savedAt") : "");
+	cj_set_str(meta, "checkedAt", cj_get_str(meta, "savedAt"));
 	cj_set_str(meta, "lastSavedHash", new_hash);
 	const cj *relay = cj_get(b->manifest, "relayProfileId");
 	cj_set(meta, "relayProfileId", relay ? cj_clone(relay) : cj_new_null());
 	if (origin == SHOW_SAVE_RELAY) {
 		cj_set_int(meta, "baseRevision", cj_get_int(b->manifest, "revision", 0));
 		cj_set_bool(meta, "dirty", false);
+		/* this head came from CTD Relay: until a switch applies it (appliedSeq), OBS holds something else */
+		cj_set_int(meta, "pulledSeq", seq);
 	} else {
 		cj_set_bool(meta, "dirty", true);
 	}

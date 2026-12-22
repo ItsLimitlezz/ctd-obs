@@ -4,6 +4,7 @@
 #define _GNU_SOURCE /* recursive mutexes in util/threading.h under -std=c17 */
 #endif
 #include "sync.h"
+#include "card.h"
 #include "show-fs.h"
 #include "show-internal.h"
 #include "store.h"
@@ -39,6 +40,12 @@ struct job {
 	char *token;    /* never logged */
 	bool automatic; /* a retry or an automatic pull: quieter messages */
 	bool switch_after;
+	/* "Update" / "Save this setup…": the local save comes first, on the same worker (update_saved) */
+	bool update;
+	bool created;  /* ... of a new show profile */
+	bool local_ok; /* ... and it is saved here, whatever CTD Relay then said */
+	bool paired;   /* as the Update was pressed: a CTD Relay connection is held */
+	bool allowed;  /* ... that may save show profiles */
 	enum show_conflict_choice choice;
 	int64_t head;
 	char scratch[PATH_LEN];
@@ -56,6 +63,8 @@ static struct {
 
 	/* guarded by mutex */
 	bool connected;
+	bool paired;
+	bool allowed;
 	char *relay_profile_id;
 	char *relay_profile_name;
 	char *step;
@@ -386,6 +395,7 @@ struct after_job {
 	char id[37]; /* the profile to switch to ("" none) */
 	bool update_ready;
 	bool ok;
+	bool sent; /* an Update's upload didn't end in an error (whose message stays) */
 };
 
 /* UI thread, queued by the worker as its last step */
@@ -399,32 +409,56 @@ static void after_job_ui(void *param)
 	sy.job_running = false;
 	if (a->update_ready && a->id[0])
 		cj_set_bool(sy.update_ready, a->id, true);
+	/* an Update saved what OBS holds as the newest: no newer version waits to be loaded any more */
+	if (a->job->update && a->job->local_ok && a->id[0])
+		cj_remove(sy.update_ready, a->id);
 	/* An automatic pull waits a while whatever its outcome: one that found nothing new for a profile that still
 	 * looks stale (two local profiles linked to the same Relay profile) would otherwise start again at once */
 	if (a->job->kind == JOB_PULL && a->job->automatic && a->job->relay[0])
 		cj_set_int(sy.pull_backoff, a->job->relay, now_s() + PULL_BACKOFF_S);
-	if (a->job->switch_after && a->ok && a->id[0])
-		show_switch(a->id, 0);
+	if (a->job->switch_after && a->ok && a->id[0]) {
+		char reason[256];
+		/* a new show profile is the one in use once it is switched to; while an output runs it waits in the
+		 * list instead (a switch asked for by the user says why it can't, as before) */
+		if (!a->job->created || show_guard_idle(reason, sizeof(reason)))
+			show_switch(a->id, 0);
+		else if (a->sent)
+			show_set_message(false, obs_module_text("Show.Update.SwitchLater"), a->job->name);
+	}
 	job_free(a->job);
 	bfree(a);
 	if (sy.wake)
 		os_event_signal(sy.wake);
 }
 
+/* An Update: the dock's sentence comes from the state (saved and sent, waiting for CTD Relay, a question to answer:
+ * card.h), so there is only something to say when CTD Relay refused it. */
+static void message_for_update(const struct job *job, const struct show_sync_outcome *out, bool ok)
+{
+	if (ok || out->conflict || out->result == SHOW_RELAY_OFFLINE || out->result == SHOW_RELAY_ABORTED)
+		show_set_message(false, "%s", "");
+	else if (out->result == SHOW_RELAY_DENIED)
+		show_set_message(true, "%s", obs_module_text("Show.Sync.DeniedSaveUp"));
+	else
+		show_set_message(true, obs_module_text("Show.Update.SendFailed"), job->name, out->error);
+}
+
 static void message_for(const struct job *job, const struct show_sync_outcome *out, bool ok)
 {
+	if (job->update) {
+		message_for_update(job, out, ok);
+		return;
+	}
 	if (job->kind == JOB_SAVE_UP || (job->kind == JOB_RESOLVE && job->choice == SHOW_CONFLICT_KEEP_MINE)) {
 		if (ok && out->no_changes)
-			show_set_message(false, obs_module_text("Show.Sync.AlreadyOnRelay"), job->name,
-					 (long long)out->revision);
+			show_set_message(false, obs_module_text("Show.Sync.AlreadyOnRelay"), job->name);
 		else if (ok && out->secrets_local)
 			show_set_message(false, obs_module_text("Show.Sync.SavedSecretsLocal"), job->name,
-					 (long long)out->revision, out->secrets_local);
+					 out->secrets_local);
 		else if (ok)
-			show_set_message(false, obs_module_text("Show.Sync.Saved"), job->name,
-					 (long long)out->revision);
+			show_set_message(false, obs_module_text("Show.Sync.Saved"), job->name);
 		else if (out->conflict)
-			show_set_message(true, obs_module_text("Show.Sync.Conflict"), out->error);
+			show_set_message(false, "%s", ""); /* the dock asks which one to keep: that is the message */
 		else if (out->result == SHOW_RELAY_OFFLINE)
 			show_set_message(true, obs_module_text("Show.Sync.Offline"), job->name);
 		else if (out->result == SHOW_RELAY_DENIED)
@@ -441,15 +475,40 @@ static void message_for(const struct job *job, const struct show_sync_outcome *o
 		return;
 	}
 	if (job->kind == JOB_RESOLVE && job->choice == SHOW_CONFLICT_SAVE_AS_NEW)
-		show_set_message(false, obs_module_text("Show.Sync.SavedAsNew"), job->name, (long long)out->revision);
+		show_set_message(false, obs_module_text("Show.Sync.SavedAsNew"), job->name);
 	else if (job->kind == JOB_RESOLVE)
-		show_set_message(false, obs_module_text("Show.Sync.TookTheirs"), job->name, (long long)out->revision);
+		show_set_message(false, obs_module_text("Show.Sync.TookTheirs"), job->name);
 	else if (out->no_changes)
-		show_set_message(false, obs_module_text("Show.Sync.AlreadyHave"), (long long)out->revision);
+		show_set_message(false, "%s", obs_module_text("Show.Sync.AlreadyHave"));
 	else if (job->switch_after)
-		show_set_message(false, obs_module_text("Show.Sync.DownloadedSwitching"), (long long)out->revision);
+		show_set_message(false, "%s", obs_module_text("Show.Sync.DownloadedSwitching"));
 	else
-		show_set_message(false, obs_module_text("Show.Sync.Downloaded"), (long long)out->revision);
+		show_set_message(false, "%s", obs_module_text("Show.Sync.Downloaded"));
+}
+
+/* The end of every job, on the worker: the dock's lists are read again and the rest happens on the UI thread. */
+static void finish_job(struct job *job, const struct show_sync_outcome *out, bool ok)
+{
+	char active[37];
+	struct after_job *a = bzalloc(sizeof(*a));
+	a->job = job;
+	/* an Update counts once it is saved here: a new show profile is switched to whatever CTD Relay said */
+	a->ok = job->update ? job->local_ok : ok;
+	a->sent = ok || out->conflict || out->result == SHOW_RELAY_OFFLINE;
+	snprintf(a->id, sizeof(a->id), "%s", job->update ? job->id : out->id);
+	a->update_ready = ok && !out->no_changes && !job->switch_after && job->kind != JOB_SAVE_UP &&
+			  strcmp(show_active_id_copy(active), out->id) == 0;
+	if (job->kind == JOB_RESOLVE && job->choice == SHOW_CONFLICT_KEEP_MINE)
+		a->update_ready = false;
+
+	lock();
+	set_str(&sy.step, "");
+	sy.done = sy.total = 0;
+	sy.seq++;
+	unlock();
+	show_reload_entries();
+	/* still busy: after_job_ui joins this thread, then sets the show idle */
+	obs_queue_task(OBS_TASK_UI, after_job_ui, a, false);
 }
 
 static void *job_thread(void *param)
@@ -496,26 +555,61 @@ static void *job_thread(void *param)
 	if (!ok && out.result != SHOW_RELAY_ABORTED)
 		blog(LOG_WARNING, SHOW_LOG_PREFIX "sync: %s", out.error);
 	message_for(job, &out, ok);
-
-	char active[37];
-	struct after_job *a = bzalloc(sizeof(*a));
-	a->job = job;
-	a->ok = ok;
-	snprintf(a->id, sizeof(a->id), "%s", out.id);
-	a->update_ready = ok && !out.no_changes && !job->switch_after && job->kind != JOB_SAVE_UP &&
-			  strcmp(show_active_id_copy(active), out.id) == 0;
-	if (job->kind == JOB_RESOLVE && job->choice == SHOW_CONFLICT_KEEP_MINE)
-		a->update_ready = false;
-
-	lock();
-	set_str(&sy.step, "");
-	sy.done = sy.total = 0;
-	sy.seq++;
-	unlock();
-	show_reload_entries();
-	/* still busy: after_job_ui joins this thread, then sets the show idle */
-	obs_queue_task(OBS_TASK_UI, after_job_ui, a, false);
+	finish_job(job, &out, ok);
 	return NULL;
+}
+
+/* "Update", second half (show-internal.h show_saved_fn): the setup is saved here; now CTD Relay, on the same worker
+ * and in the same busy stretch. Where it goes is card.h's show_send_plan. */
+static void update_saved(void *param, const char *id, bool ok, bool changed)
+{
+	struct job *job = param;
+	struct show_sync_outcome out;
+	(void)changed; /* unchanged, it still goes up when CTD Relay doesn't have the newest revision */
+	memset(&out, 0, sizeof(out));
+	snprintf(job->id, sizeof(job->id), "%s", id);
+	snprintf(out.id, sizeof(out.id), "%s", id);
+	job->local_ok = ok;
+	if (!ok) {
+		out.result = SHOW_RELAY_LOCAL; /* show.c's message says why */
+		finish_job(job, &out, false);
+		return;
+	}
+	char other[37] = "";
+	cj *meta = show_store_meta(id);
+	const char *relay = cj_get_str(meta, "relayProfileId");
+	if (cj_get_str(meta, "name"))
+		snprintf(job->name, sizeof(job->name), "%s", cj_get_str(meta, "name"));
+	const struct show_send_in in = {
+		.linked = relay && *relay,
+		.paired = job->paired,
+		.connected = job->token != NULL,
+		.allowed = job->allowed,
+		.target_chosen = job->relay[0] != '\0',
+		.target_taken = job->relay[0] && show_flow_find_linked(job->relay, other) && strcmp(other, id) != 0,
+	};
+	cj_free(meta);
+	switch (show_send_plan(&in)) {
+	case SHOW_SEND_NOW:
+		show_set_busy(SHOW_UPLOADING);
+		lock();
+		set_str(&sy.step, obs_module_text("Show.Sync.Uploading"));
+		sy.done = sy.total = 0;
+		sy.seq++;
+		unlock();
+		job_thread(job); /* this thread is the worker already */
+		return;
+	case SHOW_SEND_QUEUE:
+		show_sync_queue_add(id, now_s(), "CTD Relay isn't connected");
+		break;
+	case SHOW_SEND_NO_RELAY:
+	case SHOW_SEND_NOT_ALLOWED:
+	case SHOW_SEND_PICK_PROFILE:
+	case SHOW_SEND_TAKEN:
+		break; /* it stays on this computer; the dock says which of these it is */
+	}
+	out.result = SHOW_RELAY_OK;
+	finish_job(job, &out, true);
 }
 
 /* UI thread */
@@ -592,7 +686,65 @@ static bool start_pull(const char *relay, bool switch_after, bool automatic)
 	return start_job(job);
 }
 
+/* UI thread. name: a new show profile; NULL: the active one, id. */
+static bool start_update(const char *id, const char *name)
+{
+	struct job *job = new_job(JOB_SAVE_UP);
+	char *profile = NULL;
+	job->update = true;
+	job->created = name != NULL;
+	job->switch_after = name != NULL;
+	/* CTD Relay as it is now: out of reach, the save still runs and the upload waits in the queue */
+	if (!ms_show_access(&job->base, &job->token, &profile))
+		job->base = job->token = NULL;
+	bfree(profile);
+	struct ms_snapshot ms;
+	ms_snapshot_get(&ms);
+	job->paired = ms.link == MS_CONNECTED || ms.link == MS_ERROR;
+	job->allowed = ms_snapshot_has_scope(&ms, "show:read") && ms_snapshot_has_scope(&ms, "show:write");
+	if (safe_relay_id(ms.profile_id))
+		snprintf(job->relay, sizeof(job->relay), "%s", ms.profile_id);
+	ms_snapshot_free(&ms);
+	const char *root = show_store_root();
+	if (!root || !*root || !sfs_join(job->scratch, sizeof(job->scratch), root, "sync-tmp")) {
+		show_set_message(true, "%s", obs_module_text("Show.Msg.NoSettingsFolder"));
+		job_free(job);
+		return false;
+	}
+	if (name)
+		snprintf(job->name, sizeof(job->name), "%s", name);
+	sy.job_running = true;
+	const bool started = name ? show_save_current_as_then(name, update_saved, job)
+				  : show_update_then(id, update_saved, job);
+	if (!started) {
+		sy.job_running = false;
+		job_free(job);
+	}
+	return started;
+}
+
 /* --------------------------------------------------------- dock API --- */
+
+bool show_sync_update(const char *id, bool over_newer)
+{
+	struct show_state st;
+	bool newer = false;
+	show_state_get(&st);
+	for (size_t i = 0; id && i < st.count; i++)
+		if (strcmp(st.entries[i].id, id) == 0)
+			newer = st.entries[i].relay_unloaded || cj_get_bool(sy.update_ready, id, false);
+	show_state_free(&st);
+	if (newer && !over_newer) {
+		show_set_message(true, "%s", obs_module_text("Show.Update.NewerFirst"));
+		return false;
+	}
+	return start_update(id, NULL);
+}
+
+bool show_sync_save_new(const char *name)
+{
+	return start_update(NULL, name);
+}
 
 bool show_sync_save_up(const char *id)
 {
@@ -655,6 +807,11 @@ bool show_sync_resolve(enum show_conflict_choice choice, const char *id, uint64_
 		return false;
 	}
 	job->choice = choice;
+	/* CTD Relay's version of the show profile in use is asked for: load it too (not while an output runs: then it
+	 * waits, and the dock offers to load it) */
+	char active[37], reason[256];
+	job->switch_after = choice != SHOW_CONFLICT_KEEP_MINE && strcmp(show_active_id_copy(active), job->id) == 0 &&
+			    show_guard_idle(reason, sizeof(reason));
 	return start_job(job);
 }
 
@@ -702,6 +859,9 @@ static void tick_ui(void *unused)
 	struct show_state st;
 	show_state_get(&st);
 	const bool connected = ms.link == MS_CONNECTED;
+	const bool paired = connected || ms.link == MS_ERROR;
+	const bool allowed = connected && ms_snapshot_has_scope(&ms, "show:read") &&
+			     ms_snapshot_has_scope(&ms, "show:write");
 
 	/* Relay profiles and their show heads (GET /profiles items: show = {headRevision, savedBy}) */
 	const size_t pn = ms.profiles ? obs_data_array_count(ms.profiles) : 0;
@@ -752,7 +912,7 @@ static void tick_ui(void *unused)
 		s->remote_head = head;
 		s->status = show_sync_classify(linked, e->revision, e->dirty, connected ? head : -1);
 		s->queued = show_sync_queue_has(e->id);
-		s->update_ready = cj_get_bool(sy.update_ready, e->id, false) && e->active;
+		s->update_ready = (cj_get_bool(sy.update_ready, e->id, false) || e->relay_unloaded) && e->active;
 		for (size_t k = 0; linked && k < rn; k++)
 			if (strcmp(remotes[k].relay_profile_id, e->relay_profile_id) == 0)
 				snprintf(remotes[k].local_id, sizeof(remotes[k].local_id), "%s", e->id);
@@ -760,6 +920,8 @@ static void tick_ui(void *unused)
 
 	lock();
 	sy.connected = connected;
+	sy.paired = paired;
+	sy.allowed = allowed;
 	set_str(&sy.relay_profile_id, ms.profile_id);
 	set_str(&sy.relay_profile_name, chosen_name);
 	bfree(sy.entries);
@@ -917,6 +1079,8 @@ void show_sync_state_get(struct show_sync_state *out)
 	memset(out, 0, sizeof(*out));
 	lock();
 	out->relay_connected = sy.connected;
+	out->relay_paired = sy.paired;
+	out->relay_allowed = sy.allowed;
 	out->relay_profile_id = bstrdup(sy.relay_profile_id ? sy.relay_profile_id : "");
 	out->relay_profile_name = bstrdup(sy.relay_profile_name ? sy.relay_profile_name : "");
 	out->step = bstrdup(sy.step ? sy.step : "");

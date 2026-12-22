@@ -1,75 +1,101 @@
-/* The "Show Profiles" section of the CTD Relay dock (show profiles design sections 2, 4, 6; ticket T12). It only calls
- * the show_* API (src/show/show.h) and is polled by the dock's own timer through refresh(). It hides itself on stock
- * OBS (no CTD OBS core procs), so the rest of the dock is unchanged there. */
+/* The Show profile card of the CTD Relay dock: the show profile in use with one sentence about it and one button
+ * (Update), then one list of the other show profiles, this computer's and CTD Relay's together, each with Switch.
+ *
+ * What the card says and which button it shows is decided in src/show/card.c (pure C, unit-tested); this file only
+ * puts it into words and widgets and calls the show_* / show_sync_* API. It is polled by the dock's own timer through
+ * refresh(), and hides itself on stock OBS (no CTD OBS core procs), so the rest of the dock is unchanged there. */
 #ifndef CTD_UI_SHOW_SECTION_HPP
 #define CTD_UI_SHOW_SECTION_HPP
 
-#include <QGroupBox>
 #include <QString>
-
-#include <QHash>
+#include <QVector>
+#include <QWidget>
 
 #include <cstdint>
 
-#include "../show/sync.h"
+#include "../show/card.h"
 
+class QFrame;
 class QLabel;
-class QListWidget;
+class QMenu;
 class QProgressBar;
 class QPushButton;
+class QVBoxLayout;
 
-class ShowProfilesSection : public QGroupBox {
+class ShowProfilesSection : public QWidget {
 public:
 	explicit ShowProfilesSection(QWidget *parent = nullptr);
 
 	/* Call from the dock's existing 500 ms timer. */
 	void refresh();
 
-private:
-	QString selectedId() const;
-	void updateButtons();
-	void askSave();
-	void askUpdate();
-	void askSwitch();
-	void askDelete();
-	QString selectedName() const;
-	/* M3 (T11): CTD Relay sync */
-	void askSaveUp();
-	void askPull();
-	void askUpdateNow();
-	void openDevices();
-	void askConflict();
-	void showProgress(const show_sync_state &sync);
-	void showRemotes(const show_sync_state &sync);
-	void showAllow();
+	/* False on stock OBS: there are no show profiles, and the dock leaves the page out. */
+	bool available() const { return available_; }
 
-	QLabel *status_;
-	QListWidget *list_;
-	QPushButton *switch_;
-	QPushButton *save_;
-	QPushButton *update_;
-	QPushButton *delete_;
-	QPushButton *saveUp_;
-	QPushButton *updateNow_;
-	QPushButton *devices_;
+private:
+	/* which "which one do you want to keep?" the card is asking */
+	enum class Ask {
+		None,
+		Conflict, /* CTD Relay refused an upload: someone else saved a newer version there */
+		OverNewer /* Update was pressed while a newer version from CTD Relay waits here, not loaded */
+	};
+	struct Other {
+		QString id, relay, name;
+		bool pullFirst = false;
+	};
+
+	void pressMain();
+	void saveNew();
+	void loadNewer();
+	void answer(bool mine);
+	void answerLink(const QString &link);
+	void switchTo(const Other &other);
+	void revert();
+	void openDevices();
+	void fillMore();
+	void deleteOne(const QString &id, const QString &name);
+	void showAllow();
+	void showRows(const struct show_state &state, const struct show_sync_state &sync);
+	QString sentence(const struct show_card &view, const struct show_sync_state &sync) const;
+	QString workingLine(int busy, const struct show_sync_state &sync) const;
+
+	QFrame *card_;
+	QLabel *name_;
+	QLabel *sentence_;
+	QProgressBar *progress_;
+	QPushButton *main_;
+	QPushButton *more_;
+	QMenu *moreMenu_;
+	QPushButton *load_;
+	QWidget *question_;
+	QLabel *questionText_;
+	QPushButton *useMine_;
+	QPushButton *useTheirs_;
+	QLabel *questionLinks_;
 	QLabel *allowNote_;
 	QPushButton *allow_;
-	QProgressBar *progress_;
-	QLabel *remoteTitle_;
-	QListWidget *remote_;
-	QPushButton *pull_;
-	uint64_t lastSeq_ = UINT64_MAX;
-	uint64_t lastSyncSeq_ = UINT64_MAX;
-	uint64_t lastConflictSeq_ = 0;
-	bool conflictOpen_ = false;
-	QHash<QString, show_sync_entry> sync_; /* by show profile id */
-	bool relayConnected_ = false;
-	QString relayProfileName_;
-	/* what the buttons depend on, from the last refresh */
+	QLabel *message_;
+	QLabel *othersTitle_;
+	QLabel *liveLine_;
+	QVBoxLayout *rows_;
+	QString rowsKey_;
+
+	/* from the last refresh: what the buttons act on */
+	bool available_ = false;
+	struct show_card view_ = {};
 	int busy_ = 0;
 	bool live_ = false;
+	bool connected_ = false;
 	QString liveReason_;
 	QString activeId_;
+	QString activeName_;
+	QString activeRelay_;
+	QVector<Other> locals_; /* this computer's other show profiles: More > Delete */
+	Ask ask_ = Ask::None;
+	bool askOver_ = false;
+	/* the conflict the card asks about: an answer applies to it only, not to one that replaces it meanwhile */
+	QByteArray conflictId_;
+	uint64_t conflictSeq_ = 0;
 };
 
 #endif

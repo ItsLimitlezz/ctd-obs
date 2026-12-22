@@ -78,6 +78,7 @@ target_sources(
     src/show/apply.c
     src/show/assets.c
     src/show/bundle.c
+    src/show/card.c
     src/show/device-map.c
     src/show/devices-identity.c
     src/show/devices.c

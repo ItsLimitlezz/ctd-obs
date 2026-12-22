@@ -2,7 +2,12 @@
  * (the plugin's config folder in OBS, a temp folder in ctd-show-tests).
  *
  *   <root>/show-profiles/<id>/meta.json            {id, name, relayProfileId, baseRevision, headSeq, appliedSeq,
- *                                                   dirty, savedAt, lastAppliedAt, lastSavedHash}
+ *                                                   dirty, savedAt, checkedAt, pulledSeq, lastAppliedAt,
+ *                                                   lastSavedHash}
+ *       savedAt: when the head revision was saved. checkedAt: when a local save last looked at the setup, also when
+ *       it found nothing changed and kept the head (so a date in the dock is never older than the last save asked
+ *       for). pulledSeq: the newest revision that came from CTD Relay; while it is the head and isn't appliedSeq,
+ *       OBS holds an older setup than the store.
  *   <root>/show-profiles/<id>/revisions/<seq>/     one bundle (bundle.h layout); seq counts local saves and pulls
  *   <root>/show-profiles/<id>/local.json           this machine's secrets + stream service (bundle.h "local")
  *   <root>/show-profiles/<id>/device-map.<machine>.json   M4: this machine's slot -> device map

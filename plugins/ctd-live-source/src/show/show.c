@@ -285,6 +285,9 @@ void show_state_get(struct show_state *out)
 		e->dirty = cj_get_bool(meta, "dirty", false);
 		e->active = strcmp(e->id, sp.active_id) == 0;
 		e->saved_at = dup_or_empty(cj_get_str(meta, "savedAt"));
+		e->checked_at = dup_or_empty(cj_get_str(meta, "checkedAt"));
+		e->relay_unloaded = e->active && e->head_seq > 0 && cj_get_int(meta, "pulledSeq", 0) == e->head_seq &&
+				    cj_get_int(meta, "appliedSeq", 0) != e->head_seq;
 		e->last_applied_at = dup_or_empty(cj_get_str(meta, "lastAppliedAt"));
 		e->relay_profile_id = dup_or_empty(cj_get_str(meta, "relayProfileId"));
 		e->needs_reentry = (int)cj_get_int(sp.reentry, e->id, 0);
@@ -306,6 +309,7 @@ void show_state_free(struct show_state *s)
 	for (size_t i = 0; i < s->count; i++) {
 		bfree(s->entries[i].name);
 		bfree(s->entries[i].saved_at);
+		bfree(s->entries[i].checked_at);
 		bfree(s->entries[i].last_applied_at);
 		bfree(s->entries[i].relay_profile_id);
 	}
@@ -403,6 +407,8 @@ struct save_job {
 	char collection_name[256];
 	char profile_dir[PATH_LEN];
 	char basic[PATH_LEN];
+	show_saved_fn then; /* takes the job over once it is saved (show-internal.h); NULL: the save is all of it */
+	void *then_param;
 };
 
 static const char *os_name(void)
@@ -500,18 +506,23 @@ done:
 	cj_free(previous);
 	if (!ok && job->created)
 		show_store_delete(job->id);
-	if (ok && seq == before)
-		show_set_message(false, obs_module_text("Show.Msg.NoChanges"), job->name);
-	else if (ok)
-		show_set_message(false, obs_module_text("Show.Msg.SavedLocal"), job->name);
-	else
+	if (!ok)
 		show_set_message(true, obs_module_text("Show.Msg.SaveFailed"), job->name,
 				 err[0] ? err : obs_module_text("Show.Msg.UnknownError"));
+	else if (job->then)
+		show_set_message(false, "%s", ""); /* what comes next says how it ended */
+	else if (seq == before)
+		show_set_message(false, obs_module_text("Show.Msg.NoChanges"), job->name);
+	else
+		show_set_message(false, obs_module_text("Show.Msg.SavedLocal"), job->name);
 	if (!ok)
 		blog(LOG_WARNING, SHOW_LOG_PREFIX "save failed: %s", err);
 	show_set_warnings(warnings);
 	show_reload_entries();
-	show_set_busy(SHOW_IDLE);
+	if (job->then)
+		job->then(job->then_param, job->id, ok, ok && seq != before); /* still busy: it ends the job */
+	else
+		show_set_busy(SHOW_IDLE);
 	bfree(job);
 	return NULL;
 }
@@ -523,7 +534,10 @@ static void save_start_ui(void *param)
 	struct save_job *job = param;
 	if (!show_run_worker(save_thread, job)) {
 		show_set_message(true, "%s", obs_module_text("Show.Msg.Busy"));
-		show_set_busy(SHOW_IDLE);
+		if (job->then)
+			job->then(job->then_param, job->id, false, false);
+		else
+			show_set_busy(SHOW_IDLE);
 		bfree(job);
 	}
 }
@@ -575,7 +589,7 @@ const char *show_active_id_copy(char out[37])
 	return out;
 }
 
-static bool start_save(const char *id, const char *name, bool create)
+static bool start_save(const char *id, const char *name, bool create, show_saved_fn then, void *then_param)
 {
 	if (!begin(SHOW_SAVING))
 		return false;
@@ -583,6 +597,8 @@ static bool start_save(const char *id, const char *name, bool create)
 	snprintf(job->id, sizeof(job->id), "%s", id);
 	snprintf(job->name, sizeof(job->name), "%s", name);
 	job->created = create;
+	job->then = then;
+	job->then_param = then_param;
 	char *collection = obs_frontend_get_current_scene_collection();
 	char *profile = obs_frontend_get_current_profile_path();
 	bool ok = collection && profile && show_basic_dir(job->basic, sizeof(job->basic));
@@ -604,6 +620,11 @@ static bool start_save(const char *id, const char *name, bool create)
 
 bool show_save_current_as(const char *name)
 {
+	return show_save_current_as_then(name, NULL, NULL);
+}
+
+bool show_save_current_as_then(const char *name, show_saved_fn then, void *then_param)
+{
 	char other[37];
 	if (!show_name_is_valid(name)) {
 		show_set_message(true, obs_module_text("Show.Msg.BadName"), name ? name : "");
@@ -614,12 +635,17 @@ bool show_save_current_as(const char *name)
 		return false;
 	}
 	char *uuid = os_generate_uuid();
-	bool ok = start_save(uuid, name, true);
+	bool ok = start_save(uuid, name, true, then, then_param);
 	bfree(uuid);
 	return ok;
 }
 
 bool show_update(const char *id)
+{
+	return show_update_then(id, NULL, NULL);
+}
+
+bool show_update_then(const char *id, show_saved_fn then, void *then_param)
 {
 	cj *meta = show_store_meta(id);
 	char name[SHOW_NAME_MAX + 1];
@@ -636,7 +662,7 @@ bool show_update(const char *id)
 		show_set_message(true, obs_module_text("Show.Msg.SwitchFirst"), name);
 		return false;
 	}
-	return start_save(id, name, false);
+	return start_save(id, name, false, then, then_param);
 }
 
 /* ------------------------------------------------------------- switch --- */
