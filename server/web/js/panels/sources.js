@@ -14,10 +14,26 @@ const KIND_NAMES = {
   ffmpeg_source: 'Media Source', vlc_source: 'VLC Video Source', slideshow: 'Image Slide Show', slideshow_v2: 'Image Slide Show',
   browser_source: 'Browser', ndi_source: 'NDI™ Source', pulse_input_capture: 'Audio Input Capture (PulseAudio)',
   alsa_input_capture: 'Audio Input Capture (ALSA)', jack_output_capture: 'JACK Input Client',
-  v4l2_input: 'Video Capture Device (V4L2)', 'decklink-input': 'Blackmagic Device', ctd_live_source: 'CTD Live Feed',
-  ctd_relay_feed: 'CTD Relay Feed', pulse_output_capture: 'Audio Output Capture (PulseAudio)', xshm_input: 'Screen Capture (XSHM)',
+  v4l2_input: 'Video Capture Device (V4L2)', 'decklink-input': 'Blackmagic Device',
+  // the CTD plugin's sources, by the names its own Properties and OBS's menus give them (data/locale/en-US.ini)
+  ctd_live_source: 'CTD Live Source', ctd_live_audio_source: 'CTD Live Audio', ctd_relay_feed_source: 'CTD Relay Feed',
+  pulse_output_capture: 'Audio Output Capture (PulseAudio)', xshm_input: 'Screen Capture (XSHM)',
   xshm_input_v2: 'Screen Capture (XSHM)', 'pipewire-screen-capture-source': 'Screen Capture (PipeWire)',
 };
+// Capture devices (a camera on /dev/video*, a sound card, JACK, a Blackmagic card): they only work when a device is
+// passed into the server's container. Where each goes in the Add menu:
+//   supervised (Relay Max): cameras come through Relay, not through /dev → all of them under "More ▸"
+//   standalone: on the main list, as before, unless the engine says it has no such device. Only ALSA and PulseAudio
+//     can be asked safely (their device list, by kind). V4L2 can't: asking its list by kind ended OBS on engines
+//     before the plugin's check, so it is never asked and stays on the main list. JACK has no list to ask and was
+//     greyed out before: it is under "More ▸", where it can now be added.
+// value: the property that lists the kind's devices (asked in standalone), or null (never asked)
+const DEVICE_KINDS = { v4l2_input: null, 'decklink-input': null, jack_output_capture: null,
+  alsa_input_capture: 'device_id', pulse_input_capture: 'device_id' };
+const ALWAYS_MORE = ['jack_output_capture'];
+const NO_DEVICE = ['', 'default', '__custom__']; // list entries that aren't a device
+const baseKind = (kind) => kind.replace(/_v\d+$/, '');
+const isDeviceKind = (kind) => Object.prototype.hasOwnProperty.call(DEVICE_KINDS, baseKind(kind));
 export function kindName(kind) {
   if (!kind) return 'Source';
   return KIND_NAMES[kind] || kind.replace(/_v\d+$/, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -332,21 +348,58 @@ export const panel = {
       const r = await ui.attempt(() => obs.call('GetInputKindList', { unversioned: false }), t('Source types'));
       const byName = new Map();
       for (const k of (r && r.inputKinds) || []) byName.set(kindName(k), k); // the newest version of a kind wins
-      kinds = [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, kind]) => ({ label, kind, server: !NOT_ON_SERVER.test(kind) }));
+      kinds = [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, kind]) => (
+        { label, kind, device: isDeviceKind(kind), server: isDeviceKind(kind) || !NOT_ON_SERVER.test(kind) }));
       return kinds;
     }
-    const addItems = (ks) => [
-      ...ks.filter((k) => k.server).map((k) => ({ label: k.label, onselect: () => addSource({ kind: k.kind, label: k.label }) })),
+    // standalone: which askable device kinds have no device (DEVICE_KINDS). Asked when the engine connects and again
+    // each time the Add menu opens (a device may have been plugged in); a failed or missing answer changes nothing.
+    const noDevice = new Set();
+    function askDevices() {
+      if (store.get('supervised') || !kinds) return Promise.resolve();
+      const askable = kinds.filter((k) => k.device && DEVICE_KINDS[baseKind(k.kind)]);
+      return Promise.all(askable.map(async (k) => {
+        const prop = DEVICE_KINDS[baseKind(k.kind)];
+        const r = await obs.vendor('GetPropertiesSchema', { target: 'input', kind: k.kind }).catch(() => null);
+        const list = r && r.ok !== false && Array.isArray(r.properties) ? r.properties.find((p) => p && p.name === prop && p.type === 'list') : null;
+        if (!list) return; // can't tell: it stays where it was
+        const has = (list.items || []).some((it) => it && it.enabled !== false && !NO_DEVICE.includes(String(it.value ?? '')));
+        if (has) noDevice.delete(k.kind);
+        else noDevice.add(k.kind);
+      })).then(() => undefined, () => undefined);
+    }
+    // under "More ▸" (true) or on the main list
+    const inMore = (k) => k.device && (!!store.get('supervised') || ALWAYS_MORE.includes(baseKind(k.kind)) || noDevice.has(k.kind));
+    // anchor and parent: where a submenu opens, and the menu it goes back to (the row menu's "Add ▸")
+    const addItems = (ks, anchor, parent = null) => [
+      ...ks.filter((k) => k.server && !inMore(k)).map(kindItem),
       '-',
       { label: t('Scene'), icon: 'scenes', onselect: () => addSource({ scene: true, label: t('Scene') }) },
       caps.groups ? { label: t('Group'), onselect: addGroup } : { label: `${t('Group')} (${t(NEEDS_PLUGIN)})`, disabled: true },
-      ...(ks.some((k) => !k.server) ? ['-'] : []),
-      ...ks.filter((k) => !k.server).map((k) => ({ label: `${k.label} (${t('not on a server')})`, disabled: true })),
+      ...moreItems(ks, anchor, parent),
     ];
+    const kindItem = (k) => ({ label: k.label, onselect: () => addSource({ kind: k.kind, label: k.label }) });
+    // "More ▸": the capture devices that aren't on the main list, then (standalone) what a server can't have at all,
+    // greyed out as before. Relay Max leaves those out: there is nothing a person could do about them.
+    function moreItems(ks, anchor, parent) {
+      const devices = ks.filter((k) => k.server && inMore(k));
+      const never = store.get('supervised') ? [] : ks.filter((k) => !k.server);
+      if (!devices.length && !never.length) return [];
+      const items = [
+        ...(devices.length ? [{ label: t('Capture devices: only with a device passed to the server'), disabled: true }] : []),
+        ...devices.map(kindItem),
+        ...(devices.length && never.length ? ['-'] : []),
+        ...never.map((k) => ({ label: `${k.label} (${t('not on a server')})`, disabled: true })),
+      ];
+      return ['-', anchor ? subMenu(ui, t('More'), items, anchor, {}, parent) : null];
+    }
     async function openAddMenu(anchor) {
       const ks = await loadKinds();
+      // a fresh look at the devices, but never a long wait for it: after 1.2 s the last answer is used
+      await Promise.race([askDevices(), new Promise((ok) => setTimeout(ok, 1200))]);
       const r = anchor.getBoundingClientRect();
-      ui.openMenu(addItems(ks), { x: r.left, y: r.top, back: anchor, label: t('Add source') });
+      const parent = { label: t('Add source'), items: () => addItems(ks, anchor, parent) };
+      ui.openMenu(parent.items(), { x: r.left, y: r.top, back: anchor, label: parent.label });
     }
 
     // OBS's "Create new / Add existing" window for a source type
@@ -480,7 +533,7 @@ export const panel = {
         ? mods.transform.transformMenuItems(ctx, i.parent, [i.sceneItemId]).map((x) => ({ label: x.label, disabled: x.disabled || (i.sceneItemLocked && x.id !== 'copy' && x.id !== 'edit'), onselect: x.run }))
         : null;
       return [
-        kinds ? subMenu(ui, t('Add'), addItems(kinds), row, { icon: 'plus' }, parent) : { label: t('Add'), icon: 'plus', onselect: () => openAddMenu(row) },
+        kinds ? subMenu(ui, t('Add'), addItems(kinds, row, parent), row, { icon: 'plus' }, parent) : { label: t('Add'), icon: 'plus', onselect: () => openAddMenu(row) },
         '-',
         { label: t('Copy'), onselect: () => copyItem(i) },
         { label: t('Paste (Reference)'), disabled: !clip, onselect: () => paste('reference') },
@@ -713,7 +766,7 @@ export const panel = {
         caps = c || {};
         load(); // options (scale filtering, blending method) come with the list once the plugin has them
       });
-      loadKinds();
+      loadKinds().then(askDevices);
     });
     // the other lanes' modules, when they have landed
     optionalModule('../ui/properties-dialog.js').then((m) => { mods.props = m; paint(); });
