@@ -19,6 +19,7 @@ on:
       - 'frontend/obs-main.cpp'
       - 'frontend/OBSApp.cpp'
       - 'plugins/CMakeLists.txt'
+      - 'plugins/ctd-live-source/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   push:
@@ -31,6 +32,7 @@ on:
       - 'frontend/obs-main.cpp'
       - 'frontend/OBSApp.cpp'
       - 'plugins/CMakeLists.txt'
+      - 'plugins/ctd-live-source/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   workflow_dispatch:
@@ -76,7 +78,6 @@ jobs:
           {
             echo "short=$(git rev-parse --short=7 HEAD)"
             echo "full=$(git rev-parse HEAD)"
-            echo "plugin=$(git rev-parse HEAD:plugins/ctd-live-source)"
             echo "canvas=$(git rev-parse HEAD:plugins/ctd-vertical-canvas)"
           } >> "$GITHUB_OUTPUT"
 
@@ -88,7 +89,6 @@ jobs:
           build-args: |
             CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
             CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
-            CTD_OBS_PLUGIN_REVISION=${{ steps.commit.outputs.plugin }}
             CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
           tags: ${{ env.IMAGE }}
           load: true
@@ -135,7 +135,7 @@ jobs:
           echo "4455 closed on $ip, 8080 open: obs-websocket is loopback only"
 
       # The page's real-server checks include the CTD Relay panel, which needs the CTD plugin's new vendor requests
-      # (GetRelayStatus, ...; docs/ctd/headless.md, W). Until the plugin submodule has them, a failure here is
+      # (GetRelayStatus, ...; docs/ctd/headless.md, W). Until the plugin has them, a failure here is
       # reported as a warning but doesn't fail the job.
       - name: Test the web page against the server (server/web/test)
         id: webtest
@@ -198,7 +198,6 @@ jobs:
           build-args: |
             CTD_OBS_COMMIT=${{ steps.commit.outputs.short }}
             CTD_OBS_REVISION=${{ steps.commit.outputs.full }}
-            CTD_OBS_PLUGIN_REVISION=${{ steps.commit.outputs.plugin }}
             CTD_OBS_CANVAS_REVISION=${{ steps.commit.outputs.canvas }}
           tags: ctd-obs-bookworm:ci
           load: true

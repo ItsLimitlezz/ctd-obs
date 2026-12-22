@@ -1,5 +1,4 @@
-# Show Profiles pure-logic tests: C only, no libobs, no FFmpeg. Built from the plugin's CMakeLists (target
-# ctd-show-tests, not part of "all") or on its own:
+# Show Profiles pure-logic tests: C only, no libobs, no FFmpeg. Builds on its own:
 #   cmake -S test/show -B build-show-tests && cmake --build build-show-tests && ctest --test-dir build-show-tests
 cmake_minimum_required(VERSION 3.28...3.30)
 
@@ -68,3 +67,13 @@ add_test(
   NAME ctd-show-unit
   COMMAND ctd-show-unit "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_BINARY_DIR}/scratch"
 )
+
+# T15: the encoder fallback, with Windows and macOS encoder sets
+add_executable(ctd-encoder-fallback-tests ${_ctd_show_exclude})
+target_sources(ctd-encoder-fallback-tests PRIVATE encoder-fallback-test.c "${_ctd_show_src}/encoder-fallback.c")
+add_test(NAME ctd-encoder-fallback-tests COMMAND ctd-encoder-fallback-tests)
+
+# T14: the CTD Relay library mirror's plan
+add_executable(ctd-library-tests ${_ctd_show_exclude})
+target_sources(ctd-library-tests PRIVATE library-test.c "${_ctd_show_src}/library-plan.c")
+add_test(NAME ctd-library-tests COMMAND ctd-library-tests)

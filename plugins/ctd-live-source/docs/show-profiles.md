@@ -28,7 +28,7 @@ M3 (sync client, T11) and M4 (fix-mapping dialog, T13) build on.
 | `device-map.c/h` | M4: lists this machine's devices, maps on switch (stage hook), remembers, dialog API | yes |
 | `src/ui/device-map-dialog.cpp` | T13 "Fix mapping" dialog | Qt |
 
-Everything marked "no" is tested by `ctd-show-unit` (`test/show/`), run in CI by `.github/workflows/show-tests.yaml`
+Everything marked "no" is tested by `ctd-show-unit` (`test/show/`), run in CI by `.github/workflows/ctd-plugin-tests.yaml`
 on Ubuntu, Windows and macOS.
 
 ## On disk

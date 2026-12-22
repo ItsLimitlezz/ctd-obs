@@ -9,7 +9,7 @@ Not legal advice; Juan decides how CTD sells it.
 | Program | Licence | Where its source is |
 |---|---|---|
 | **CTD OBS** (fork of OBS Studio 33.0.1) | GPL-2.0-or-later | github.com/ItsLimitlezz/ctd-obs, at the commit the image names |
-| **CTD OBS plugin** (built in, `plugins/ctd-live-source`) | GPL-2.0-or-later | github.com/ItsLimitlezz/ctd-obs-plugin, at the submodule commit |
+| **CTD OBS plugin** (built in, `plugins/ctd-live-source`) | GPL-2.0-or-later | the ctd-obs commit |
 | **Vertical canvas** (fork of Aitum Vertical, built in) | GPL-2.0 | github.com/ItsLimitlezz/ctd-vertical-canvas, at the submodule commit |
 | obs-websocket and OBS's other bundled plugins | GPL-2.0-or-later (each its own notice) | the ctd-obs commit (submodules pinned) |
 | **CTD OBS Web** (page and its server, `server/web`, `server/web-server`) | GPL-2.0-or-later (part of ctd-obs) | the ctd-obs commit |
@@ -32,7 +32,7 @@ Not legal advice; Juan decides how CTD sells it.
 1. **Name the exact sources.** OCI labels on the image:
    - `org.opencontainers.image.source`: the product repository;
    - `org.opencontainers.image.revision`: its commit;
-   - `com.cinetechdigital.ctd-obs.revision`, `.plugin.revision`, `.vertical-canvas.revision`: the CTD OBS, plugin and
+   - `com.cinetechdigital.ctd-obs.revision`, `.vertical-canvas.revision`: the CTD OBS and
      vertical canvas commits.
 
    The same commits are listed in `/usr/share/doc/ctd-obs/SOURCES.txt`.

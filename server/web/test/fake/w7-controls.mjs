@@ -104,7 +104,7 @@ export default ({ state, emit }) => {
   vendor: {
     GetCurrentLog: (d) => {
       if (!state.vendorLog) throw [100, 'No such vendor request'];
-      // as the plugin answers (ctd-obs-plugin src/obs/ws-parity.c): {maxBytes} -> the end of the newest log as text,
+      // as the plugin answers (plugins/ctd-live-source/src/obs/ws-parity.c): {maxBytes} -> the end of the newest log as text,
       // from a whole line; {ok: false, error} when there is no log file
       if (state.logMissing) return { ok: false, error: 'no log file' };
       const max = Math.max(1024, Math.min(1024 * 1024, d.maxBytes || 256 * 1024));

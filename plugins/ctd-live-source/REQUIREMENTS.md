@@ -127,9 +127,8 @@ The plugin's one-sentence mission: **play the live edge, forever, unattended.**
 Reality: OBS on the production machine is Windows; development happens on
 a Mac. The plugin cannot be compile-tested for Windows locally.
 
-1. Source lives in this repo (`ctd-obs-plugin`).
-2. Windows, macOS and Ubuntu binaries come from GitHub Actions (the
-   obs-plugintemplate workflows in `.github/workflows/`, SPEC.md B1).
+1. Source lives in the ctd-obs repo (`plugins/ctd-live-source`; until December 2026 its own repo, `ctd-obs-plugin`).
+2. It ships inside CTD OBS, which GitHub Actions builds (`.github/workflows/ctd-build.yaml`).
 3. macOS build is compiled and smoke-tested locally against OBS-on-Mac first —
    same code, same FFmpeg APIs — so what reaches Windows CI is known-good
    logic, not a first draft.

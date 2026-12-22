@@ -29,7 +29,7 @@
       void ctd_menu_failover_available(out bool available)
           The same for the plugin's failover window (CTD OBS F2).
 
-    Called here, registered by the CTD plugin (ctd-obs-plugin, src/ui/servers-dialog.cpp):
+    Called here, registered by the CTD plugin (plugins/ctd-live-source/src/ui/servers-dialog.cpp):
 
       void ctd_servers_dialog_open()
           Opens the servers window. A plugin without it still has its Tools

@@ -33,7 +33,7 @@ export const panel = {
       createSwitches: true,
       remove: (obs, name) => obs.call('RemoveProfile', { profileName: name }),
       removeWarning: 'Its settings, stream key included, are deleted from the server.',
-      // the CTD plugin's requests (ctd-obs-plugin docs/api.md, "Profiles and scene collections")
+      // the CTD plugin's requests (plugins/ctd-live-source/docs/api.md, "Profiles and scene collections")
       extra: {
         rename: (obs, profileName, newProfileName) => ctdCall(obs, 'RenameProfile', { profileName, newProfileName }),
         duplicate: (obs, profileName, newProfileName) => ctdCall(obs, 'DuplicateProfile', { profileName, newProfileName }),

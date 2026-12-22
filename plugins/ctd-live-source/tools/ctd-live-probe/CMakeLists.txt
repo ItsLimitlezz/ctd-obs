@@ -1,5 +1,5 @@
 # ctd-live-probe on its own, without OBS: the engine plus main.c against the system FFmpeg (pkg-config).
-# The test harness builds it this way (test/Dockerfile). Inside the plugin build, use -DENABLE_PROBE=ON instead.
+# The test harness builds it this way (test/Dockerfile).
 cmake_minimum_required(VERSION 3.22)
 project(ctd-live-probe C)
 

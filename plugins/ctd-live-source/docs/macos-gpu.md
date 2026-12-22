@@ -45,8 +45,7 @@ macOS". This spec covers the CTD plugin (this repository) and CTD OBS itself (`c
 - CTD's plugin and the vertical canvas have no renderer-specific code and no shaders of their own: everything they draw
   goes through libobs, which the Metal renderer implements. Checked for F8 (no `gs_get_device_type`, no `.effect`
   files, no OpenGL calls).
-- The macOS smoke test (`test/macos-smoke.sh`) takes `SMOKE_RENDERER=Metal`, checks OBS really started on Metal
-  (`Initializing Metal`), and CI runs the Apple Silicon smoke test with it.
+- While the plugin was its own repository, CI started a stock OBS with it on the Metal renderer on Apple Silicon.
 - **OpenGL stays the default renderer** (OBS itself still calls Metal experimental). Question for Juan after he tries
   Metal on his Mac: make Metal the default on Apple Silicon?
 
@@ -60,14 +59,12 @@ macOS". This spec covers the CTD plugin (this repository) and CTD OBS itself (`c
 
 ## Tests
 
-- `test/hw-decode/` (`ctd-hw-decode-tests`, workflow `hw-decode-tests.yaml`): decodes an 8-bit H.264 1080p clip and a
+- `test/hw-decode/` (`ctd-hw-decode-tests`, workflow `ctd-plugin-tests.yaml`): decodes an 8-bit H.264 1080p clip and a
   10-bit HEVC clip at an odd size with `src/engine/hw-decode.c`. On macOS (Apple Silicon runner) every
   picture must decode on VideoToolbox and read in place with exactly the bytes a copy gives; a copy of a mapped picture
   must stay right after the mapping is given back; copies kept across the whole clip must stay right (the mappings go
   back, or VideoToolbox would run out of buffers). On Linux (no GPU) `hw_decode_map` must always say no. It prints the
   time per picture of each hand-off.
-- `test/macos-smoke.sh`: a real OBS with the plugin; the source must connect on VideoToolbox, read in place; with
-  `SMOKE_RENDERER=Metal`, OBS must start on Metal.
 - The relay-feed e2e and the harness (Linux) still pass: the software path is unchanged.
 
 ## Juan's checks on a Mac (test build)

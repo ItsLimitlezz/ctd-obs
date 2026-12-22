@@ -1,0 +1,157 @@
+name: CTD Plugin Tests
+run-name: ${{ github.ref_name }} plugin tests
+# The CTD plugin's own tests (plugins/ctd-live-source/test): the rules on every platform, and end to end on Ubuntu
+# against stand-ins for CTD Relay, Nextcloud and MediaMTX. ctd-build.yaml builds the plugin itself, inside CTD OBS.
+on:
+  pull_request:
+    paths:
+      - 'plugins/ctd-live-source/**'
+      - '!plugins/ctd-live-source/**.md'
+      - '.github/workflows/ctd-plugin-tests.yaml'
+  push:
+    branches:
+      - 'ctd/main'
+    paths:
+      - 'plugins/ctd-live-source/**'
+      - '!plugins/ctd-live-source/**.md'
+      - '.github/workflows/ctd-plugin-tests.yaml'
+  workflow_dispatch:
+    inputs:
+      t6_minutes:
+        description: Minutes of the harness's T6 (the spec's full run is 15)
+        default: '15'
+permissions:
+  contents: read
+concurrency:
+  group: ctd-plugin-tests-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: plugins/ctd-live-source
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: test/run-unit-tests.sh
+
+  e2e:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: OBS uplink, end to end
+            packages: libcurl4-openssl-dev
+            run: |
+              cmake -S test/uplink -B build-uplink-e2e -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+              cmake --build build-uplink-e2e --target ctd-uplink-e2e
+              python3 -I test/uplink/e2e/uplink_e2e.py build-uplink-e2e/ctd-uplink-e2e
+          - name: Relay feed player, end to end
+            packages: >-
+              ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libcurl4-openssl-dev
+              libobs-dev
+            run: test/relay-feed/e2e/hls-e2e.sh
+          - name: Supervised Relay link and RTSP, end to end
+            packages: >-
+              ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libcurl4-openssl-dev
+              libobs-dev
+            mediamtx: true
+            run: test/relay-feed/e2e/supervised-e2e.sh
+          - name: Nextcloud uploads, end to end
+            packages: libcurl4-openssl-dev
+            run: test/nextcloud/e2e/nc-e2e.sh
+          - name: Nextcloud uploads, quitting while recording
+            packages: libobs-dev libcurl4-openssl-dev xvfb xauth libgl1-mesa-dri libegl-mesa0
+            run: test/nextcloud/shutdown/nc-shutdown-test.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Packages
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update -q
+          # shellcheck disable=SC2086 # a list
+          sudo apt-get install -y -q --no-install-recommends $PACKAGES
+      - name: MediaMTX
+        if: matrix.mediamtx
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz" \
+            https://github.com/bluenviron/mediamtx/releases/download/v1.9.3/mediamtx_v1.9.3_linux_amd64.tar.gz
+          mkdir -p "$RUNNER_TEMP/mediamtx" && tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/mediamtx"
+          echo "MEDIAMTX=$RUNNER_TEMP/mediamtx/mediamtx" >> "$GITHUB_ENV"
+      - name: Test
+        run: ${{ matrix.run }}
+
+  hw-decode:
+    name: Hardware decoding (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26 # Apple Silicon: VideoToolbox, pictures read in place (F8)
+            expect: --expect-gpu
+          - os: ubuntu-24.04 # no GPU on the runner: software, and hw_decode_map always says no
+            expect: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: FFmpeg
+        run: |
+          if [[ "${RUNNER_OS}" == macOS ]]; then
+            brew install --quiet ffmpeg pkgconf
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg libavformat-dev libavcodec-dev libavutil-dev pkg-config
+          fi
+          ffmpeg -hide_banner -version | head -n 1
+      - name: Test clips
+        run: |
+          mkdir -p clips
+          # 8-bit H.264 (NV12), and 10-bit HEVC at an odd size (P010, padded rows)
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 10 \
+            -c:v libx264 -pix_fmt yuv420p -g 60 clips/h264-1080p.mp4
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=1918x1078:rate=30 -t 4 \
+            -c:v libx265 -pix_fmt yuv420p10le -x265-params log-level=error clips/hevc10-odd.mp4
+      - name: Test
+        run: |
+          cmake -S test/hw-decode -B build-hw-decode -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build-hw-decode
+          build-hw-decode/ctd-hw-decode-tests clips/h264-1080p.mp4 clips/hevc10-odd.mp4 ${{ matrix.expect }}
+
+  harness:
+    name: Harness scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run T1, T2, T11, T6, T18, T19, T22 and T23
+        env:
+          T6_MINUTES: ${{ inputs.t6_minutes || '3' }}
+        run: bash test/scenarios.sh T1 T2 T11 T6 T18 T19 T22 T23
+      - name: Keep the probe output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: plugin-harness-output
+          path: plugins/ctd-live-source/test/out/
+          if-no-files-found: ignore

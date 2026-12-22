@@ -16,7 +16,7 @@
     The docks keep the live status and the show actions. The page is the
     last one in the list, so OBS's own pages keep their indexes.
 
-    Called here, registered by the CTD plugin (ctd-obs-plugin, src/ui/settings-section.cpp):
+    Called here, registered by the CTD plugin (plugins/ctd-live-source/src/ui/settings-section.cpp):
 
       void ctd_settings_widget(in ptr parent, out ptr widget)
           The plugin's section as a child of parent. Without it the page

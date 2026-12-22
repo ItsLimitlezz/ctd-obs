@@ -239,7 +239,7 @@ void wsRegister()
 
 void procShowApply(void *, calldata_t *cd)
 {
-	/* The CTD plugin calls this proc with collection_path / profile_path (ctd-obs-plugin src/show/apply.c), while the
+	/* The CTD plugin calls this proc with collection_path / profile_path (plugins/ctd-live-source/src/show/apply.c), while the
 	 * spec and the obs-websocket vendor use collection / profile. Accept both names so neither caller breaks. */
 	const char *collection = calldata_string(cd, "collection");
 	const char *profile = calldata_string(cd, "profile");
@@ -333,7 +333,7 @@ void procCollectionRemove(void *, calldata_t *cd)
 }
 
 /* The other CTD OBS Web frontend hooks (F7): the plugin's ResetOutputs, SetSceneIndex, AddTransition,
- * RemoveTransition and RenameTransition vendor requests call these (ctd-obs-plugin docs/api.md, "Through CTD OBS
+ * RemoveTransition and RenameTransition vendor requests call these (plugins/ctd-live-source/docs/api.md, "Through CTD OBS
  * frontend hooks"). Any thread; the work runs on the UI thread. */
 constexpr const char *CtdFrontendHooks = "ctd_frontend_hooks,ctd_scene_collection_rename,ctd_scene_collection_remove,"
 					 "ctd_scene_set_index,ctd_transition_add,ctd_transition_remove,"

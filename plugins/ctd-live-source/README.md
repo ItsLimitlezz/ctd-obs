@@ -2,13 +2,12 @@
   <img src="data/icons/obs-plugin-256.png" alt="CTD OBS Plugin" width="112">
 </p>
 
-<h1 align="center">CTD OBS Plugin</h1>
+<h1 align="center">The CTD plugin in CTD OBS</h1>
 
 <p align="center"><b>Live SRT camera feeds in OBS that stay at the live edge for hours, fix themselves, and line up by timecode.</b></p>
 
 <p align="center">
   <a href="#set-up-in-five-minutes">Set up</a> ·
-  <a href="#install">Install</a> ·
   <a href="docs/api.md">API</a> ·
   <a href="#build">Build</a>
 </p>
@@ -31,17 +30,18 @@
 
 ## How it fits
 
-The plugin is the OBS end of the CTD family:
+The plugin is the OBS end of the CTD family. It is part of CTD OBS and isn't offered separately: to use it, use CTD
+OBS.
 
 - [**CTD Relay**](https://github.com/ItsLimitlezz/ctd-relay) sends the show everywhere after OBS: destinations, chat, and
   the events this plugin posts.
 - [**CTD Overlay**](https://github.com/ItsLimitlezz/ctd-overlay) makes the graphics, which follow OBS's scene through
   CTD Relay.
-- **CTD OBS Plugin** (this repo) brings the cameras into OBS and tells the others what OBS is doing.
+- **The CTD plugin** (this folder, built into [CTD OBS](../../README.rst)) brings the cameras into OBS and tells the others what OBS is doing.
 
 ## Set up in five minutes
 
-1. **Install** the plugin (below) and restart OBS.
+1. **Install CTD OBS** ([releases](https://github.com/ItsLimitlezz/ctd-obs/releases)). The plugin is built in.
 2. **Tools ▸ CTD Relay feed servers…** (or **Feed servers…** in the CTD Relay dock): add your MediaMTX server (its address; the API URL `http://<address>:9997` if its
    API is on) and press **Test**.
 3. **Docks ▸ CTD Relay · Feeds** (or **Incoming feeds…** in the CTD Relay dock): your streams appear, live first. Double-click one to add it to the current scene, or press
@@ -52,24 +52,6 @@ The plugin is the OBS end of the CTD family:
    OBS is doing.
 
 That's it. When something goes wrong, the Feeds dock's issues panel says what and offers the fix.
-
-## Install
-
-On Windows and macOS this build requires OBS Studio 32.2 or newer: it links the FFmpeg 8 those versions ship. (OBS 31.1
-to 32.1 shipped FFmpeg 7, which a plugin built for 32.2 can't load, and the other way round.) On Ubuntu it uses the
-system FFmpeg, like OBS does. Download the package for your platform from the [releases page](../../releases/latest):
-
-| | Package | How |
-| --- | --- | --- |
-| Windows | `ctd-live-source-<version>-windows-x64-installer.exe` | run it (close OBS first); or unpack the `.zip` into `C:\ProgramData\obs-studio\plugins\` |
-| macOS (Apple silicon and Intel) | `ctd-live-source-<version>-macos-universal.pkg` | run the installer (see below while it's unsigned) |
-| Ubuntu 24.04 | `ctd-live-source-<version>-x86_64-linux-gnu.deb` | `sudo apt install ./ctd-live-source-<version>-x86_64-linux-gnu.deb` |
-
-Restart OBS. `[CTD] live-source: plugin loaded (version <version>)` in the log means it loaded.
-
-The macOS package isn't signed by Apple yet, so macOS refuses to open it at first ("can't be opened because Apple
-cannot check it"). Open it anyway once: System Settings ▸ Privacy & Security ▸ **Open Anyway** (or Control-click the
-`.pkg` ▸ Open). It installs into your own `~/Library/Application Support/obs-studio/plugins`.
 
 ## Why it exists
 
@@ -509,51 +491,22 @@ The full contract this is written against (functional requirements, the
 failure-mode table, and acceptance tests) is in [REQUIREMENTS.md](REQUIREMENTS.md).
 Where it's going (the feeds dock, issue detection, audio repair, timecode sync) is in [SPEC.md](SPEC.md).
 
-The project uses the official
-[obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate) layout:
-CMake presets, with [`buildspec.json`](buildspec.json) pinning the OBS sources
-and the prebuilt OBS dependencies the plugin is built against. Configuring
-downloads them into `.deps/` and builds libobs from source. The plugin links the
-FFmpeg that OBS itself ships, never a bundled copy: OBS's FFmpeg is built with
-SRT (Homebrew's mainline FFmpeg, for one, is not), and on Windows and macOS the
-pinned obs-deps (2026-07-15) carry the same FFmpeg 8 build that OBS 32.2 loads at
-runtime.
+CTD OBS builds it with everything else, as the core module `ctd-live-source` (`plugins/CMakeLists.txt`), on Windows,
+macOS and Linux (for CTD OBS Server). It links the FFmpeg, libcurl and Qt that OBS itself ships, never copies of its
+own.
 
-**Windows** (Visual Studio 2022, CMake 3.28+):
+The tests don't need OBS. Each folder with a `CMakeLists.txt` under `test/` builds on its own, for example:
 
 ```bash
-cmake --preset windows-x64
-cmake --build --preset windows-x64
-cmake --install build_x64 --config RelWithDebInfo --prefix release
+cmake -S plugins/ctd-live-source/test/producer -B build-producer-tests
+cmake --build build-producer-tests && ctest --test-dir build-producer-tests --output-on-failure
 ```
 
-**macOS** (Xcode 26.5, which OBS 32.2 requires; CMake 3.28+) builds a universal plugin:
+GitHub Actions runs them on Windows, macOS and Ubuntu, with the end-to-end tests and the harness on Ubuntu
+(`.github/workflows/ctd-plugin-tests.yaml`), whenever this folder changes.
 
-```bash
-cmake --preset macos
-cmake --build --preset macos
-cmake --install build_macos --config RelWithDebInfo --prefix release
-```
-
-**Ubuntu 24.04**, with `obs-studio` from `ppa:obsproject/obs-studio`, plus
-`cmake ninja-build pkg-config build-essential libsimde-dev libavcodec-dev
-libavformat-dev libavutil-dev libswresample-dev libswscale-dev libcurl4-openssl-dev`:
-
-```bash
-cmake --preset ubuntu-x86_64 -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build --preset ubuntu-x86_64
-cmake --install build_x86_64 --prefix release
-```
-
-`release/` then holds the plugin in OBS's plugin folder layout. On Windows and
-macOS, `cmake --install` without `--prefix` installs straight into OBS's plugin
-folder (`C:\ProgramData\obs-studio\plugins` or
-`~/Library/Application Support/obs-studio/plugins`).
-
-GitHub Actions builds all three platforms on every pull request and push to
-`main`, and checks formatting (clang-format 19 for C, gersemi for CMake). To
-release, push a version tag such as `0.2.0` to `main`: CI builds everything and
-opens a draft release with the packages attached.
+It used to be its own repository, [ctd-obs-plugin](https://github.com/ItsLimitlezz/ctd-obs-plugin). Its history came
+along; each commit from then names the original.
 
 ### Code layout
 
@@ -583,8 +536,7 @@ as `--live-within 3`, `--max-gap 6`, `--max-lateness 700` and `--monotonic` make
 ctd-live-probe --host 192.0.2.10 --port 8890 --path mob944 --seconds 60
 ```
 
-Build it with the plugin by adding `-DENABLE_PROBE=ON` to the configure step, or on its own against the system FFmpeg
-with `cmake -S tools/ctd-live-probe -B build-probe`.
+Build it against the system FFmpeg with `cmake -S tools/ctd-live-probe -B build-probe`.
 
 `test/` runs the acceptance scenarios from SPEC section 10.4 against MediaMTX and an FFmpeg publisher that sends H.264
 with B-frames and AAC, with a white flash and a beep at the top of every second:

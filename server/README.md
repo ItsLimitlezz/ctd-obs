@@ -25,7 +25,7 @@ takes a while (15 to 60 minutes depending on the cores). The image isn't publish
 public release, and Juan decides when that happens.
 
 Build arguments: `CTD_OBS_COMMIT` (short commit for the version string), and `CTD_OBS_REVISION`,
-`CTD_OBS_PLUGIN_REVISION`, `CTD_OBS_CANVAS_REVISION` (full commits for the licence notices in
+`CTD_OBS_CANVAS_REVISION` (full commits for the licence notices in
 `/usr/share/doc/ctd-obs` and the image's OCI labels; `server/NOTICES.md`). Behind a proxy that intercepts TLS, pass its
 CA for npm: `--secret id=extra_ca,src=<ca.pem>`.
 
@@ -33,7 +33,6 @@ CA for npm: `--secret id=extra_ca,src=<ca.pem>`.
 docker build -f server/Dockerfile -t ctd-obs-server \
   --build-arg CTD_OBS_COMMIT=$(git rev-parse --short=7 HEAD) \
   --build-arg CTD_OBS_REVISION=$(git rev-parse HEAD) \
-  --build-arg CTD_OBS_PLUGIN_REVISION=$(git rev-parse HEAD:plugins/ctd-live-source) \
   --build-arg CTD_OBS_CANVAS_REVISION=$(git rev-parse HEAD:plugins/ctd-vertical-canvas) .
 ```
 
@@ -179,7 +178,6 @@ From the product repository (ctd-live-server-pro, ctd-obs as a submodule at `ctd
 docker build --target ctd-obs -f ctd-obs/server/Dockerfile -t ctd-obs-bundle \
   --build-arg CTD_OBS_COMMIT=$(git -C ctd-obs rev-parse --short=7 HEAD) \
   --build-arg CTD_OBS_REVISION=$(git -C ctd-obs rev-parse HEAD) \
-  --build-arg CTD_OBS_PLUGIN_REVISION=$(git -C ctd-obs rev-parse HEAD:plugins/ctd-live-source) \
   --build-arg CTD_OBS_CANVAS_REVISION=$(git -C ctd-obs rev-parse HEAD:plugins/ctd-vertical-canvas) \
   ctd-obs
 docker build --build-context ctd-obs=docker-image://ctd-obs-bundle -t product .
@@ -191,7 +189,7 @@ COPY --from=ctd-obs /out/ /
 # Relay Pro runs /opt/ctd-obs/bin/ctd-obs-server (RELAY_PRO_OBS_CMD); give the container 1 GB of /dev/shm
 ```
 
-Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION`, `CTD_OBS_PLUGIN_REVISION`,
+Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION`,
 `CTD_OBS_CANVAS_REVISION` (notices and labels); optional secret `extra_ca` (a TLS-intercepting proxy's CA, for npm).
 The build context must be the ctd-obs checkout with its submodules. In bake or compose, the same stage is a named
 context (`contexts: { ctd-obs: "target:ctd-obs" }` with the ctd-obs Dockerfile as another target). amd64 for now;

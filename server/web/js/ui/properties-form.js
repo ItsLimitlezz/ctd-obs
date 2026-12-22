@@ -1,5 +1,5 @@
 // CTD OBS Web: the one renderer behind every OBS Properties form (sources, filters, transitions, encoders, services).
-// Lane W6. It renders the schema from the CTD plugin's GetPropertiesSchema (lane W5, ctd-obs-plugin docs/api.md),
+// Lane W6. It renders the schema from the CTD plugin's GetPropertiesSchema (lane W5, plugins/ctd-live-source/docs/api.md),
 // sends changes with SetPropertiesSettings (debounced, or on OK when the object defers updates, as OBS does), and
 // re-renders from the schema that comes back, so visibility, enabled flags and list items follow the settings live.
 //
