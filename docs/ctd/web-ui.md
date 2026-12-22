@@ -273,3 +273,7 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   - the live pill and pairing banner;
   - Log out with CSRF;
   - Night/Paper, phone width, and no CSP violations.
+- **Tests for one app** (`test/suites/x-one-app.mjs`, its own fake Relay that follows the contract, and
+  `test/fake/x-one-app.mjs`): the header's words, order, heights and narrow-screen rules, the Video chip's states, the
+  footer, overlays (list, add, already, refusals, Properties, `#add-overlay`), relay feeds in Feeds, Choose camera,
+  and where capture devices go; standalone gets none of Relay's.
