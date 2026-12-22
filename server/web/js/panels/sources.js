@@ -5,6 +5,8 @@
 // and the entry points to Properties (W6), Filters (W2) and Transform (W9). The right-click menu follows OBS's order.
 
 import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModule, NEEDS_PLUGIN } from './scene-tools.js';
+import { overlayMenuItem, watchAddOverlay } from './overlay-sources.js';
+import { overlaysOn as overlaysShown } from '../core/relay-overlays.js';
 
 // source types that mean nothing on a headless server (no desktop, no speakers): shown greyed out, never created
 const NOT_ON_SERVER = /^(xshm_input|xcomposite_input|pipewire-.*capture|monitor_capture|window_capture|game_capture|display_capture|screen_capture|.*output_capture|sck_audio_capture|wasapi_process_output_capture|virtualcam)/;
@@ -370,8 +372,17 @@ export const panel = {
     }
     // under "More ▸" (true) or on the main list
     const inMore = (k) => k.device && (!!store.get('supervised') || ALWAYS_MORE.includes(baseKind(k.kind)) || noDevice.has(k.kind));
+    // after Relay added one of its overlays: show it (the list reloads on OBS's event too) and select it
+    const overlayAdded = async (r) => {
+      await load();
+      const row = r.source && list.items.find((x) => x.sourceName === r.source && x.parent === sceneName);
+      if (row) select(row);
+    };
     // anchor and parent: where a submenu opens, and the menu it goes back to (the row menu's "Add ▸")
     const addItems = (ks, anchor, parent = null) => [
+      // Relay Max: the overlays made in this app come first; one click adds one (panels/overlay-sources.js)
+      overlayMenuItem(ctx, { anchor, parent, scene: () => sceneName, added: overlayAdded }),
+      overlaysShown() ? '-' : null,
       ...ks.filter((k) => k.server && !inMore(k)).map(kindItem),
       '-',
       { label: t('Scene'), icon: 'scenes', onselect: () => addSource({ scene: true, label: t('Scene') }) },
@@ -768,6 +779,8 @@ export const panel = {
       });
       loadKinds().then(askDevices);
     });
+    // Relay Max: "#add-overlay=<id>" (Relay's Overlays page links here) asks which scene, then adds it
+    watchAddOverlay(ctx, { scenes: () => (store.get('scenes') || []).map((x) => x.sceneName), current: () => sceneName, added: overlayAdded });
     // the other lanes' modules, when they have landed
     optionalModule('../ui/properties-dialog.js').then((m) => { mods.props = m; paint(); });
     optionalModule('./filters.js').then((m) => { mods.filters = m; });

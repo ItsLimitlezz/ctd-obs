@@ -13,6 +13,7 @@
 
 import { modal } from './overlay.js';
 import { createPropertiesForm, ensureStyles, h } from './properties-form.js';
+import { overlaysOn, overlayId, overlayName, SETTINGS_KEY } from '../core/relay-overlays.js';
 
 const trFor = (ctx) => (s, vars) => {
   const out = ctx && ctx.t ? ctx.t(s, vars) : s;
@@ -45,7 +46,8 @@ export async function mountPropertiesForm(el, ctx, target, opts = {}) {
 /**
  * Opens a Properties dialog. Resolves 'ok' or 'cancel' when it closes.
  *   target  the selector (see createPropertiesForm), e.g. { target: 'input', sourceName }
- *   opts    { title, subtitle, previewSource (a source name for the live thumbnail), onClose(result) }
+ *   opts    { title, subtitle, previewSource (a source name for the live thumbnail), onClose(result),
+ *             note (an element shown under the subtitle), adapt (see createPropertiesForm) }
  */
 export function openPropertiesDialog(ctx, target, opts = {}) {
   ensureStyles();
@@ -65,7 +67,7 @@ export function openPropertiesDialog(ctx, target, opts = {}) {
   }
   const body = h('div', { class: 'pf-dialog-body' },
     opts.subtitle ? h('p', { class: 'pf-subtitle', text: opts.subtitle }) : null,
-    preview, errorBox, formHost);
+    opts.note || null, preview, errorBox, formHost);
 
   const btnDefaults = h('button', { type: 'button', class: 'btn btn-secondary', text: tr('Defaults'), disabled: true, dataset: { action: 'defaults' } });
   const btnCancel = h('button', { type: 'button', class: 'btn btn-secondary', text: tr('Cancel'), dataset: { action: 'cancel' } });
@@ -105,7 +107,7 @@ export function openPropertiesDialog(ctx, target, opts = {}) {
   m.el.prepend(h('div', { class: 'pf-stripe', 'aria-hidden': 'true' }));
   const scroller = m.el.querySelector('.modal-body') || body;
 
-  const form = createPropertiesForm(ctx.obs, target, { t: ctx.t, scroller, onError: showError });
+  const form = createPropertiesForm(ctx.obs, target, { t: ctx.t, scroller, onError: showError, adapt: opts.adapt });
 
   const setBusy = (on) => {
     for (const b of [btnDefaults, btnCancel, btnOk]) b.disabled = on || (!loaded && b !== btnCancel);
@@ -176,11 +178,39 @@ export function openPropertiesDialog(ctx, target, opts = {}) {
   return done;
 }
 
+// Relay Max: a browser source that shows one of the app's own overlays (Relay marks its settings with
+// relay_overlay_id and keeps its address right by itself). Its Properties say which overlay it is, leave the address
+// fields out, and the Defaults button leaves the mark and the address alone. Nothing changes for any other source.
+const OVERLAY_ADDRESS = ['url', 'is_local_file', 'local_file'];
+function overlayRules(tr) {
+  if (!overlaysOn()) return {};
+  const note = h('p', { class: 'pf-subtitle', hidden: true, dataset: { overlayNote: '' } });
+  let said;
+  return {
+    note,
+    adapt: (schema) => {
+      const id = overlayId(schema.settings && schema.settings[SETTINGS_KEY]);
+      note.hidden = !id;
+      if (!id) return null;
+      if (said !== id) {
+        said = id;
+        const rest = tr('Its address is kept right for you, so there is none to edit here.');
+        note.textContent = `${tr('This source shows an overlay made in this app.')} ${rest}`;
+        overlayName(id).then((name) => {
+          if (name && said === id) note.textContent = `${tr('This source shows the overlay “{name}”.', { name }).replace('{name}', name)} ${rest}`;
+        });
+      }
+      return { hide: OVERLAY_ADDRESS, keep: [SETTINGS_KEY, ...OVERLAY_ADDRESS] };
+    },
+  };
+}
+
 export function openSourceProperties(ctx, sourceName, opts = {}) {
   const tr = trFor(ctx);
   return openPropertiesDialog(ctx, { target: 'input', sourceName }, {
     title: tr("Properties for '{name}'", { name: sourceName }).replace('{name}', sourceName),
     previewSource: opts.preview === false ? undefined : sourceName,
+    ...overlayRules(tr),
     ...opts,
   });
 }

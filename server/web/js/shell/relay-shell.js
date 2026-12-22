@@ -12,6 +12,7 @@
 
 import { h, svg } from '../ui/dom.js';
 import { setRelayWords, words } from '../core/words.js';
+import { setRelayOverlays } from '../core/relay-overlays.js';
 import { t } from '../core/i18n.js';
 
 export const SHELL_PATH = '/api/pro/shell';
@@ -101,6 +102,12 @@ export function versionLabel(v) {
   return { version: `v${v.version}`, build: v.commit ? `build ${v.commit}${when ? ` (${when})` : ''}` : 'dev build' };
 }
 
+// Relay Max's overlays for the Switcher's Add source menu: { path } or undefined (core/relay-overlays.js)
+function overlaysOf(raw) {
+  const path = raw && typeof raw === 'object' ? safePath(raw.path) : undefined;
+  return path ? { path: path.replace(/\/+$/, '') } : undefined;
+}
+
 // The checked shell, or undefined when there's nothing to draw (no user, no usable menu item).
 export function readShell(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
@@ -117,6 +124,7 @@ export function readShell(body) {
     version: versionOf(body.version),
     // Relay Max's two words (Switcher, video), checked in core/words.js before they are used
     words: body.words && typeof body.words === 'object' && !Array.isArray(body.words) ? body.words : null,
+    videoOverlays: overlaysOf(body.videoOverlays),
   };
 }
 
@@ -512,6 +520,7 @@ export async function mountRelayShell({ ui, store }) {
   const shell = await fetchShell();
   if (!shell) return false;
   setRelayWords(shell.words, shell.brand);
+  setRelayOverlays(shell.videoOverlays, shell.nav.find((it) => it.id === 'overlays'));
   const pro = header(shell, {
     // whether Relay says the profile on screen is live: the stop-sending confirm warns while it is
     onLive: (live, name) => store && store.set('relayLive', live ? { name } : null),
