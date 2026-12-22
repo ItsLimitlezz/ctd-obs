@@ -48,6 +48,7 @@ target_sources(
     src/obs/ctd-settings.c
     src/obs/issues.c
     src/obs/failover-core.c
+    src/obs/failover-settings.c
     src/obs/failover.c
     src/obs/keep-live-core.c
     src/obs/keep-live.c

@@ -1,14 +1,16 @@
 /*
- * CTD ▸ Failover… (Tools ▸ CTD failover outside CTD OBS; CTD OBS F2): what to do when a feed on program dies. One switch for the whole thing, the
- * fallback scenes in order, and per feed: what counts as dead (no signal, colour bars, a saved picture, frozen) and
- * whether it has a scene of its own to go to. The settings belong to the scene collection; Save writes them into it.
- * The rules themselves are src/obs/failover-core.c.
+ * CTD ▸ Failover… (Tools ▸ CTD failover outside CTD OBS; CTD OBS F2): what to do when a feed on program dies. A choice
+ * of canvas at the top, Main or Vertical, and for the chosen one: its switch, its fallback scenes in order, and each
+ * feed's own scene to go to ("Go to"). The rest is the same for both canvases and stays where it is whichever is
+ * chosen: per feed what counts as dead (no signal, colour bars, a saved picture, frozen), and the waits. The settings
+ * belong to the scene collection; Save writes them into it. The rules themselves are src/obs/failover-core.c.
  */
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 
 #include <QAbstractItemView>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -21,6 +23,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStringList>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -50,10 +53,19 @@ void copyName(char *dst, const QString &text)
 	snprintf(dst, FO_NAME_MAX, "%s", text.toUtf8().constData());
 }
 
-/* every scene of the collection, in OBS's order */
-QStringList sceneNames()
+/* every scene of a canvas. Main's come from the frontend, in OBS's order; the vertical canvas's from that canvas.
+ * The two are never mixed: the same name can be a different scene on each. */
+QStringList sceneNames(enum fo_canvas canvas)
 {
 	QStringList names;
+	if (canvas == FO_VERTICAL) {
+		failover_vertical_scenes(
+			[](void *param, const char *name) {
+				static_cast<QStringList *>(param)->append(QString::fromUtf8(name));
+			},
+			&names);
+		return names;
+	}
 	struct obs_frontend_source_list scenes = {};
 	obs_frontend_get_scenes(&scenes);
 	for (size_t i = 0; i < scenes.sources.num; i++) {
@@ -63,6 +75,22 @@ QStringList sceneNames()
 	}
 	obs_frontend_source_list_free(&scenes);
 	return names;
+}
+
+/* why the vertical canvas can't fail over right now, in a short line; nullptr when it can */
+const char *verticalNoteKey()
+{
+	switch (failover_vertical_state()) {
+	case FAILOVER_VERTICAL_MISSING:
+		return "Failover.Vertical.Missing";
+	case FAILOVER_VERTICAL_OFF:
+		return "Failover.Vertical.Off";
+	case FAILOVER_VERTICAL_NO_SCENES:
+		return "Failover.Vertical.NoScenes";
+	case FAILOVER_VERTICAL_READY:
+		break;
+	}
+	return nullptr;
 }
 
 bool collectFeed(void *param, obs_source_t *source)
@@ -92,7 +120,13 @@ QTableWidgetItem *checkItem(bool on)
 	return item;
 }
 
-enum Column { ColFeed, ColWatch, ColSignal, ColBars, ColFrozen, ColPicture, ColTarget, ColCount };
+/* one "Go to" column per canvas; only the chosen canvas's is shown */
+enum Column { ColFeed, ColWatch, ColSignal, ColBars, ColFrozen, ColPicture, ColTarget, ColTargetVertical, ColCount };
+
+int targetColumn(int canvas)
+{
+	return canvas == FO_VERTICAL ? ColTargetVertical : ColTarget;
+}
 
 class FailoverDialog : public QDialog {
 public:
@@ -102,60 +136,31 @@ public:
 		setWindowIcon(ctdIcon("obs-plugin-64.png"));
 		ctd::applyTheme(this);
 		failover_get_config(config_.get());
-		scenes_ = sceneNames();
 
 		auto *outer = new QVBoxLayout(this);
 		outer->addLayout(ctdHeader(this, "obs-plugin-64.png", uiText("Failover.Title")));
 
-		enabled_ = new QCheckBox(uiText("Failover.Enabled"), this);
-		enabled_->setChecked(config_->enabled);
-		outer->addWidget(enabled_);
-		auto *intro = new QLabel(uiText("Failover.Intro"), this);
-		intro->setWordWrap(true);
-		outer->addWidget(intro);
-
-		auto *timing = new QFormLayout();
-		delay_ = new QSpinBox(this);
-		delay_->setRange(FO_DELAY_MIN_MS / 1000, FO_DELAY_MAX_MS / 1000);
-		delay_->setSuffix(uiText("Failover.Seconds"));
-		delay_->setValue(config_->delay_ms / 1000);
-		timing->addRow(uiText("Failover.Delay"), delay_);
-		outer->addLayout(timing);
-
-		/* the fallback list */
-		outer->addWidget(ctd::eyebrow(uiText("Failover.Scenes"), this));
-		auto *scenesHelp = new QLabel(uiText("Failover.Scenes.Help"), this);
-		scenesHelp->setWordWrap(true);
-		outer->addWidget(scenesHelp);
-		auto *sceneRow = new QHBoxLayout();
-		list_ = new QListWidget(this);
-		list_->setMinimumHeight(96);
-		for (size_t i = 0; i < config_->scene_count; i++)
-			list_->addItem(QString::fromUtf8(config_->scenes[i]));
-		sceneRow->addWidget(list_, 1);
-		auto *sceneButtons = new QVBoxLayout();
-		scenePick_ = new QComboBox(this);
-		scenePick_->addItems(scenes_);
-		scenePick_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-		scenePick_->setMinimumContentsLength(14);
-		auto *add = new QPushButton(uiText("Failover.Scenes.Add"), this);
-		auto *remove = new QPushButton(uiText("Failover.Scenes.Remove"), this);
-		auto *up = new QPushButton(uiText("Failover.Scenes.Up"), this);
-		auto *down = new QPushButton(uiText("Failover.Scenes.Down"), this);
-		for (QPushButton *b : {add, remove, up, down})
+		/* which canvas the part below is about */
+		auto *choice = new QHBoxLayout();
+		choice->setSpacing(0);
+		canvasChoice_ = new QButtonGroup(this);
+		canvasChoice_->setExclusive(true);
+		const char *const choiceKeys[FO_CANVASES] = {"Failover.Canvas.Main", "Failover.Canvas.Vertical"};
+		for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+			auto *b = new QPushButton(uiText(choiceKeys[canvas]), this);
+			b->setCheckable(true);
 			ctd::button(b);
-		sceneButtons->addWidget(scenePick_);
-		sceneButtons->addWidget(add);
-		sceneButtons->addWidget(remove);
-		sceneButtons->addWidget(up);
-		sceneButtons->addWidget(down);
-		sceneButtons->addStretch(1);
-		sceneRow->addLayout(sceneButtons);
-		outer->addLayout(sceneRow);
-		connect(add, &QPushButton::clicked, this, [this] { addScene(); });
-		connect(remove, &QPushButton::clicked, this, [this] { delete list_->takeItem(list_->currentRow()); });
-		connect(up, &QPushButton::clicked, this, [this] { moveScene(-1); });
-		connect(down, &QPushButton::clicked, this, [this] { moveScene(1); });
+			canvasChoice_->addButton(b, canvas);
+			choice->addWidget(b);
+		}
+		choice->addStretch(1);
+		outer->addLayout(choice);
+
+		/* the chosen canvas's own: its switch and its fallback list */
+		pages_ = new QStackedWidget(this);
+		for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+			pages_->addWidget(canvasPage(static_cast<enum fo_canvas>(canvas)));
+		outer->addWidget(pages_);
 
 		/* per feed */
 		outer->addWidget(ctd::eyebrow(uiText("Failover.Feeds"), this));
@@ -164,7 +169,7 @@ public:
 		table_->setHorizontalHeaderLabels({uiText("Failover.Col.Feed"), uiText("Failover.Col.Watch"),
 						   uiText("Failover.Col.Signal"), uiText("Failover.Col.Bars"),
 						   uiText("Failover.Col.Frozen"), uiText("Failover.Col.Picture"),
-						   uiText("Failover.Col.Target")});
+						   uiText("Failover.Col.Target"), uiText("Failover.Col.Target")});
 		table_->verticalHeader()->setVisible(false);
 		table_->setSelectionMode(QAbstractItemView::NoSelection);
 		table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -178,7 +183,13 @@ public:
 		empty_->setVisible(rows_.empty());
 		outer->addWidget(empty_);
 
+		/* the same for both canvases */
 		auto *more = new QFormLayout();
+		delay_ = new QSpinBox(this);
+		delay_->setRange(FO_DELAY_MIN_MS / 1000, FO_DELAY_MAX_MS / 1000);
+		delay_->setSuffix(uiText("Failover.Seconds"));
+		delay_->setValue(config_->delay_ms / 1000);
+		more->addRow(uiText("Failover.Delay"), delay_);
 		frozen_ = new QSpinBox(this);
 		frozen_->setRange(1, 600);
 		frozen_->setSuffix(uiText("Failover.Seconds"));
@@ -215,7 +226,9 @@ public:
 			accept();
 		});
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-		resize(760, 640);
+		connect(canvasChoice_, &QButtonGroup::idClicked, this, [this](int canvas) { showCanvas(canvas); });
+		showCanvas(FO_MAIN);
+		resize(760, 680);
 	}
 
 private:
@@ -224,31 +237,116 @@ private:
 		bool hasPicture = false;
 		std::array<uint8_t, FO_GRID_BYTES> picture{};
 		QPushButton *pictureButton = nullptr;
-		QComboBox *target = nullptr;
+		QComboBox *target[FO_CANVASES] = {nullptr, nullptr};
 	};
 
-	void addScene()
+	/* what one canvas has of its own */
+	struct Canvas {
+		QStringList scenes; /* the scenes it has now */
+		QCheckBox *enabled = nullptr;
+		QListWidget *list = nullptr;
+		QComboBox *scenePick = nullptr;
+	};
+
+	/* One canvas's page: its switch, what it does, and its fallback list. The vertical canvas's also says, in a
+	 * line, when that canvas can't be switched at all. */
+	QWidget *canvasPage(enum fo_canvas which)
 	{
-		const QString name = scenePick_->currentText();
-		if (name.isEmpty() || list_->count() >= FO_MAX_SCENES)
-			return;
-		for (int i = 0; i < list_->count(); i++) {
-			if (list_->item(i)->text() == name)
-				return; /* each scene once */
+		const bool vertical = which == FO_VERTICAL;
+		Canvas &canvas = canvas_[which];
+		canvas.scenes = sceneNames(which);
+		const struct fo_canvas_config &saved = config_->canvas[which];
+
+		auto *page = new QWidget(this);
+		auto *layout = new QVBoxLayout(page);
+		layout->setContentsMargins(0, 0, 0, 0);
+		canvas.enabled =
+			new QCheckBox(uiText(vertical ? "Failover.Vertical.Enabled" : "Failover.Enabled"), page);
+		canvas.enabled->setChecked(saved.enabled);
+		layout->addWidget(canvas.enabled);
+		if (const char *note = vertical ? verticalNoteKey() : nullptr) {
+			auto *why = new QLabel(uiText(note), page);
+			why->setWordWrap(true);
+			ctd::setWarning(why, true);
+			layout->addWidget(why);
 		}
-		list_->addItem(name);
-		list_->setCurrentRow(list_->count() - 1);
+		auto *intro = new QLabel(uiText(vertical ? "Failover.Vertical.Intro" : "Failover.Intro"), page);
+		intro->setWordWrap(true);
+		layout->addWidget(intro);
+
+		/* the fallback list */
+		layout->addWidget(ctd::eyebrow(uiText("Failover.Scenes"), page));
+		auto *scenesHelp = new QLabel(uiText("Failover.Scenes.Help"), page);
+		scenesHelp->setWordWrap(true);
+		layout->addWidget(scenesHelp);
+		auto *sceneRow = new QHBoxLayout();
+		canvas.list = new QListWidget(page);
+		canvas.list->setMinimumHeight(96);
+		for (size_t i = 0; i < saved.scene_count; i++)
+			canvas.list->addItem(QString::fromUtf8(saved.scenes[i]));
+		sceneRow->addWidget(canvas.list, 1);
+		auto *sceneButtons = new QVBoxLayout();
+		canvas.scenePick = new QComboBox(page);
+		canvas.scenePick->addItems(canvas.scenes);
+		canvas.scenePick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		canvas.scenePick->setMinimumContentsLength(14);
+		auto *add = new QPushButton(uiText("Failover.Scenes.Add"), page);
+		auto *remove = new QPushButton(uiText("Failover.Scenes.Remove"), page);
+		auto *up = new QPushButton(uiText("Failover.Scenes.Up"), page);
+		auto *down = new QPushButton(uiText("Failover.Scenes.Down"), page);
+		for (QPushButton *b : {add, remove, up, down})
+			ctd::button(b);
+		sceneButtons->addWidget(canvas.scenePick);
+		sceneButtons->addWidget(add);
+		sceneButtons->addWidget(remove);
+		sceneButtons->addWidget(up);
+		sceneButtons->addWidget(down);
+		sceneButtons->addStretch(1);
+		sceneRow->addLayout(sceneButtons);
+		layout->addLayout(sceneRow);
+		QListWidget *list = canvas.list;
+		connect(add, &QPushButton::clicked, this, [this, which] { addScene(canvas_[which]); });
+		connect(remove, &QPushButton::clicked, this, [list] { delete list->takeItem(list->currentRow()); });
+		connect(up, &QPushButton::clicked, this, [this, which] { moveScene(canvas_[which], -1); });
+		connect(down, &QPushButton::clicked, this, [this, which] { moveScene(canvas_[which], 1); });
+		return page;
 	}
 
-	void moveScene(int by)
+	/* Main or Vertical was chosen: its page, and its "Go to" column in the feeds table */
+	void showCanvas(int canvas)
 	{
-		const int row = list_->currentRow();
-		const int to = row + by;
-		if (row < 0 || to < 0 || to >= list_->count())
+		pages_->setCurrentIndex(canvas);
+		for (int other = 0; other < FO_CANVASES; other++) {
+			QAbstractButton *b = canvasChoice_->button(other);
+			b->setChecked(other == canvas);
+			b->setProperty("ctdRole", other == canvas ? "primary" : "secondary");
+			ctd::repolish(b);
+			table_->setColumnHidden(targetColumn(other), other != canvas);
+		}
+	}
+
+	void addScene(Canvas &canvas)
+	{
+		const QString name = canvas.scenePick->currentText();
+		if (name.isEmpty() || canvas.list->count() >= FO_MAX_SCENES)
 			return;
-		QListWidgetItem *item = list_->takeItem(row);
-		list_->insertItem(to, item);
-		list_->setCurrentRow(to);
+		for (int i = 0; i < canvas.list->count(); i++) {
+			if (canvas.list->item(i)->text() == name)
+				return; /* each scene once */
+		}
+		canvas.list->addItem(name);
+		canvas.list->setCurrentRow(canvas.list->count() - 1);
+	}
+
+	void moveScene(Canvas &canvas, int by)
+	{
+		const int row = canvas.list->currentRow();
+		const int to = row + by;
+		if (row < 0 || to < 0 || to >= canvas.list->count())
+			return;
+		QListWidgetItem *item = canvas.list->takeItem(row);
+		canvas.list->insertItem(to, item);
+		canvas.list->setCurrentRow(to);
 	}
 
 	void fillFeeds()
@@ -281,19 +379,24 @@ private:
 			table_->setCellWidget(i, ColPicture, row.pictureButton);
 			connect(row.pictureButton, &QPushButton::clicked, this, [this, i] { togglePicture(i); });
 
-			row.target = new QComboBox(table_);
-			row.target->addItem(uiText("Failover.Target.List"), QString());
-			for (const QString &scene : scenes_)
-				row.target->addItem(scene, scene);
-			const QString target = QString::fromUtf8(rule.target);
-			int index = row.target->findData(target);
-			if (index < 0 && !target.isEmpty()) {
-				/* a scene that no longer exists: kept as it is, so nothing is lost by opening this window */
-				row.target->addItem(target, target);
-				index = row.target->count() - 1;
+			/* its own scene to go to, on each canvas: scenes of that canvas only */
+			for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+				auto *pick = new QComboBox(table_);
+				pick->addItem(uiText("Failover.Target.List"), QString());
+				for (const QString &scene : canvas_[canvas].scenes)
+					pick->addItem(scene, scene);
+				const QString target = QString::fromUtf8(rule.target[canvas]);
+				int index = pick->findData(target);
+				if (index < 0 && !target.isEmpty()) {
+					/* a scene that no longer exists (or a vertical canvas that is missing here): kept
+					 * as it is, so nothing is lost by opening this window */
+					pick->addItem(target, target);
+					index = pick->count() - 1;
+				}
+				pick->setCurrentIndex(index < 0 ? 0 : index);
+				table_->setCellWidget(i, targetColumn(canvas), pick);
+				row.target[canvas] = pick;
 			}
-			row.target->setCurrentIndex(index < 0 ? 0 : index);
-			table_->setCellWidget(i, ColTarget, row.target);
 
 			rows_.push_back(row);
 			labelPicture(i);
@@ -342,14 +445,18 @@ private:
 	void save()
 	{
 		struct fo_config *c = config_.get();
-		c->enabled = enabled_->isChecked();
 		c->delay_ms = delay_->value() * 1000;
 		c->frozen_ms = frozen_->value() * 1000;
 		c->return_when_back = return_->isChecked();
 		c->return_after_ms = returnAfter_->value() * 1000;
-		c->scene_count = 0;
-		for (int i = 0; i < list_->count() && c->scene_count < FO_MAX_SCENES; i++)
-			copyName(c->scenes[c->scene_count++], list_->item(i)->text());
+		for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+			struct fo_canvas_config *own = &c->canvas[canvas];
+			const QListWidget *list = canvas_[canvas].list;
+			own->enabled = canvas_[canvas].enabled->isChecked();
+			own->scene_count = 0;
+			for (int i = 0; i < list->count() && own->scene_count < FO_MAX_SCENES; i++)
+				copyName(own->scenes[own->scene_count++], list->item(i)->text());
+		}
 
 		/* the feeds listed here get the rule shown; rules for feeds that aren't in this collection right now
 		 * (a source removed for tonight) are kept as they were */
@@ -373,7 +480,8 @@ private:
 			rule->on_frozen = checked(r, ColFrozen);
 			rule->has_reference = row.hasPicture;
 			memcpy(rule->reference, row.picture.data(), FO_GRID_BYTES);
-			copyName(rule->target, row.target->currentData().toString());
+			for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+				copyName(rule->target[canvas], row.target[canvas]->currentData().toString());
 		}
 		for (size_t i = 0; i < kept.size() && c->rule_count < FO_MAX_RULES; i++)
 			c->rules[c->rule_count++] = kept[i];
@@ -383,12 +491,11 @@ private:
 	}
 
 	std::unique_ptr<struct fo_config> config_; /* some tens of kilobytes: not on the stack */
-	QStringList scenes_;
+	Canvas canvas_[FO_CANVASES];
 	std::vector<Row> rows_;
-	QCheckBox *enabled_ = nullptr;
+	QButtonGroup *canvasChoice_ = nullptr;
+	QStackedWidget *pages_ = nullptr;
 	QSpinBox *delay_ = nullptr;
-	QListWidget *list_ = nullptr;
-	QComboBox *scenePick_ = nullptr;
 	QTableWidget *table_ = nullptr;
 	QLabel *empty_ = nullptr;
 	QSpinBox *frozen_ = nullptr;

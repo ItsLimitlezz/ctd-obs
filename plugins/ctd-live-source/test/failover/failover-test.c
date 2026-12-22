@@ -147,8 +147,10 @@ static const struct fo_scene SCENES[] = {
 static const char *const V_NAMESAKE_CLUB_SOURCES[] = {"Roof cam"};
 static const char *const V_NAMESAKE_BRB_SOURCES[] = {"Crowd cam"};
 static const struct fo_scene V_SCENES[] = {
-	{"V Club", CLUB_SOURCES, 1, NULL},        {"V DJ", DJ_SOURCES, 1, NULL},
-	{"Club", V_NAMESAKE_CLUB_SOURCES, 1, NULL}, {"BRB", V_NAMESAKE_BRB_SOURCES, 1, NULL},
+	{"V Club", CLUB_SOURCES, 1, NULL},
+	{"V DJ", DJ_SOURCES, 1, NULL},
+	{"Club", V_NAMESAKE_CLUB_SOURCES, 1, NULL},
+	{"BRB", V_NAMESAKE_BRB_SOURCES, 1, NULL},
 	{"V Logo", NULL, 0, NULL},
 };
 #define V_SCENE_COUNT (sizeof(V_SCENES) / sizeof(V_SCENES[0]))
@@ -159,7 +161,7 @@ struct show {
 	bool signal[SOURCES];
 	long frozen[SOURCES];
 	const uint8_t *grid[SOURCES];
-	bool gone[SOURCES]; /* not sampled at all (removed, or disconnected on purpose) */
+	bool gone[SOURCES];        /* not sampled at all (removed, or disconnected on purpose) */
 	char program[FO_NAME_MAX]; /* the main canvas */
 	uint64_t now;
 	int switches; /* the plugin's, on the main canvas */
@@ -1090,7 +1092,7 @@ static void test_waits_per_canvas(void)
 	CHECK(tick(500) == FO_NONE);
 	CHECK(show.vswitches == 1);
 	CHECK_STR(show.vertical, "V DJ");
-	show.signal[1] = false; /* DJ cam: on both now */
+	show.signal[1] = false;        /* DJ cam: on both now */
 	CHECK(tick(500) == FO_SWITCH); /* main, half a second after the vertical canvas's switch */
 	CHECK(show.vswitches == 1);    /* the vertical canvas itself waits out its 3 s */
 	tick(2000);

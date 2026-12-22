@@ -3,18 +3,29 @@
  *
  * Threads:
  *   - "ctd-failover" checks twice a second: it reads every CTD Live Source's state (and its picture, for the sources
- *     that match pictures), which watched sources each scene shows, and the program scene; then asks the rules what to
- *     do. Only this thread touches `state`. Inside obs_enum_sources (OBS's global sources lock) it only takes a
- *     reference to each CTD Live Source; their state is read after the lock is released. While failover is off it
- *     reads no feeds at all, only what is on program (for the issues).
- *   - a switch is made on the UI thread (obs_queue_task), through the frontend, so it uses the current transition
- *     and, in Studio Mode, moves program and leaves preview alone. The task looks at program again first: if the
- *     operator cut somewhere else after the check, or the request is stale, nothing is switched or announced.
- *   - `config`, the status and the on-program list are shared, under `lock`. The lock is never held while calling
- *     into libobs.
+ *     that match pictures), once for both canvases; which watched sources each scene of each canvas shows; and each
+ *     canvas's program scene. Then it asks the rules what to do. Only this thread touches `state`. Inside
+ *     obs_enum_sources (OBS's global sources lock) it only takes a reference to each CTD Live Source; their state is
+ *     read after the lock is released. While failover is off for both canvases it reads no feeds at all, only what
+ *     is on program (for the issues).
+ *   - a switch is made on the UI thread (obs_queue_task, never waited for). Main: through the frontend, so it uses the
+ *     current transition and, in Studio Mode, moves program and leaves preview alone. The vertical canvas: through
+ *     its own switch (proc ctd_vertical_failover_switch, which is the canvas dock's SwitchScene), so it uses the
+ *     vertical canvas's transition. The task looks at that canvas's program again first: if the operator cut
+ *     somewhere else after the check, or the request is stale, nothing is switched or announced.
+ *   - `config`, the status, the on-program lists and the vertical canvas's size are shared, under `lock`. The lock is
+ *     never held while calling into libobs.
+ *
+ * The vertical canvas is the canvas named "Vertical" (plugins/ctd-vertical-canvas makes one, whatever its docks).
+ * Its scenes are always looked up in that canvas and main's in the main canvas, never by name across: the same name
+ * can be a scene of each. It is read straight from libobs (its program is channel 0, like main's), and whether it is
+ * switched on comes from ctd_vertical_get_enabled (an atomic read, any thread). Its size, which linked scenes are
+ * stored under, is read on the UI thread: the canvas's video comes and goes there, and reading it elsewhere would
+ * race with switching the canvas off.
  */
 
 #include "failover.h"
+#include "failover-settings.h"
 #include "ws-vendor.h"
 #include "../multistream.h"
 
@@ -36,6 +47,8 @@
 #define MAX_NESTING 8          /* scenes inside scenes */
 #define SAVE_KEY "ctd-failover"
 #define LIVE_SOURCE_ID "ctd_live_source"
+#define VERTICAL_CANVAS "Vertical"
+#define VERTICAL_CANVAS_LEGACY "Aitum Vertical" /* until the vertical canvas renames it, as it loads */
 
 struct sampled {
 	char name[FO_NAME_MAX];
@@ -47,6 +60,7 @@ struct sampled {
 
 struct scene_view {
 	char name[FO_NAME_MAX];
+	char linked[FO_NAME_MAX]; /* a main scene: the vertical scene its link names, "" for none */
 	DARRAY(char *) sources;
 };
 
@@ -58,13 +72,17 @@ static struct {
 	bool lock_ready;       /* the lock outlives a failed start: readers may still come */
 	volatile long reset;   /* forget what was seen and wait out the start-up grace */
 	volatile long closing; /* OBS is exiting: no more switches */
-	volatile long skipped; /* the UI thread did not make the last switch asked for: forget it */
+	/* per canvas: the UI thread did not make the last switch asked for: forget it */
+	volatile long skipped[FO_CANVASES];
+	volatile long size_asked; /* the UI thread has yet to answer what size the vertical canvas is */
 
 	/* under lock */
 	struct fo_config config;
 	struct failover_status status;
-	size_t on_program_count;
-	char on_program[FO_MAX_SOURCES][FO_NAME_MAX];
+	size_t on_program_count[FO_CANVASES];
+	char on_program[FO_CANVASES][FO_MAX_SOURCES][FO_NAME_MAX];
+	uint32_t vertical_width; /* 0 until the UI thread has read it, and while the canvas has no video */
+	uint32_t vertical_height;
 
 	/* the thread's own */
 	struct fo_state state;
@@ -83,107 +101,6 @@ static int64_t epoch_ms(void)
 
 /* ------------------------------------------------------------- settings -- */
 
-static void config_from_data(struct fo_config *c, obs_data_t *data)
-{
-	fo_config_defaults(c);
-	if (!data)
-		return;
-	obs_data_set_default_int(data, "delayMs", FO_DELAY_DEFAULT_MS);
-	obs_data_set_default_int(data, "frozenMs", FO_FROZEN_DEFAULT_MS);
-	obs_data_set_default_int(data, "tolerance", FO_TOLERANCE_DEFAULT);
-	obs_data_set_default_int(data, "returnAfterMs", FO_RETURN_DEFAULT_MS);
-	obs_data_set_default_bool(data, "watchAll", true);
-	c->enabled = obs_data_get_bool(data, "enabled");
-	c->delay_ms = (int)obs_data_get_int(data, "delayMs");
-	c->frozen_ms = (int)obs_data_get_int(data, "frozenMs");
-	c->tolerance = (int)obs_data_get_int(data, "tolerance");
-	c->return_when_back = obs_data_get_bool(data, "returnWhenBack");
-	c->return_after_ms = (int)obs_data_get_int(data, "returnAfterMs");
-	c->watch_all = obs_data_get_bool(data, "watchAll");
-
-	obs_data_array_t *scenes = obs_data_get_array(data, "scenes");
-	const size_t scene_count = scenes ? obs_data_array_count(scenes) : 0;
-	for (size_t i = 0; i < scene_count && c->scene_count < FO_MAX_SCENES; i++) {
-		obs_data_t *item = obs_data_array_item(scenes, i);
-		snprintf(c->scenes[c->scene_count++], FO_NAME_MAX, "%s", obs_data_get_string(item, "name"));
-		obs_data_release(item);
-	}
-	obs_data_array_release(scenes);
-
-	obs_data_array_t *sources = obs_data_get_array(data, "sources");
-	const size_t source_count = sources ? obs_data_array_count(sources) : 0;
-	for (size_t i = 0; i < source_count && c->rule_count < FO_MAX_RULES; i++) {
-		obs_data_t *item = obs_data_array_item(sources, i);
-		struct fo_rule *r = &c->rules[c->rule_count++];
-		fo_rule_defaults(r, obs_data_get_string(item, "source"));
-		obs_data_set_default_bool(item, "watch", true);
-		obs_data_set_default_bool(item, "signalLost", true);
-		obs_data_set_default_bool(item, "bars", true);
-		r->watch = obs_data_get_bool(item, "watch");
-		r->on_signal_lost = obs_data_get_bool(item, "signalLost");
-		r->on_bars = obs_data_get_bool(item, "bars");
-		r->on_frozen = obs_data_get_bool(item, "frozen");
-		r->has_reference = fo_grid_from_hex(obs_data_get_string(item, "picture"), r->reference);
-		snprintf(r->target, FO_NAME_MAX, "%s", obs_data_get_string(item, "target"));
-		obs_data_release(item);
-	}
-	obs_data_array_release(sources);
-	fo_config_sanitize(c);
-}
-
-static obs_data_t *config_to_data(const struct fo_config *c)
-{
-	obs_data_t *data = obs_data_create();
-	obs_data_set_bool(data, "enabled", c->enabled);
-	obs_data_set_int(data, "delayMs", c->delay_ms);
-	obs_data_set_int(data, "frozenMs", c->frozen_ms);
-	obs_data_set_int(data, "tolerance", c->tolerance);
-	obs_data_set_bool(data, "returnWhenBack", c->return_when_back);
-	obs_data_set_int(data, "returnAfterMs", c->return_after_ms);
-	obs_data_set_bool(data, "watchAll", c->watch_all);
-	obs_data_array_t *scenes = obs_data_array_create();
-	for (size_t i = 0; i < c->scene_count; i++) {
-		obs_data_t *item = obs_data_create();
-		obs_data_set_string(item, "name", c->scenes[i]);
-		obs_data_array_push_back(scenes, item);
-		obs_data_release(item);
-	}
-	obs_data_set_array(data, "scenes", scenes);
-	obs_data_array_release(scenes);
-	obs_data_array_t *sources = obs_data_array_create();
-	for (size_t i = 0; i < c->rule_count; i++) {
-		const struct fo_rule *r = &c->rules[i];
-		obs_data_t *item = obs_data_create();
-		obs_data_set_string(item, "source", r->source);
-		obs_data_set_bool(item, "watch", r->watch);
-		obs_data_set_bool(item, "signalLost", r->on_signal_lost);
-		obs_data_set_bool(item, "bars", r->on_bars);
-		obs_data_set_bool(item, "frozen", r->on_frozen);
-		if (r->has_reference) {
-			char hex[FO_GRID_HEX];
-			fo_grid_to_hex(r->reference, hex);
-			obs_data_set_string(item, "picture", hex);
-		}
-		obs_data_set_string(item, "target", r->target);
-		obs_data_array_push_back(sources, item);
-		obs_data_release(item);
-	}
-	obs_data_set_array(data, "sources", sources);
-	obs_data_array_release(sources);
-	return data;
-}
-
-/* Nothing the operator ever set: a missing block loads as exactly this (config_from_data starts from the defaults). */
-static bool config_is_default(const struct fo_config *c)
-{
-	struct fo_config d;
-	fo_config_defaults(&d);
-	return c->enabled == d.enabled && c->delay_ms == d.delay_ms && c->frozen_ms == d.frozen_ms &&
-	       c->tolerance == d.tolerance && c->return_when_back == d.return_when_back &&
-	       c->return_after_ms == d.return_after_ms && c->watch_all == d.watch_all && c->scene_count == 0 &&
-	       c->rule_count == 0;
-}
-
 /* The scene collection is being saved (write ours into it) or was just loaded (read ours, or the defaults). */
 static void save_cb(obs_data_t *save_data, bool saving, void *unused)
 {
@@ -191,15 +108,15 @@ static void save_cb(obs_data_t *save_data, bool saving, void *unused)
 	static struct fo_config scratch; /* UI thread only; too big for a stack */
 	if (saving) {
 		failover_get_config(&scratch);
-		if (config_is_default(&scratch))
+		if (failover_config_is_default(&scratch))
 			return; /* untouched: no block in the collection, and the defaults on load */
-		obs_data_t *data = config_to_data(&scratch);
+		obs_data_t *data = failover_config_to_data(&scratch);
 		obs_data_set_obj(save_data, SAVE_KEY, data);
 		obs_data_release(data);
 		return;
 	}
 	obs_data_t *data = obs_data_get_obj(save_data, SAVE_KEY);
-	config_from_data(&scratch, data);
+	failover_config_from_data(&scratch, data);
 	obs_data_release(data);
 	pthread_mutex_lock(&fo.lock);
 	fo.config = scratch;
@@ -238,18 +155,126 @@ void failover_get_status(struct failover_status *out)
 	pthread_mutex_unlock(&fo.lock);
 }
 
-bool failover_source_on_program(const char *source, char *scene, size_t scene_size)
+bool failover_source_seen(const char *source, struct failover_seen *out)
 {
-	bool found = false;
+	memset(out, 0, sizeof(*out));
 	if (!fo.lock_ready)
 		return false;
 	pthread_mutex_lock(&fo.lock);
-	for (size_t i = 0; i < fo.on_program_count && !found; i++)
-		found = strcmp(fo.on_program[i], source ? source : "") == 0;
-	if (found && scene && scene_size)
-		snprintf(scene, scene_size, "%s", fo.status.program);
+	for (size_t i = 0; i < fo.on_program_count[FO_MAIN] && !out->on_main; i++)
+		out->on_main = strcmp(fo.on_program[FO_MAIN][i], source ? source : "") == 0;
+	for (size_t i = 0; i < fo.on_program_count[FO_VERTICAL] && !out->on_vertical; i++)
+		out->on_vertical = strcmp(fo.on_program[FO_VERTICAL][i], source ? source : "") == 0;
+	if (out->on_main)
+		snprintf(out->scene, sizeof(out->scene), "%s", fo.status.program);
+	if (out->on_vertical)
+		snprintf(out->vertical_scene, sizeof(out->vertical_scene), "%s", fo.status.vertical_program);
 	pthread_mutex_unlock(&fo.lock);
-	return found;
+	return out->on_main || out->on_vertical;
+}
+
+/* ---------------------------------------------------- the vertical canvas -- */
+
+/* The vertical canvas, or NULL: a reference the caller releases. Any thread. */
+static obs_canvas_t *vertical_canvas(void)
+{
+	obs_canvas_t *canvas = obs_get_canvas_by_name(VERTICAL_CANVAS);
+	if (!canvas)
+		canvas = obs_get_canvas_by_name(VERTICAL_CANVAS_LEGACY);
+	if (canvas && obs_canvas_removed(canvas)) {
+		obs_canvas_release(canvas);
+		canvas = NULL;
+	}
+	return canvas;
+}
+
+/* The vertical canvas's own on/off switch (proc ctd_vertical_get_enabled: an atomic read, any thread). found: there
+ * is a vertical canvas plugin that has the switch. */
+static bool vertical_switched_on(bool *found)
+{
+	calldata_t cd = {0};
+	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_vertical_get_enabled", &cd);
+	const bool on = called && calldata_bool(&cd, "enabled");
+	calldata_free(&cd);
+	if (found)
+		*found = called;
+	return on;
+}
+
+static bool count_scene(void *param, obs_source_t *source)
+{
+	if (!obs_source_is_group(source))
+		++*(size_t *)param;
+	return true;
+}
+
+/* canvas: the vertical canvas when there is one (a reference for the caller), whatever the answer */
+static enum failover_vertical vertical_state(obs_canvas_t **canvas)
+{
+	bool found = false;
+	const bool on = vertical_switched_on(&found);
+	*canvas = found ? vertical_canvas() : NULL;
+	if (!*canvas)
+		return FAILOVER_VERTICAL_MISSING;
+	if (!on)
+		return FAILOVER_VERTICAL_OFF;
+	size_t scenes = 0;
+	obs_canvas_enum_scenes(*canvas, count_scene, &scenes);
+	return scenes ? FAILOVER_VERTICAL_READY : FAILOVER_VERTICAL_NO_SCENES;
+}
+
+enum failover_vertical failover_vertical_state(void)
+{
+	obs_canvas_t *canvas = NULL;
+	const enum failover_vertical state = vertical_state(&canvas);
+	obs_canvas_release(canvas);
+	return state;
+}
+
+struct scene_names {
+	void (*found)(void *param, const char *name);
+	void *param;
+};
+
+static bool name_scene(void *param, obs_source_t *source)
+{
+	const struct scene_names *names = param;
+	const char *name = obs_source_get_name(source);
+	if (!obs_source_is_group(source) && name && *name)
+		names->found(names->param, name);
+	return true;
+}
+
+void failover_vertical_scenes(void (*found)(void *param, const char *name), void *param)
+{
+	obs_canvas_t *canvas = vertical_canvas();
+	if (!canvas)
+		return;
+	struct scene_names names = {found, param};
+	obs_canvas_enum_scenes(canvas, name_scene, &names);
+	obs_canvas_release(canvas);
+}
+
+/* UI thread: the size of the vertical canvas, which is what a main scene's link to it is stored under. Read here
+ * because the canvas's video is made and removed on this thread (obs_canvas_get_video_info takes no lock). */
+static void vertical_size_task(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	uint32_t width = 0, height = 0;
+	if (!os_atomic_load_long(&fo.closing) && vertical_switched_on(NULL)) {
+		obs_canvas_t *canvas = vertical_canvas();
+		struct obs_video_info ovi;
+		if (canvas && obs_canvas_has_video(canvas) && obs_canvas_get_video_info(canvas, &ovi)) {
+			width = ovi.base_width;
+			height = ovi.base_height;
+		}
+		obs_canvas_release(canvas);
+	}
+	pthread_mutex_lock(&fo.lock);
+	fo.vertical_width = width;
+	fo.vertical_height = height;
+	pthread_mutex_unlock(&fo.lock);
+	os_atomic_set_long(&fo.size_asked, 0);
 }
 
 /* --------------------------------------------------------------- reading -- */
@@ -273,8 +298,14 @@ static bool read_grid(obs_source_t *source, uint8_t grid[FO_GRID_BYTES])
 struct collected {
 	DARRAY(obs_source_t *) sources; /* references taken under OBS's sources lock, read after it */
 	DARRAY(struct sampled) samples;
-	DARRAY(struct scene_view) scenes;
 	const struct fo_config *config;
+};
+
+/* one canvas's scenes; for the main canvas with their links to the vertical canvas, when its size is known */
+struct collected_scenes {
+	DARRAY(struct scene_view) scenes;
+	uint32_t link_width; /* 0: no links are read */
+	uint32_t link_height;
 };
 
 /* inside obs_enum_sources (OBS's global sources lock): a reference and nothing else */
@@ -369,27 +400,66 @@ static bool count_live_source(void *param, obs_source_t *source)
 	return true;
 }
 
+/* The vertical scene a main scene pulls along, as the vertical canvas stores it in the main scene's settings:
+ * "canvas": [{ "width", "height", "scene" }], one entry per canvas size. */
+static void linked_scene(obs_source_t *scene, uint32_t width, uint32_t height, char *out, size_t size)
+{
+	out[0] = '\0';
+	obs_data_t *settings = obs_source_get_settings(scene);
+	obs_data_array_t *links = obs_data_get_array(settings, "canvas");
+	const size_t count = links ? obs_data_array_count(links) : 0;
+	for (size_t i = 0; i < count && !*out; i++) {
+		obs_data_t *link = obs_data_array_item(links, i);
+		if (obs_data_get_int(link, "width") == (long long)width &&
+		    obs_data_get_int(link, "height") == (long long)height)
+			snprintf(out, size, "%s", obs_data_get_string(link, "scene"));
+		obs_data_release(link);
+	}
+	obs_data_array_release(links);
+	obs_data_release(settings);
+}
+
 static bool collect_scene(void *param, obs_source_t *source)
 {
-	struct collected *all = param;
+	struct collected_scenes *all = param;
 	obs_scene_t *scene = obs_scene_from_source(source);
 	const char *name = obs_source_get_name(source);
 	if (!scene || !name || !*name)
 		return true;
 	struct scene_view *view = da_push_back_new(all->scenes);
 	snprintf(view->name, sizeof(view->name), "%s", name);
+	if (all->link_width && all->link_height)
+		linked_scene(source, all->link_width, all->link_height, view->linked, sizeof(view->linked));
 	da_init(view->sources);
 	struct walk walk = {view, 0};
 	obs_scene_enum_items(scene, walk_item, &walk);
 	return true;
 }
 
-/* the main canvas's program scene: channel 0, through its transition (a transition counts from its start) */
-static void program_scene(char *out, size_t size)
+static void free_scenes(struct collected_scenes *all)
+{
+	for (size_t i = 0; i < all->scenes.num; i++) {
+		struct scene_view *v = &all->scenes.array[i];
+		for (size_t k = 0; k < v->sources.num; k++)
+			bfree(v->sources.array[k]);
+		da_free(v->sources);
+	}
+	da_free(all->scenes);
+}
+
+/* A canvas's program scene: what channel 0 shows, through its transition (a transition counts from its start).
+ * channel: a reference this takes over. transitioning: that transition is still running. */
+static void program_of(obs_source_t *channel, char *out, size_t size, bool *transitioning)
 {
 	out[0] = '\0';
-	obs_source_t *source = obs_get_output_source(0);
+	if (transitioning)
+		*transitioning = false;
+	obs_source_t *source = channel;
 	if (source && obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION) {
+		if (transitioning) {
+			const float t = obs_transition_get_time(source);
+			*transitioning = t > 0.0f && t < 1.0f;
+		}
 		obs_source_t *active = obs_transition_get_active_source(source);
 		obs_source_release(source);
 		source = active;
@@ -397,6 +467,18 @@ static void program_scene(char *out, size_t size)
 	if (source && obs_scene_from_source(source))
 		snprintf(out, size, "%s", obs_source_get_name(source));
 	obs_source_release(source);
+}
+
+/* the main canvas's program scene */
+static void program_scene(char *out, size_t size, bool *transitioning)
+{
+	program_of(obs_get_output_source(0), out, size, transitioning);
+}
+
+/* the vertical canvas's program scene */
+static void vertical_program_scene(obs_canvas_t *canvas, char *out, size_t size)
+{
+	program_of(canvas ? obs_canvas_get_channel(canvas, 0) : NULL, out, size, NULL);
 }
 
 bool failover_capture_picture(const char *source_name, uint8_t out[FO_GRID_BYTES])
@@ -427,14 +509,27 @@ static const char *title_key(const struct fo_decision *d)
 	return "Failover.Event.SignalLost";
 }
 
-/* the log, obs-websocket and CTD Relay hear about every switch (Relay API 1.12: obs.failover) */
+/* the log, obs-websocket, the webhook and CTD Relay hear about every switch (Relay API 1.12: obs.failover); "canvas"
+ * says which canvas moved */
 static void announce(const struct fo_decision *d)
 {
 	struct dstr title = {0};
 	dstr_printf(&title, obs_module_text(title_key(d)), d->to, d->source);
-	blog(d->action == FO_RETURN ? LOG_INFO : LOG_WARNING, "[CTD] failover: %s (from \"%s\")", title.array, d->from);
+	if (d->canvas == FO_VERTICAL) {
+		/* the same words as for main, with which canvas in front */
+		struct dstr named = {0};
+		dstr_printf(&named, obs_module_text("Failover.Event.Vertical"), title.array);
+		dstr_free(&title);
+		title = named;
+	}
+	const int level = d->action == FO_RETURN ? LOG_INFO : LOG_WARNING;
+	if (*d->linked)
+		blog(level, "[CTD] failover: %s (from \"%s\"; that scene's link takes the vertical canvas to \"%s\")",
+		     title.array, d->from, d->linked);
+	else
+		blog(level, "[CTD] failover: %s (from \"%s\")", title.array, d->from);
 	obs_data_t *data = obs_data_create();
-	obs_data_set_string(data, "canvas", "landscape");
+	obs_data_set_string(data, "canvas", fo_canvas_name(d->canvas));
 	obs_data_set_string(data, "from", d->from);
 	obs_data_set_string(data, "to", d->to);
 	obs_data_set_string(data, "source", d->source);
@@ -458,65 +553,134 @@ struct switch_request {
 	uint64_t queued_ms;
 };
 
-/* UI thread: through the frontend, so it is the operator's own kind of cut (current transition; in Studio Mode
- * program moves and preview stays). The operator wins: if program is no longer the scene the check saw (they cut
- * somewhere else in the meantime), the scene is gone, or the request waited too long, nothing is switched or
- * announced, and the failover thread forgets the switch and looks again. */
+/* The checks both canvases share. The operator wins: if the canvas's program is no longer the scene the check saw
+ * (they cut somewhere else in the meantime), the scene is gone, or the request waited too long, nothing is switched. */
+static bool still_wanted(const struct switch_request *request, const char *program, bool scene_exists)
+{
+	const struct fo_decision *d = &request->decision;
+	const char *where = d->canvas == FO_VERTICAL ? "the vertical canvas" : "program";
+	const uint64_t waited = now_ms() - request->queued_ms;
+	if (strcmp(program, d->from) != 0)
+		blog(LOG_INFO, "[CTD] failover: not switching %s to \"%s\": it moved to \"%s\" first", where, d->to,
+		     program);
+	else if (waited > SWITCH_STALE_MS)
+		blog(LOG_INFO, "[CTD] failover: not switching %s to \"%s\": the request waited %llu ms", where, d->to,
+		     (unsigned long long)waited);
+	else if (!scene_exists)
+		blog(LOG_INFO, "[CTD] failover: not switching %s to \"%s\": the scene is gone", where, d->to);
+	else
+		return true;
+	return false;
+}
+
+/* Main: through the frontend, so it is the operator's own kind of cut (current transition; in Studio Mode program
+ * moves and preview stays). */
+static bool switch_main(const struct switch_request *request)
+{
+	const struct fo_decision *d = &request->decision;
+	char program[FO_NAME_MAX];
+	program_scene(program, sizeof(program), NULL);
+	obs_source_t *scene = obs_get_source_by_name(d->to); /* an input, or a scene of the main canvas */
+	const bool switched = still_wanted(request, program, scene && obs_source_is_scene(scene));
+	if (switched)
+		obs_frontend_set_current_scene(scene);
+	obs_source_release(scene);
+	return switched;
+}
+
+/* The vertical canvas: through its own switch, the one its Scenes list uses, so with its own transition. The scene
+ * is looked up in the vertical canvas only. Nothing here waits: this is the UI thread, where that proc runs. */
+static bool switch_vertical(const struct switch_request *request)
+{
+	const struct fo_decision *d = &request->decision;
+	obs_canvas_t *canvas = NULL;
+	if (vertical_state(&canvas) != FAILOVER_VERTICAL_READY) {
+		blog(LOG_INFO, "[CTD] failover: not switching the vertical canvas to \"%s\": it is off or gone", d->to);
+		obs_canvas_release(canvas);
+		return false;
+	}
+	char program[FO_NAME_MAX];
+	vertical_program_scene(canvas, program, sizeof(program));
+	obs_scene_t *scene = obs_canvas_get_scene_by_name(canvas, d->to);
+	bool switched = still_wanted(request, program, scene != NULL);
+	obs_scene_release(scene);
+	obs_canvas_release(canvas);
+	if (!switched)
+		return false;
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "scene", d->to);
+	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_vertical_failover_switch", &cd);
+	switched = called && calldata_bool(&cd, "switched");
+	calldata_free(&cd);
+	if (!called)
+		blog(LOG_WARNING,
+		     "[CTD] failover: not switching the vertical canvas to \"%s\": it has no "
+		     "ctd_vertical_failover_switch (an older vertical canvas)",
+		     d->to);
+	else if (!switched)
+		blog(LOG_INFO, "[CTD] failover: the vertical canvas did not switch to \"%s\"", d->to);
+	return switched;
+}
+
+/* UI thread. A switch that isn't made is not announced, and the failover thread forgets it and looks again. */
 static void switch_task(void *param)
 {
 	struct switch_request *request = param;
 	const struct fo_decision *d = &request->decision;
 	if (!os_atomic_load_long(&fo.closing)) {
-		char program[FO_NAME_MAX];
-		program_scene(program, sizeof(program));
-		obs_source_t *scene = obs_get_source_by_name(d->to);
-		const uint64_t waited = now_ms() - request->queued_ms;
-		bool switched = false;
-		if (strcmp(program, d->from) != 0)
-			blog(LOG_INFO, "[CTD] failover: not switching to \"%s\": program moved to \"%s\" first", d->to,
-			     program);
-		else if (waited > SWITCH_STALE_MS)
-			blog(LOG_INFO, "[CTD] failover: not switching to \"%s\": the request waited %llu ms", d->to,
-			     (unsigned long long)waited);
-		else if (!scene || !obs_source_is_scene(scene))
-			blog(LOG_INFO, "[CTD] failover: not switching to \"%s\": the scene is gone", d->to);
-		else
-			switched = true;
-		if (switched) {
-			obs_frontend_set_current_scene(scene);
+		if (d->canvas == FO_VERTICAL ? switch_vertical(request) : switch_main(request))
 			announce(d);
-		} else {
-			os_atomic_set_long(&fo.skipped, 1);
-		}
-		obs_source_release(scene);
+		else
+			os_atomic_set_long(&fo.skipped[d->canvas], 1);
 	}
 	bfree(request);
 }
 
 /* ---------------------------------------------------------------- thread -- */
 
+/* what the rules get to see of one canvas's scenes; `on_air` is the one on program */
+static void scenes_for_rules(const struct collected_scenes *all, const char *program, struct fo_scene **out,
+			     const struct scene_view **on_air)
+{
+	*on_air = NULL;
+	*out = all->scenes.num ? bzalloc(sizeof(**out) * all->scenes.num) : NULL;
+	for (size_t i = 0; i < all->scenes.num; i++) {
+		const struct scene_view *v = &all->scenes.array[i];
+		(*out)[i].name = v->name;
+		(*out)[i].sources = (const char *const *)v->sources.array;
+		(*out)[i].source_count = v->sources.num;
+		(*out)[i].linked = v->linked;
+		if (strcmp(v->name, program) == 0)
+			*on_air = v;
+	}
+}
+
 static void check(void)
 {
 	const uint64_t now = now_ms();
 	pthread_mutex_lock(&fo.lock);
 	fo.tick_config = fo.config;
+	const uint32_t vertical_width = fo.vertical_width;
+	const uint32_t vertical_height = fo.vertical_height;
 	pthread_mutex_unlock(&fo.lock);
 	if (os_atomic_set_long(&fo.reset, 0)) {
 		fo_state_init(&fo.state);
 		fo_state_quiet(&fo.state, now, STARTUP_GRACE_MS);
 	}
-	if (os_atomic_set_long(&fo.skipped, 0))
-		fo_state_quiet(&fo.state, now,
-			       0); /* the last switch wasn't made: nothing to go back to or stand down for */
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		if (os_atomic_set_long(&fo.skipped[canvas], 0))
+			fo_dropped(&fo.state, (enum fo_canvas)canvas); /* the last switch there wasn't made */
+	}
 
 	struct collected all;
 	da_init(all.sources);
 	da_init(all.samples);
-	da_init(all.scenes);
 	all.config = &fo.tick_config;
-	/* off: no feed is read (and the timers start over, so turning it on never acts before a full wait) */
+	/* off for both canvases: no feed is read (and the timers start over, so turning it on never acts before a full
+	 * wait). On for either: every feed is read once, for both. */
+	const bool enabled = fo_config_enabled(&fo.tick_config);
 	size_t live_sources = 0;
-	if (fo.tick_config.enabled) {
+	if (enabled) {
 		obs_enum_sources(collect_source, &all);
 		live_sources = all.sources.num;
 		for (size_t i = 0; i < all.sources.num; i++) {
@@ -527,63 +691,94 @@ static void check(void)
 	} else {
 		obs_enum_sources(count_live_source, &live_sources); /* a count only: no refs, no scene walk */
 	}
+
+	/* the vertical canvas counts only while it is there, switched on and has scenes */
+	obs_canvas_t *vertical = NULL;
+	const bool vertical_ready = vertical_state(&vertical) == FAILOVER_VERTICAL_READY;
+
 	/*
 	 * The scene walk only finds CTD Live Sources (for the rules, and for which are on program), so with none it is
 	 * skipped. A failover still in flight (or an operator override) keeps it: the decision then looks scenes up by name.
 	 */
-	const bool idle = !fo.state.active && !*fo.state.overridden;
-	if (live_sources || (fo.tick_config.enabled && !idle))
-		obs_enum_scenes(collect_scene, &all);
-	char program[FO_NAME_MAX];
-	program_scene(program, sizeof(program));
+	bool idle = true;
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+		idle = idle && !fo.state.canvas[canvas].active && !*fo.state.canvas[canvas].overridden;
+	const bool walk = live_sources || (enabled && !idle);
+	struct collected_scenes scenes[FO_CANVASES];
+	memset(scenes, 0, sizeof(scenes));
+	if (walk) {
+		if (vertical_ready) {
+			obs_canvas_enum_scenes(vertical, collect_scene, &scenes[FO_VERTICAL]);
+			/* Linked scenes only matter to the vertical canvas's failover. They are stored in main's
+			 * scenes under the vertical canvas's size: ask the UI thread what it is now (never waited
+			 * for: the answer is there for the next check). */
+			if (fo.tick_config.canvas[FO_VERTICAL].enabled) {
+				scenes[FO_MAIN].link_width = vertical_width;
+				scenes[FO_MAIN].link_height = vertical_height;
+				if (!os_atomic_set_long(&fo.size_asked, 1))
+					obs_queue_task(OBS_TASK_UI, vertical_size_task, NULL, false);
+			}
+		}
+		obs_enum_scenes(collect_scene, &scenes[FO_MAIN]); /* the main canvas's own */
+	}
+	char program[FO_CANVASES][FO_NAME_MAX];
+	bool transitioning = false;
+	program_scene(program[FO_MAIN], FO_NAME_MAX, &transitioning);
+	vertical_program_scene(vertical_ready ? vertical : NULL, program[FO_VERTICAL], FO_NAME_MAX);
+	obs_canvas_release(vertical);
 
 	DARRAY(struct fo_sample) samples;
-	DARRAY(struct fo_scene) scenes;
 	da_init(samples);
-	da_init(scenes);
 	for (size_t i = 0; i < all.samples.num; i++) {
 		const struct sampled *s = &all.samples.array[i];
 		const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms, s->has_grid ? s->grid : NULL};
 		da_push_back(samples, &sample);
 	}
-	const struct scene_view *on_air = NULL;
-	for (size_t i = 0; i < all.scenes.num; i++) {
-		const struct scene_view *v = &all.scenes.array[i];
-		const struct fo_scene scene = {v->name, (const char *const *)v->sources.array, v->sources.num};
-		da_push_back(scenes, &scene);
-		if (strcmp(v->name, program) == 0)
-			on_air = v;
+	struct fo_scene *rule_scenes[FO_CANVASES];
+	const struct scene_view *on_air[FO_CANVASES];
+	struct fo_world world[FO_CANVASES];
+	memset(world, 0, sizeof(world));
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		scenes_for_rules(&scenes[canvas], program[canvas], &rule_scenes[canvas], &on_air[canvas]);
+		world[canvas].program = program[canvas];
+		world[canvas].scenes = rule_scenes[canvas];
+		world[canvas].scene_count = scenes[canvas].scenes.num;
 	}
+	world[FO_MAIN].transitioning = transitioning;
+	world[FO_VERTICAL].off = !vertical_ready;
 
-	/* what is on program, for the issues the plugin reports and for the settings window */
+	/* what is on each canvas's program, for the issues the plugin reports and for the settings window */
 	pthread_mutex_lock(&fo.lock);
-	snprintf(fo.status.program, sizeof(fo.status.program), "%s", program);
-	fo.on_program_count = 0;
-	for (size_t i = 0; on_air && i < on_air->sources.num && fo.on_program_count < FO_MAX_SOURCES; i++)
-		snprintf(fo.on_program[fo.on_program_count++], FO_NAME_MAX, "%s", on_air->sources.array[i]);
+	snprintf(fo.status.program, sizeof(fo.status.program), "%s", program[FO_MAIN]);
+	snprintf(fo.status.vertical_program, sizeof(fo.status.vertical_program), "%s", program[FO_VERTICAL]);
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		const struct scene_view *v = on_air[canvas];
+		size_t count = 0;
+		for (size_t i = 0; v && i < v->sources.num && count < FO_MAX_SOURCES; i++)
+			snprintf(fo.on_program[canvas][count++], FO_NAME_MAX, "%s", v->sources.array[i]);
+		fo.on_program_count[canvas] = count;
+	}
 	pthread_mutex_unlock(&fo.lock);
 
 	fo_observe(&fo.state, &fo.tick_config, samples.array, samples.num, now);
-	const struct fo_world world = {program, scenes.array, scenes.num};
-	struct fo_decision decision;
-	fo_decide(&fo.state, &fo.tick_config, &world, now, &decision);
-	if (decision.action != FO_NONE && !os_atomic_load_long(&fo.closing)) {
+	struct fo_decision decision[FO_CANVASES];
+	fo_decide(&fo.state, &fo.tick_config, world, now, decision);
+	/* main's first: the UI thread makes them in this order, and a linked scene follows main's */
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		if (decision[canvas].action == FO_NONE || os_atomic_load_long(&fo.closing))
+			continue;
 		struct switch_request *request = bzalloc(sizeof(*request));
-		request->decision = decision;
+		request->decision = decision[canvas];
 		request->queued_ms = now;
-		fo_committed(&fo.state, &decision, now);
+		fo_committed(&fo.state, &decision[canvas], now);
 		obs_queue_task(OBS_TASK_UI, switch_task, request, false); /* announced there, once it is made */
 	}
 
 	da_free(samples);
-	da_free(scenes);
-	for (size_t i = 0; i < all.scenes.num; i++) {
-		struct scene_view *v = &all.scenes.array[i];
-		for (size_t k = 0; k < v->sources.num; k++)
-			bfree(v->sources.array[k]);
-		da_free(v->sources);
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		bfree(rule_scenes[canvas]);
+		free_scenes(&scenes[canvas]);
 	}
-	da_free(all.scenes);
 	da_free(all.samples);
 }
 
@@ -632,7 +827,9 @@ void failover_start(void)
 	fo_state_init(&fo.state);
 	os_atomic_set_long(&fo.reset, 1);
 	os_atomic_set_long(&fo.closing, 0);
-	os_atomic_set_long(&fo.skipped, 0);
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+		os_atomic_set_long(&fo.skipped[canvas], 0);
+	os_atomic_set_long(&fo.size_asked, 0);
 	if (os_event_init(&fo.stop, OS_EVENT_TYPE_MANUAL) != 0)
 		return;
 	obs_frontend_add_event_callback(frontend_event, NULL);
