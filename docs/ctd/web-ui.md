@@ -237,7 +237,7 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   - **VIDEO** is Relay's Video chip, from `video` in the status answer: `{ label, tone, pulse, quiet }`, `label` one
     of Running, Starting, Restarting, Stopped, Problem. Anything else, or no `video`, shows no chip. A `quiet` chip
     steps back at ≤ 900 px, where the others show only the word VIDEO. It is a link only when Relay sends `href`.
-  - **Tab:** the title is "<page> · <product>" ("Switcher · Relay Max") once the shell answered, and the icon is
+  - **Tab:** the title is "<page> · <product>" ("OBS · Relay Max") once the shell answered, and the icon is
     Relay's `/favicon.svg`.
   - **Footer:** Relay's version line ("Relay Max v… · build … · API …", the build linked to its commit), then the
     engine's licence line with the link to licences and source. It is under the page; on a phone it ends above the

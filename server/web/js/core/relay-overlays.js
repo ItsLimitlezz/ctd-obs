@@ -1,4 +1,4 @@
-// Relay Max's overlays in the Switcher (supervised mode only). The overlays are made in the same app (its Overlays
+// Relay Max's overlays in the OBS page (supervised mode only). The overlays are made in the same app (its Overlays
 // page); Relay announces them in its shell answer, GET /api/pro/shell → videoOverlays: { path }, and the page asks
 // Relay, never the overlay server:
 //   GET  <path>            → { overlays: [{ id, name, width, height, updatedAt }] }   (no address: Relay keeps it;
@@ -17,7 +17,7 @@ const CSRF_FIELD = 'csrfToken';
 const CSRF_HEADER = 'x-csrf-token';
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const SETTINGS_KEY = 'relay_overlay_id'; // on a browser source: the overlay it shows
-export const HASH_KEY = 'add-overlay'; // "#add-overlay=<id>" on the Switcher page: add this overlay to a scene
+export const HASH_KEY = 'add-overlay'; // "#add-overlay=<id>" on the OBS page: add this overlay to a scene
 
 let conf = null; // { path, page } once Relay announced them
 // relay-shell.js: the shell's (already checked, same-origin) videoOverlays, and the item that leads to its Overlays page

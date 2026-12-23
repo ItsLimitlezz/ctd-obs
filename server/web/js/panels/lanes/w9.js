@@ -2,5 +2,5 @@
 // One line per panel: export { panel as <id> } from '../<id>.js';
 
 export { panel as transform } from '../transform.js';
-// Relay Max (supervised only): Settings › Hotkeys as its own Switcher panel, the Settings window with one section
+// Relay Max (supervised only): Settings › Hotkeys as its own panel on the OBS page, the Settings window with one section
 export { hotkeysPanel as hotkeys } from '../settings.js';

@@ -1,4 +1,4 @@
-// Relay Max as one app: the Switcher wears Relay's header to the pixel and the word (TEST MODE, the Video chip, the
+// Relay Max as one app: the OBS page wears Relay's header to the pixel and the word (TEST MODE, the Video chip, the
 // same pill heights, the version and licence lines, Relay's icon and tab title), offers the overlays made in the
 // same app, lists CTD Relay Feed sources in Feeds, gives a relay feed with no camera one "Choose camera" click, and
 // keeps capture devices out of the way where there are none. Standalone CTD OBS Web must not gain any of Relay's.
@@ -24,11 +24,11 @@ export function relayFake() {
   return {
     shell: {
       brand: 'Relay Max', user: { username: 'producer', role: 'operator' },
-      nav: [{ id: 'live', label: 'Live', href: '/' }, { id: 'obs', label: 'Switcher', href: '/obs/' },
+      nav: [{ id: 'live', label: 'Live', href: '/' }, { id: 'obs', label: 'OBS', href: '/obs/' },
         { id: 'overlays', label: 'Overlays', href: '/studio/#/overlays' }, { id: 'settings', label: 'Settings', href: '/settings' }],
       live: { path: '/api/pro/status', everyMs: 2000, home: '/', profiles: '/profiles' },
       version: { version: '0.2.120', commit: 'e5f17e7', buildDate: '2026-12-10T21:00:00Z', apiRevision: '1.23' },
-      words: { switcher: 'Switcher', video: 'video' },
+      words: { switcher: 'OBS', video: 'video' },
       videoOverlays: { path: OVERLAYS },
     },
     status: {
@@ -174,7 +174,7 @@ export default async function ({ browser, check, until, sleep }) {
       const page = await w.open({ viewport: { width: 1440, height: 900 } });
 
       // -------- the header, as Relay's own pages have it
-      check(await until(async () => (await page.title()) === 'Switcher · Relay Max', 4000), `${tag}: the tab reads "Switcher · Relay Max" (${await page.title()})`);
+      check(await until(async () => (await page.title()) === 'OBS · Relay Max', 4000), `${tag}: the tab reads "OBS · Relay Max" (${await page.title()})`);
       const icon = await page.$eval('link[rel="icon"]', (e) => new URL(e.href).pathname);
       check(icon === '/favicon.svg', `${tag}: the tab's icon is Relay's /favicon.svg (${icon})`);
       await until(() => page.isVisible('[data-pro-video]'), 6000);
@@ -497,7 +497,7 @@ export default async function ({ browser, check, until, sleep }) {
       check(!items.some((l) => l.startsWith('Overlay')) && items[0] !== '-', `${tag}: no Overlay entry in Add source (${items.slice(0, 2).join(' | ')})`);
       await closeMenu(page);
       check((await page.$('[data-add-overlay]')) === null && relay.lists === 0 && relay.posts.length === 0, `${tag}: #add-overlay asks nothing and Relay is never asked`);
-      check((await page.$('[data-pro-video]')) === null && await page.isVisible('[data-pro-status]') && (await page.title()) === 'Switcher · Relay Max', `${tag}: the header is whole without a Video chip`);
+      check((await page.$('[data-pro-video]')) === null && await page.isVisible('[data-pro-status]') && (await page.title()) === 'OBS · Relay Max', `${tag}: the header is whole without a Video chip`);
       check(w.errors.length === 0, `${tag}: no page errors${w.errors.length ? `: ${w.errors.join('; ')}` : ''}`);
       await page.close();
     } finally {

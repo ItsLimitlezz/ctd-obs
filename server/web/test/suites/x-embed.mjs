@@ -1,4 +1,4 @@
-// The Switcher inside a page of Relay's: /obs/?embed=1 in a same-origin frame (js/core/embed.js). No header or footer
+// The OBS page inside a page of Relay's: /obs/?embed=1 in a same-origin frame (js/core/embed.js). No header or footer
 // of its own, the window filled, links that leave it leave in the window around it, and the "Make or edit overlays…"
 // address from the shell's `files` (the Library's tabs) before its `nav`. Without the parameter nothing changes, and
 // standalone CTD OBS Web ignores it.
@@ -24,7 +24,7 @@ export default async function ({ browser, check, until, sleep }) {
       app: [app.left, app.top, app.right, app.bottom].map(Math.round), win: [0, 0, innerWidth, innerHeight],
       scrolls: root.scrollHeight > innerHeight || root.scrollWidth > innerWidth };
   });
-  // a page of Relay's with the Switcher in a frame
+  // a page of Relay's with the OBS page in a frame
   async function framed(w, { width = 1000, height = 700, viewport = { width: 1440, height: 900 }, query = '?embed=1' } = {}) {
     const page = await browser.newPage({ viewport });
     page.on('pageerror', (e) => errors.push(e.message));

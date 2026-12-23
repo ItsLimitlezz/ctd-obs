@@ -103,7 +103,7 @@ export function versionLabel(v) {
   return { version: `v${v.version}`, build: v.commit ? `build ${v.commit}${when ? ` (${when})` : ''}` : 'dev build' };
 }
 
-// Relay Max's overlays for the Switcher's Add source menu: { path } or undefined (core/relay-overlays.js)
+// Relay Max's overlays for the OBS page's Add source menu: { path } or undefined (core/relay-overlays.js)
 function overlaysOf(raw) {
   const path = raw && typeof raw === 'object' ? safePath(raw.path) : undefined;
   return path ? { path: path.replace(/\/+$/, '') } : undefined;
@@ -124,7 +124,7 @@ export function readShell(body) {
     logout: logoutOf(body.logout),
     live: liveOf(body.live),
     version: versionOf(body.version),
-    // Relay Max's two words (Switcher, video), checked in core/words.js before they are used
+    // Relay Max's two words (OBS, video), checked in core/words.js before they are used
     words: body.words && typeof body.words === 'object' && !Array.isArray(body.words) ? body.words : null,
     videoOverlays: overlaysOf(body.videoOverlays),
   };

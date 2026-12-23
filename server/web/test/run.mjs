@@ -562,12 +562,12 @@ async function supervisedTests(browser) {
   const SHELL = {
     brand: 'Relay Max',
     edition: 'max',
-    words: { switcher: 'Switcher', video: 'video' }, // Relay-Pro #25: Relay names the page and the engine
+    words: { switcher: 'OBS', video: 'video' }, // Relay-Pro #25: Relay names the page and the engine
     user: { username: 'producer', role: 'operator' },
     nav: [
       { id: 'dashboard', label: 'Dashboard', href: '/' },
       { id: 'live', label: 'Live', href: '/studio/#/live' },
-      { id: 'obs', label: 'Switcher', href: '/obs/' },
+      { id: 'obs', label: 'OBS', href: '/obs/' },
       { id: 'chat', label: 'Chat <img src=x onerror=window.__xss=1>', href: '/chat' },
       { id: 'evil1', label: 'Evil 1', href: 'javascript:alert(1)' },
       { id: 'evil2', label: 'Evil 2', href: '//evil.example.invalid/' },
@@ -667,7 +667,7 @@ async function supervisedTests(browser) {
   await page.reload();
   check(await until(() => page.isVisible('#pro-topbar'), 8000), 'Relay shell: Relay Pro\'s header is drawn');
   check(await page.evaluate(() => document.documentElement.classList.contains('relay-shell')), 'Relay shell: html.relay-shell (Relay\'s look)');
-  check((await page.getAttribute('#pro-topbar [data-pro-item="obs"]', 'aria-current')) === 'page', 'Relay shell: the Switcher is the current menu item');
+  check((await page.getAttribute('#pro-topbar [data-pro-item="obs"]', 'aria-current')) === 'page', 'Relay shell: the OBS page is the current menu item');
   // Relay names the page and the engine (shell → words): a word changed on Relay's side reaches this page; an unusable
   // one (markup, too long) is ignored and the default stays
   SHELL.words = { switcher: 'Studio', video: 'engine' };
@@ -677,8 +677,8 @@ async function supervisedTests(browser) {
     (await page.textContent('#app h1.sr-only')) === 'Studio', `Relay shell: Relay's words are used (title "${await page.title()}")`);
   SHELL.words = { switcher: '<b>x</b>', video: 'v'.repeat(80) };
   await page.reload();
-  check(await until(async () => (await page.title()) === 'Switcher · Relay Max', 8000), `Relay shell: unusable words are ignored (title "${await page.title()}")`);
-  SHELL.words = { switcher: 'Switcher', video: 'video' };
+  check(await until(async () => (await page.title()) === 'OBS · Relay Max', 8000), `Relay shell: unusable words are ignored (title "${await page.title()}")`);
+  SHELL.words = { switcher: 'OBS', video: 'video' };
   await page.reload();
   await until(() => page.isVisible('#pro-topbar'), 8000);
   const hrefs = await page.$$eval('#pro-topbar a[href]', (as) => as.map((a) => a.getAttribute('href')));
@@ -710,7 +710,7 @@ async function supervisedTests(browser) {
     docks: [...document.querySelectorAll('#docks > .dock, #center .monitor, .pe-toolbar')].map((d) => Math.round(d.getBoundingClientRect().right)),
   }));
   check(fit.sw <= fit.W && fit.docks.every((r) => r <= fit.W), `Relay shell: fits at 1280 (scroll ${fit.sw}, right edges ${Math.max(...fit.docks)})`);
-  // the keyboard help stays, as a Switcher control: the rail's Help and the "?" key
+  // the keyboard help stays, as a control of the OBS page: the rail's Help and the "?" key
   check(await page.isVisible('#rail .rail-item[aria-label="Keyboard shortcuts"]'), 'Relay shell: keyboard help in the rail');
   await page.locator('body').click({ position: { x: 700, y: 400 } }).catch(() => {});
   await page.keyboard.press('Escape');
@@ -738,7 +738,7 @@ async function supervisedTests(browser) {
   const hiddenMax = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs'];
   check(hiddenMax.every((id) => !shown.includes(id)), `Relay shell: Relay's panels are hidden (${hiddenMax.filter((id) => shown.includes(id)).join(', ') || 'none left'})`);
   check(['hotkeys', 'transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'].every((id) => shown.includes(id)),
-    `Relay shell: the Switcher's panels stay, Hotkeys their own (${shown.join(', ')})`);
+    `Relay shell: the OBS page's panels stay, Hotkeys their own (${shown.join(', ')})`);
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');
   check((await page.$eval('#program-name', (e) => getComputedStyle(e).color)) !== '', 'Relay shell: the page still renders');
