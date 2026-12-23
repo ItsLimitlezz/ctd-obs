@@ -478,15 +478,16 @@ static void note_transport(struct rf_source *ctx, long transport)
 }
 
 /* engine thread: this attempt goes over RTSP when Relay's listing gives the feed an rtspReadUrl on loopback and it's
- * RTSP's turn (rf_use_rtsp). url gets the address, password included (the engine logs it without); no headers. */
+ * RTSP's turn (rf_use_rtsp), or, on HLS's turn, when `probed` says that HLS can't carry the feed (rf_rtsp_instead;
+ * RF_STATE_CONNECTING: not probed). url gets the address, password included (the engine logs it without); no headers. */
 static bool try_rtsp(struct rf_source *ctx, const char *profile, const struct rf_feed *feed, unsigned failures,
-		     char *url, size_t url_size, char *headers, size_t headers_size)
+		     enum rf_state probed, char *url, size_t url_size, char *headers, size_t headers_size)
 {
 	char setting[32];
 	rf_feed_setting(feed, setting, sizeof(setting));
 	char *rtsp = ms_feed_rtsp_read_url(profile, setting);
 	bool ok = false;
-	if (rtsp && rf_use_rtsp(true, failures) && rf_rtsp_check(rtsp, NULL, 0)) {
+	if (rtsp && (rf_use_rtsp(true, failures) || rf_rtsp_instead(true, probed)) && rf_rtsp_check(rtsp, NULL, 0)) {
 		/* only now: on any failure url keeps the HLS address */
 		const int n = snprintf(url, url_size, "%s", rtsp);
 		ok = n > 0 && (size_t)n < url_size;
@@ -525,15 +526,15 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 	} else if (!rf_live_url(base, profile, &feed, url, url_size)) {
 		set_state(ctx, RF_STATE_UNKNOWN_FEED, NULL);
 		*wait_ms = rf_wait_ms(RF_STATE_UNKNOWN_FEED, failures, 0);
-	} else if (try_rtsp(ctx, profile, &feed, failures, url, url_size, headers, headers_size)) {
+	} else if (try_rtsp(ctx, profile, &feed, failures, RF_STATE_CONNECTING, url, url_size, headers, headers_size)) {
 		/* Relay offered this feed over RTSP (rtspReadUrl): about a second sooner than HLS, which stays the fallback */
 		go = true;
 		if (get_state(ctx) != RF_STATE_LIVE && get_state(ctx) != RF_STATE_RECONNECTING)
 			set_state(ctx, RF_STATE_CONNECTING, NULL);
 		*wait_ms = rf_wait_ms(RF_STATE_CONNECTING, failures + 1, 0);
 	} else {
+		bool over_rtsp = false;
 		go = true;
-		note_transport(ctx, TRANSPORT_HLS);
 		/* The first try goes straight to the player. After a failure, ask once ourselves, because FFmpeg keeps
 		 * only "403" or "404" of Relay's answer and the person needs to know which 404. A probe that plays (2xx)
 		 * opens a player on Relay that lapses after 15 s; the real one replaces it if the feed is full. */
@@ -546,6 +547,13 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 				/* a stream that ended keeps its "reconnecting" title until pictures come back */
 				if (get_state(ctx) != RF_STATE_RECONNECTING)
 					set_state(ctx, RF_STATE_CONNECTING, NULL);
+			} else if (try_rtsp(ctx, profile, &feed, failures, state, url, url_size, headers,
+					    headers_size)) {
+				/* the camera is there and sends HEVC or AV1: RTSP plays it, now */
+				over_rtsp = true;
+				ctx->probe_failures = 0;
+				if (get_state(ctx) != RF_STATE_RECONNECTING)
+					set_state(ctx, RF_STATE_CONNECTING, NULL);
 			} else {
 				go = false;
 				ctx->probe_failures++;
@@ -555,14 +563,17 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 		} else if (get_state(ctx) != RF_STATE_LIVE && get_state(ctx) != RF_STATE_RECONNECTING) {
 			set_state(ctx, RF_STATE_CONNECTING, NULL);
 		}
-		if (go) {
+		if (!over_rtsp)
+			note_transport(ctx, TRANSPORT_HLS);
+		if (go && !over_rtsp) {
 			const int n = snprintf(headers, headers_size, "Authorization: Bearer %s\r\n", token);
 			if (n < 0 || (size_t)n >= headers_size) {
 				headers[0] = '\0';
 				go = false;
 			}
-			*wait_ms = rf_wait_ms(RF_STATE_CONNECTING, failures + 1, 0);
 		}
+		if (go)
+			*wait_ms = rf_wait_ms(RF_STATE_CONNECTING, failures + 1, 0);
 	}
 	if (!go && url_size)
 		url[0] = '\0';

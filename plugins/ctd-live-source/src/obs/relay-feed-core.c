@@ -288,6 +288,11 @@ bool rf_use_rtsp(bool has_rtsp, unsigned failures)
 	return (failures - RF_RTSP_TRIES) % 2 == 1;
 }
 
+bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed)
+{
+	return has_rtsp && probed == RF_STATE_CODEC;
+}
+
 bool rf_rtsp_check(const char *rtsp_read_url, char *shown, size_t shown_size)
 {
 	if (shown && shown_size)
