@@ -9,7 +9,8 @@ server's /ws, exactly as CTD OBS Web connects:
 
 Checks: the page and its security headers; obs-websocket refuses a wrong password and accepts the right one (v5
 challenge); GetVersion; the CTD plugin's vendor "ctd", with a CTD Relay Feed source in its feed list and Properties by
-kind refused for a V4L2 device; a scene with a colour source; switching the program scene;
+kind refused for a V4L2 device; in a supervised engine the Overlay source (the kind, its Properties by kind, what it
+says without a Relay); a scene with a colour source; switching the program scene;
 a screenshot of it that shows the colour; a browser source (CEF) that draws a page; a 3 s recording whose file lands in the recordings folder; and in CTD OBS's
 log: headless mode on, the CTD plugin loaded, no dialog left unanswered.
 
@@ -293,6 +294,40 @@ async def run(args: argparse.Namespace) -> None:
                   f"GetPropertiesSchema by kind for {kind} wasn't refused: {str(schema)[:200]}")
             await obs.request("GetVersion")
             step(f"GetPropertiesSchema by kind for {kind} is refused, and CTD OBS still answers")
+
+        # 4d. The Overlay source (plugins/ctd-live-source/docs/supervised.md, section 9): only a supervised engine has
+        # the kind. Without a Relay it has nothing to draw, but it must exist, say why, and keep to its three settings.
+        overlay_kind = "ctd_overlay_source"
+        if overlay_kind in kinds:
+            schema = await ctd("GetPropertiesSchema", {"target": "input", "kind": overlay_kind})
+            names = [p.get("name") for p in schema.get("properties") or []]
+            check(schema.get("ok") is not False and "overlay_id" in names,
+                  f"GetPropertiesSchema by kind for {overlay_kind}: {str(schema)[:200]}")
+            choices = await ctd("GetOverlayChoices", {})
+            check(choices.get("ok") is True and isinstance(choices.get("overlays"), list) and "known" in choices,
+                  f"GetOverlayChoices: {str(choices)[:200]}")
+            overlay = f"CTD e2e overlay {int(time.time())}"
+            overlay_scene = f"{overlay} scene"
+            await obs.request("CreateScene", {"sceneName": overlay_scene})
+            await obs.request("CreateInput", {"sceneName": overlay_scene, "inputName": overlay, "inputKind": overlay_kind,
+                                              "inputSettings": {"overlay_id": "ctd-e2e-none"}})
+            said = await ctd("GetOverlayState", {"sourceName": overlay})
+            check(said.get("ok") is True and said.get("overlayId") == "ctd-e2e-none" and said.get("text")
+                  and said.get("state") in ("loading", "waiting", "removed", "problem"), f"GetOverlayState: {said}")
+            settings = (await obs.request("GetInputSettings", {"inputName": overlay})).get("inputSettings") or {}
+            check(set(settings) <= {"overlay_id", "canvas", "overlay_name"}, f"an Overlay source's settings: {settings}")
+            inputs = [i.get("inputName") for i in (await obs.request("GetInputList")).get("inputs") or []]
+            check(inputs.count(overlay) == 1 and not [i for i in inputs if i != overlay and overlay in str(i)],
+                  f"the Overlay source's page is in the input list: {inputs}")
+            other = await ctd("GetOverlayState", {"sourceName": f"{overlay} (none)"})
+            check(other.get("ok") is False, f"GetOverlayState for a source that isn't there: {other}")
+            await obs.request("RemoveInput", {"inputName": overlay})
+            await obs.request("RemoveScene", {"sceneName": overlay_scene})
+            await obs.request("GetVersion")
+            step(f"the Overlay source: Properties by kind, GetOverlayChoices ({len(choices['overlays'])} overlays), a "
+                 f"source that says \"{said.get('state')}\" with only its own settings; CTD OBS still answers")
+        else:
+            step("no Overlay source in this engine (it is not supervised): its checks are skipped")
 
         # 5. a scene with a colour source, on program
         scene = f"CTD e2e {int(time.time())}"
