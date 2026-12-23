@@ -962,6 +962,7 @@ void OBSBasic::OBSInit()
 	CtdMenuInit();
 	CtdNdiInit();
 	CtdUpdateInit();
+	CtdHeadlessSaveChanges(); /* CTD Server: what is changed over obs-websocket survives a crash */
 
 	CtdSplashSetStage(CtdSplashStage::Plugins);
 	App()->loadAppModules();

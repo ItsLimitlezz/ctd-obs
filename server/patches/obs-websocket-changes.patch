@@ -1,0 +1,50 @@
+diff --git a/src/requesthandler/RequestHandler.cpp b/src/requesthandler/RequestHandler.cpp
+index 02a750f..c00f284 100644
+--- a/src/requesthandler/RequestHandler.cpp
++++ b/src/requesthandler/RequestHandler.cpp
+@@ -206,6 +206,33 @@ const std::unordered_map<std::string, RequestMethodHandler> RequestHandler::_han
+ 
+ RequestHandler::RequestHandler(SessionPtr session) : _session(session) {}
+ 
++/* CTD OBS: a request that may have changed the show tells the frontend, which saves it soon after (headless mode,
++ * frontend/ctd/ctd-headless.cpp; without that, e.g. in a desktop CTD OBS, nothing listens). OBS itself saves only when
++ * scenes or items are added, removed or reordered. What only reads, and what is asked over and over, is left out. */
++static bool CtdOnlyReads(const std::string &type)
++{
++	return type.rfind("Get", 0) == 0 || type.rfind("get_", 0) == 0;
++}
++
++static void CtdReportChange(const Request &request)
++{
++	const std::string &type = request.RequestType;
++	if (CtdOnlyReads(type) || type == "Sleep" || type == "BroadcastCustomEvent" || type == "SendStreamCaption" ||
++	    type == "SaveSourceScreenshot")
++		return;
++
++	if (type == "CallVendorRequest" && request.Contains("requestType") && request.RequestData["requestType"].is_string()) {
++		const std::string vendorType = request.RequestData["requestType"];
++		/* the last three are the vertical canvas's */
++		if (CtdOnlyReads(vendorType) || vendorType == "version" || vendorType == "status" || vendorType == "current_scene")
++			return;
++	}
++
++	calldata_t cd = {0};
++	proc_handler_call(obs_get_proc_handler(), "ctd_show_changed", &cd);
++	calldata_free(&cd);
++}
++
+ RequestResult RequestHandler::ProcessRequest(const Request &request)
+ {
+ #ifdef PLUGIN_TESTS
+@@ -226,7 +253,10 @@ RequestResult RequestHandler::ProcessRequest(const Request &request)
+ 		return RequestResult::Error(RequestStatus::UnknownRequestType, "Your request type is not valid.");
+ 	}
+ 
+-	return std::bind(handler, this, std::placeholders::_1)(request);
++	RequestResult result = std::bind(handler, this, std::placeholders::_1)(request);
++	if (result.StatusCode == RequestStatus::Success)
++		CtdReportChange(request);
++	return result;
+ }
+ 
+ std::vector<std::string> RequestHandler::GetRequestList()

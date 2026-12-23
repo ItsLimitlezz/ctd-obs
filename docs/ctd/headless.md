@@ -36,6 +36,9 @@ server, run remote". A step toward CTD Server.
   - any window that would wait for an answer (a message box, a modal dialog) is answered with its default/cancel
     within a second and logged with its title and text (`[CTD] headless: answered "…"`), so nothing can hang;
   - the main window stays minimized in the virtual screen;
+  - what is changed over obs-websocket is saved 3 s after the last change, and every 10 s while changes keep coming
+    (OBS itself saves only when scenes or items are added, removed or reordered), so a crash loses seconds at most.
+    The image's obs-websocket reports the changes (`server/patches/obs-websocket-changes.patch`);
   - SIGTERM (`docker stop`) stops streaming and recording, waits for them (at most 15 s), saves and quits, never
     asking to confirm.
 - **obs-websocket**: on, port 4455, password required. The entrypoint writes obs-websocket's config: the password

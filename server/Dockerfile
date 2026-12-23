@@ -76,6 +76,9 @@ COPY server/patches/ /tmp/patches/
 RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-bind.patch \
     && patch -p1 -d plugins/obs-browser < /tmp/patches/obs-browser-first-paint.patch
 
+# ... and tells the frontend what was changed through it, to be saved soon after (frontend/ctd/ctd-headless.cpp)
+RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-changes.patch
+
 # OBS's version normally comes from `git describe`; the build context has no .git, so CI passes the commit
 ARG OBS_BASE_VERSION=33.0.1
 ARG CTD_OBS_COMMIT=
