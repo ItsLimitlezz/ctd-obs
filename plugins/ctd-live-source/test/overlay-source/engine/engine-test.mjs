@@ -631,12 +631,14 @@ async function main() {
     if (type !== 'InputVolumeMeters') return;
     for (const input of data.inputs || []) {
       heard.add(input.inputName);
-      if (input.inputName === 'Overlay Sound') for (const channel of input.inputLevelsMul || []) loudest = Math.max(loudest, ...channel);
+      // [0] is the loudness of the samples themselves. Not the peaks ([1], [2]): obs-websocket starts a new meter's
+      // peak from memory it never set, so an input's first peak can be any number.
+      if (input.inputName === 'Overlay Sound') for (const channel of input.inputLevelsMul || []) loudest = Math.max(loudest, channel[0]);
     }
   });
   await obs.call('CreateInput', { sceneName: SCENE, inputName: 'Overlay Sound', inputKind: KIND, inputSettings: { overlay_id: 'beeper' } });
   check(await stateIs(obs, 'Overlay Sound', 'drawing'), 'an overlay that plays a tone draws');
-  check(await until(() => loudest > 0.01, 40000), `its sound comes out of the Overlay source, in the mixer (peak ${loudest.toFixed(3)})`);
+  check(await until(() => loudest > 0.01, 40000) && loudest <= 1, `its sound comes out of the Overlay source, in the mixer (loudness ${loudest.toFixed(3)})`);
   const tracks = await obs.call('GetInputAudioTracks', { inputName: 'Overlay Sound' }).catch(() => null);
   const known = new Set((await obs.call('GetInputList')).inputs.map((i) => i.inputName));
   check(!!tracks && heard.has('Overlay Sound') && [...heard].every((n) => known.has(n)), `the mixer has the Overlay source, with tracks like any input, and nothing that isn't in the input list (${[...heard].join(', ')})`);
