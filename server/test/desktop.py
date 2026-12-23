@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""The desktop app draws a page in a browser source, and a page that opens never flashes white.
+
+  python3 server/test/desktop.py --app <folder of the unpacked package>      (Windows: the zip; macOS: with CTD OBS.app)
+
+Starts the packaged app in headless mode (no window waits for anybody) with obs-websocket on a port of its own, once
+with browser sources drawn on the graphics card (the default) and once without, and runs e2e.py's checks of a browser
+source. For a machine nobody uses: on Windows the settings go into the folder (--portable), on macOS into the user's
+own. Needs `websockets`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from e2e import Failure, Obs, check, draws_page, no_flash, step
+
+PASSWORD = "desktop-test-only"
+PORT = 14466
+
+
+def write_settings(settings: Path, way: str) -> None:
+    websocket = settings / "plugin_config" / "obs-websocket"
+    websocket.mkdir(parents=True, exist_ok=True)
+    (websocket / "config.json").write_text(json.dumps({
+        "alerts_enabled": False, "auth_required": True, "first_load": False, "server_enabled": True,
+        "server_password": PASSWORD, "server_port": PORT}), encoding="utf-8")
+    (settings / "global.ini").write_text("[General]\nBrowserHWAccel=" + ("false" if way == "processor" else "true") + "\n"
+                                         + ("[Video]\nRenderer=Metal\n" if way == "metal" else ""), encoding="utf-8")
+
+
+def start(app: Path, way: str) -> tuple[subprocess.Popen, Path]:
+    arguments = ["--ctd-headless", "--multi", "--disable-shutdown-check", "--disable-updater"]
+    if sys.platform == "win32":
+        programs = sorted((app / "bin" / "64bit").glob("ctd-obs64.exe"))
+        settings, folder = app / "config" / "ctd-obs", app / "bin" / "64bit"
+        arguments.append("--portable")
+    else:
+        programs = sorted(app.glob("CTD OBS.app/Contents/MacOS/OBS"))
+        settings, folder = Path.home() / "Library" / "Application Support" / "ctd-obs", app
+    check(len(programs) == 1, f"{len(programs)} programs in {app}, not 1")
+    write_settings(settings, way)
+    return subprocess.Popen([str(programs[0]), *arguments], cwd=folder), settings
+
+
+async def connect(process: subprocess.Popen) -> Obs:
+    deadline = time.monotonic() + 120
+    while True:
+        check(process.poll() is None, f"CTD OBS quit while it started (code {process.returncode})")
+        try:
+            obs = await Obs.connect(f"ws://127.0.0.1:{PORT}", PASSWORD)
+            await obs.request("GetSceneList")
+            return obs
+        except Exception as error:  # not up yet
+            check(time.monotonic() < deadline, f"CTD OBS didn't answer in 120 s: {error!r}")
+            await asyncio.sleep(1)
+
+
+async def pages(process: subprocess.Popen) -> None:
+    obs = await connect(process)
+    scene = f"desktop {int(time.time())}"
+    await obs.request("CreateScene", {"sceneName": scene})
+    await draws_page(obs, scene, f"{scene} page")
+    await no_flash(obs, scene, f"{scene} see-through")
+    await obs.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--app", required=True, type=Path)
+    parser.add_argument("--ways", nargs="+", choices=["card", "metal", "processor"], default=["card", "processor"],
+                        help="how browser sources are drawn; metal: on the card, with CTD OBS's Metal renderer (macOS)")
+    args = parser.parse_args()
+    failed = False
+    for way in args.ways:
+        process, settings = start(args.app.resolve(), way)
+        try:
+            asyncio.run(asyncio.wait_for(pages(process), 400))
+            step(f"{way}: pages draw and never cover the picture")
+        except Exception as error:
+            failed = True
+            print(f"desktop ({way}): FAILED: {error if isinstance(error, Failure) else repr(error)}", flush=True)
+            for log in sorted((settings / "logs").glob("*.txt"))[-1:]:
+                print(f"--- {log.name}\n" + "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-150:]),
+                      flush=True)
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGTERM)  # Windows: ends it at once
+                try:
+                    process.wait(30)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(30)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

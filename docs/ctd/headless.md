@@ -29,7 +29,7 @@ server, run remote". A step toward CTD Server.
   OBS's build spec also names CEF for linux aarch64, so an arm64 image is possible later. NVENC/VAAPI encoders are
   used only if the host passes a GPU and drivers in.
   CTD's patch `server/patches/obs-browser-first-paint.patch` holds a page back until it has painted by itself: CEF's
-  first paint of a new page can be opaque white over the whole picture.
+  first paint of a new page can be opaque white over the whole picture. The desktop apps are built with it too.
 - **Headless mode** (`--ctd-headless`, set by the image): CTD OBS starts with nobody to answer it:
   - no first-run welcome, no Auto-Configuration Wizard, no What's New, no update check, no crash-report prompt
     (`--disable-shutdown-check`);
@@ -129,6 +129,8 @@ All of it sits in the CTD Night look, and it stays easy to use on a laptop and a
   switching, program picture, record start/stop, mixer mute, stats.
 - `server/test/vertical_later.py` (same workflow): the vertical canvas switched on after its scenes were made while it
   was off, and a scene collection saved without its places by a version from before December 2026.
+- `server/test/desktop.py` (the Windows and macOS builds): the packaged desktop app, started headless, draws pages in a
+  browser source and none flashes white as it opens.
 - `server/web/test/`: Playwright against a fake obs-websocket (Node), for the page on its own: sign-in challenge,
   wrong password, scenes and Studio Mode, mixer, CTD Relay pairing flow with the new vendor requests, phone layout.
 - The plugin's vendor requests for CTD Relay get unit tests where they're pure (status → JSON).
