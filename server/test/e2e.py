@@ -232,7 +232,10 @@ async def run(args: argparse.Namespace) -> None:
 
     try:
         # 3. versions
-        version = await obs.request("GetVersion")
+        # obs-websocket lets people in while CTD OBS still loads its scenes, and answers 207 "not ready" until then
+        ready_by = time.monotonic() + 30
+        while not (version := await obs.request("GetVersion", ok=time.monotonic() > ready_by)):
+            await asyncio.sleep(0.25)
         step(f"GetVersion: OBS {version.get('obsVersion')}, obs-websocket {version.get('obsWebSocketVersion')}, "
              f"{version.get('platformDescription')}")
         check("CallVendorRequest" in version.get("availableRequests", []), "no CallVendorRequest")
