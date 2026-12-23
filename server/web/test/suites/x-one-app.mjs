@@ -45,7 +45,9 @@ export function relayFake() {
   };
 }
 
-// POST <path>/<id>/add as Relay does it: it makes the browser source (or reuses it), marks it, puts it in the scene
+// POST <path>/<id>/add as Relay does it: it makes the browser source (or reuses it), marks it, puts it in the scene.
+// With an engine that has the Overlay kind (GetInputKindList), Relay makes that instead: { overlay_id }, no address.
+const OVERLAY_KIND = 'ctd_overlay_source';
 function addOverlay(fake, relay, id, body, csrf) {
   const st = fake.state;
   if (csrf !== CSRF) return [403, { error: 'Your session has expired. Reload the page.', code: 'forbidden' }];
@@ -55,14 +57,17 @@ function addOverlay(fake, relay, id, body, csrf) {
   const scene = body.scene || st.program;
   if (!st.scenes.includes(scene)) return [404, { error: 'That scene no longer exists.', code: 'scene_not_found' }];
   const list = st.items[scene] || (st.items[scene] = []);
-  const shows = (name) => (st.inputSettings[name] || {}).relay_overlay_id === id;
+  const own = (st.extraKinds || []).includes(OVERLAY_KIND);
+  const kindOf = (name) => (st.inputs.find((i) => i.inputName === name) || {}).inputKind;
+  const shows = (name) => (kindOf(name) === OVERLAY_KIND ? (st.inputSettings[name] || {}).overlay_id === id : (st.inputSettings[name] || {}).relay_overlay_id === id);
   const there = list.find((it) => shows(it.sourceName));
   if (there) return [200, { result: 'already', scene, source: there.sourceName }];
   let source = (st.inputs.find((i) => shows(i.inputName)) || {}).inputName;
   if (!source) {
     source = `Overlay: ${o.name}`;
-    st.inputs.push({ inputName: source, inputKind: 'browser_source', audio: false });
-    st.inputSettings[source] = { url: `http://127.0.0.1:1/overlay/${id}`, width: o.width || 1920, height: o.height || 1080, relay_overlay_id: id };
+    st.inputs.push({ inputName: source, inputKind: own ? OVERLAY_KIND : 'browser_source', audio: own });
+    st.inputSettings[source] = own ? { overlay_id: id, overlay_name: o.name }
+      : { url: `http://127.0.0.1:1/overlay/${id}`, width: o.width || 1920, height: o.height || 1080, relay_overlay_id: id };
   }
   const it = { sceneItemId: (st.w1NextItemId = (st.w1NextItemId || 100) + 1), sourceName: source, sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: list.length };
   list.push(it);

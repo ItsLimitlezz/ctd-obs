@@ -17,6 +17,12 @@ const CSRF_FIELD = 'csrfToken';
 const CSRF_HEADER = 'x-csrf-token';
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const SETTINGS_KEY = 'relay_overlay_id'; // on a browser source: the overlay it shows
+// The engine's own source for an overlay (the plugin's "Overlay", supervised mode only; plugin docs/supervised.md
+// section 9). Its settings name the overlay (overlay_id, canvas, overlay_name: no address); the engine asks Relay
+// where the page is and keeps that to itself. Relay makes this kind instead of a marked browser source when the
+// engine has it; browser sources marked with relay_overlay_id keep working as before.
+export const OVERLAY_KIND = 'ctd_overlay_source';
+export const OVERLAY_KIND_SETTINGS = ['overlay_id', 'canvas', 'overlay_name'];
 export const HASH_KEY = 'add-overlay'; // "#add-overlay=<id>" on the OBS page: add this overlay to a scene
 
 let conf = null; // { path, page } once Relay announced them

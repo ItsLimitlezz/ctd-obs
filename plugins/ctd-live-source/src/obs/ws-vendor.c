@@ -18,6 +18,7 @@
 #include "ws-profiles.h"
 #include "ws-props.h"
 #include "ws-relay.h"
+#include "overlay-source.h"
 #include "../api/poller.h"
 #include "../multistream.h"
 
@@ -825,6 +826,7 @@ void ws_vendor_register(void)
 			register_request("KeepScenesLive", keep_scenes_live) &&
 			register_request("ReleaseScenesLive", release_scenes_live) &&
 			register_request("GetKeepScenesLive", get_keep_scenes_live) &&
+			overlay_source_ws_register(register_request) &&
 			ws_relay_register(register_request) &&    /* F7: CTD Relay pairing from CTD OBS Web */
 			ws_props_register(register_request) &&    /* CTD OBS Web: Properties dialogs, file pickers */
 			ws_profiles_register(register_request) && /* CTD OBS Web: Profile and Scene Collection menus */

@@ -13,6 +13,7 @@
 #include "show/json.h"
 #include "supervised-core.h"
 #include "obs/relay-feed-core.h"
+#include "obs/overlay-source.h"
 
 #include <obs-module.h>
 #include <plugin-support.h>
@@ -44,6 +45,9 @@
 #define EVENT_TYPES                                                                                     \
 	"chat.*,destination.*,feed.status,stream.status,profile.*,profiles.changed,app.*,system.*,show.changed," \
 	"library.changed,guest.*"
+/* supervised only: Relay's overlays changed (the Overlay source, src/obs/overlay-source.c). An event Relay sends only
+ * to those who name it; a Relay that doesn't know the name ignores it. */
+#define EVENT_TYPES_SUPERVISED ",video.overlays.changed"
 #define GUEST_FEEDS_EVERY_NS (60 * NS_PER_S) /* every profile's extra feeds; the chosen one's events keep it current */
 #define WHOAMI_EVERY_NS (10 * 60 * NS_PER_S) /* the token's scopes: on connecting, after an upgrade, and now and then */
 #define UPGRADE_KEEP_NS (60 * NS_PER_S)      /* an answered upgrade stays in the snapshot this long */
@@ -216,6 +220,8 @@ static struct {
 	/* §18: every profile's extra feeds, by profile id */
 	obs_data_t *guest_feeds;
 	bool guest_feeds_dirty; /* guest.feeds.changed, or a reset */
+	/* supervised: video.overlays.changed, or a new event stream */
+	bool video_overlays_dirty;
 
 	bool refresh_requested;
 	bool reset_requested; /* the server or profile changed: start over */
@@ -990,6 +996,40 @@ static void set_scopes(const char *scopes)
 }
 
 /* GET /api/v1/: who this token is, its scopes and the API revision (any valid token). False when it didn't answer. */
+/* Supervised: Relay's overlays and where their pages are, for the Overlay sources (src/obs/overlay-source.c). The
+ * addresses hold keys: the answer is read into the list and wiped, never logged. Whatever Relay answers, only a
+ * refused token (401) touches the link itself: a Relay without the route (404), a token that may not draw overlays
+ * (403) and overlays that are off or restarting (503) are the Overlay sources' matter alone. */
+static void fetch_video_overlays(const char *base, const char *token, const char *server, struct ov_poll *poll,
+				 uint64_t now_ms)
+{
+	struct dstr url = {0};
+	dstr_printf(&url, "%s/video/overlays", base);
+	struct http_call c = {.method = "GET", .url = url.array, .bearer = token, .interrupt = interrupt_cb};
+	char *text = NULL;
+	const enum http_status status = http_call_text(&c, &text);
+	dstr_free(&url);
+	struct ov_list list = {0};
+	const bool is_list = status == HTTP_OK && text && ov_list_parse(text, strlen(text), &list);
+	if (text)
+		memset(text, 0, strlen(text));
+	bfree(text);
+	const long code = status == HTTP_OK             ? 200
+			  : status == HTTP_UNAUTHORIZED ? 401
+			  : status == HTTP_FORBIDDEN    ? 403
+			  : status == HTTP_NOT_FOUND    ? 404
+							: 503; /* no answer, 5xx, 429, too big: ask again */
+	const enum ov_answer answer = ov_classify(code, is_list);
+	const enum ov_link link = ov_poll_answer(poll, answer, now_ms);
+	if (answer == OV_ANSWER_LIST)
+		overlay_source_set_list(&list);
+	else
+		overlay_source_set_link(link);
+	ov_list_free(&list);
+	if (status == HTTP_UNAUTHORIZED)
+		note_result(status, server);
+}
+
 static bool fetch_whoami(const char *base, const char *token)
 {
 	struct dstr url = {0};
@@ -2046,6 +2086,11 @@ static void handle_event(const char *type, obs_data_t *envelope)
 		data = obs_data_create();
 	pthread_mutex_lock(&ms.mutex);
 
+	/* supervised: Relay's list of overlays is read again. video.overlays.changed has no content, and after a
+	 * system.reset one may have been lost (bursts are one ask: ov_poll_event) */
+	if (ms.managed && ov_event_rereads(type))
+		ms.video_overlays_dirty = true;
+
 	if (strcmp(type, "chat.message") == 0) {
 		add_chat(envelope);
 	} else if (strcmp(type, "chat.message.deleted") == 0) {
@@ -2227,7 +2272,8 @@ static void *ms_events_thread(void *unused)
 		bool backoff = true;
 		if (base && token && profile) {
 			struct dstr url = {0};
-			dstr_printf(&url, "%s/events?profile=%s&types=%s", base, profile, EVENT_TYPES);
+			dstr_printf(&url, "%s/events?profile=%s&types=%s%s", base, profile, EVENT_TYPES,
+				    ms.managed ? EVENT_TYPES_SUPERVISED : "");
 			struct http_call c = {.url = url.array, .bearer = token, .interrupt = events_interrupt_cb};
 			AVIOContext *io = NULL;
 			const enum http_status status = http_events_open(&c, cursor, EVENTS_IDLE_TIMEOUT_S, &io);
@@ -2244,8 +2290,10 @@ static void *ms_events_thread(void *unused)
 				 * to replay: the asset library (LUTs; the mirror deletes what is gone) and the extra feeds */
 				ms.library_dirty = true;
 				ms.guest_feeds_dirty = true;
-				if (ms.managed)
+				if (ms.managed) {
 					ms.addresses_seq++; /* and the outputs' addresses, which events don't carry */
+					ms.video_overlays_dirty = true; /* and the overlays' */
+				}
 				ms.seq++;
 				pthread_mutex_unlock(&ms.mutex);
 				os_event_signal(ms.wake);
@@ -2359,6 +2407,9 @@ static void *ms_thread(void *unused)
 	bool events_backing_off = false;
 	int clock_burst_left = 0;
 	char *library_key = NULL; /* "<api base>|<profile>" the library mirror was last asked for (T14) */
+	/* supervised: when Relay's list of overlays is asked for (the Overlay source, obs/overlay-source-core.h) */
+	struct ov_poll overlays_poll = {0};
+	bool overlays_polling = false;
 
 	while (!os_atomic_load_bool(&ms.stopping)) {
 		os_event_timedwait(ms.wake, 500);
@@ -2398,6 +2449,8 @@ static void *ms_thread(void *unused)
 		const bool events_urgent = ms.events_urgent;
 		ms.events_urgent = false;
 		const bool guest_feeds_dirty = ms.guest_feeds_dirty;
+		const bool video_overlays_dirty = ms.video_overlays_dirty;
+		ms.video_overlays_dirty = false;
 		const bool whoami_dirty = ms.whoami_dirty;
 		const bool upgrade_requested = ms.upgrade_requested;
 		char *upgrade_want = upgrade_requested ? bstrdup(ms.upgrade_want) : NULL;
@@ -2432,6 +2485,23 @@ static void *ms_thread(void *unused)
 		} else if (base && pairing_id && poll_secret && now >= next_pairing_poll) {
 			poll_pairing(base, pairing_id, poll_secret);
 			next_pairing_poll = now + (uint64_t)pairing_interval * NS_PER_S;
+		}
+
+		/* supervised: the Overlay sources' list. At the start, on a new connection (a new token, a new event
+		 * stream), at video.overlays.changed and every 60 s; with a backoff while Relay can't give it. Never
+		 * outside supervised mode. */
+		if (ms.managed && base && token) {
+			const uint64_t now_ms = now / 1000000ull;
+			if (refresh || !overlays_polling)
+				ov_poll_reset(&overlays_poll, now_ms);
+			overlays_polling = true;
+			if (video_overlays_dirty)
+				ov_poll_event(&overlays_poll, now_ms);
+			if (ov_poll_due(&overlays_poll, now_ms))
+				fetch_video_overlays(base, token, server, &overlays_poll, now_ms);
+		} else if (ms.managed) {
+			overlays_polling = false;
+			overlay_source_set_link(OV_LINK_NOT_CONNECTED);
 		}
 
 		if (base && token) {

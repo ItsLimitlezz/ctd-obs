@@ -277,7 +277,8 @@ its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: 
 
 `server/test/e2e.py` (Python 3 and `pip install websockets`) runs against a running server, through `/ws` as the page
 does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd` (a CTD Relay
-Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input` and `xshm_input`); a
+Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input` and `xshm_input`; in
+a supervised engine the Overlay source: its kind, its Properties by kind, and what it says without a Relay); a
 scene with a colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the
 log (headless on, CTD plugin loaded, no dialog left waiting).
 
