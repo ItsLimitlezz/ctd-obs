@@ -449,6 +449,7 @@ static bool change_file(struct mp4_output *out, struct encoder_packet *pkt)
 	/* flush/close file and destroy old muxer */
 	buffered_file_serializer_free(&out->serializer);
 	mp4_mux_destroy(out->muxer);
+	out->muxer = NULL; /* CTD: when the next file can't be opened, mp4_output_actual_stop used the freed muxer */
 	mp4_clear_chapters(out);
 
 	info("File split complete. Finalization took %" PRIu64 " ms.", (os_gettime_ns() - start_time) / 1000000);
@@ -496,7 +497,8 @@ static void mp4_output_actual_stop(struct mp4_output *out, int code)
 
 	uint64_t start_time = os_gettime_ns();
 
-	mp4_mux_finalise(out->muxer);
+	if (out->muxer) /* CTD: there is none when a split couldn't open its next file */
+		mp4_mux_finalise(out->muxer);
 
 	if (out->enable_bpm) {
 		obs_output_remove_packet_callback(out->output, bpm_inject, NULL);
@@ -519,8 +521,17 @@ static void mp4_output_actual_stop(struct mp4_output *out, int code)
 		obs_output_end_data_capture(out->output);
 	}
 
-	obs_queue_task(OBS_TASK_DESTROY, mp4_mux_destroy_task, out->muxer, false);
+	if (out->muxer)
+		obs_queue_task(OBS_TASK_DESTROY, mp4_mux_destroy_task, out->muxer, false);
 	out->muxer = NULL;
+
+	/* CTD: packets that waited for a split that didn't happen: they leaked, and the next recording would have taken
+	 * them for its own split */
+	for (size_t i = 0; i < out->split_buffer.num; i++)
+		obs_encoder_packet_release(&out->split_buffer.array[i]);
+	da_free(out->split_buffer);
+	out->split_file_ready = false;
+	os_atomic_set_bool(&out->manual_split, false);
 
 	/* Clear chapter data */
 	mp4_clear_chapters(out);

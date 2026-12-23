@@ -142,10 +142,12 @@ static bool out_start(void *data)
 {
 	struct test_output *out = data;
 
-	if (!obs_output_can_begin_data_capture(out->output, 0))
+	if (!obs_output_can_begin_data_capture(out->output, 0)) {
 		return false;
-	if (!obs_output_initialize_encoders(out->output, 0))
+	}
+	if (!obs_output_initialize_encoders(out->output, 0)) {
 		return false;
+	}
 
 	os_atomic_set_bool(&out->stopping, false);
 	os_atomic_set_bool(&out->ended, false);
@@ -165,8 +167,9 @@ static void out_packet(void *data, struct encoder_packet *packet)
 {
 	struct test_output *out = data;
 
-	if (os_atomic_load_bool(&out->ended))
+	if (os_atomic_load_bool(&out->ended)) {
 		return;
+	}
 
 	if (!packet) { /* "no more packets": from an encoder that failed, and from the stop watchdog */
 		os_atomic_set_bool(&out->ended, true);
@@ -236,10 +239,12 @@ static long wait_for_stop(long signals_before, long max_ms)
 	uint64_t start = os_gettime_ns();
 	for (;;) {
 		long waited = (long)((os_gettime_ns() - start) / 1000000);
-		if (os_atomic_load_long(&stop_signals) > signals_before)
+		if (os_atomic_load_long(&stop_signals) > signals_before) {
 			return waited;
-		if (waited >= max_ms)
+		}
+		if (waited >= max_ms) {
 			return -1;
+		}
 		os_sleep_ms(20);
 	}
 }
@@ -255,11 +260,13 @@ static bool start_output(bool silent_audio)
 /* data arrives: Stop ends at once and well, and the watchdog does nothing */
 static void healthy_stop(void)
 {
-	if (!start_output(false))
+	if (!start_output(false)) {
 		return;
+	}
 
-	for (int i = 0; i < 500 && packets_received() < 15; i++)
+	for (int i = 0; i < 500 && packets_received() < 15; i++) {
 		os_sleep_ms(20);
+	}
 	CHECK(packets_received() >= 15);
 
 	long before = os_atomic_load_long(&stop_signals);
@@ -275,19 +282,23 @@ static void healthy_stop(void)
 /* a recording started again right after a Stop is left alone when the watchdog of that Stop runs out (30 s) */
 static void restart_outlives_watchdog(void)
 {
-	if (!start_output(false))
+	if (!start_output(false)) {
 		return;
-	for (int i = 0; i < 500 && packets_received() < 15; i++)
+	}
+	for (int i = 0; i < 500 && packets_received() < 15; i++) {
 		os_sleep_ms(20);
+	}
 
 	long before = os_atomic_load_long(&stop_signals);
 	obs_output_stop(output);
 	CHECK(wait_for_stop(before, 5000) >= 0);
-	for (int i = 0; i < 250 && obs_output_active(output); i++) /* the stop finishes on another thread */
+	for (int i = 0; i < 250 && obs_output_active(output); i++) { /* the stop finishes on another thread */
 		os_sleep_ms(20);
+	}
 
-	if (!start_output(false))
+	if (!start_output(false)) {
 		return;
+	}
 	before = os_atomic_load_long(&stop_signals);
 	os_sleep_ms(33000);
 	CHECK(obs_output_active(output));
@@ -301,16 +312,18 @@ static void restart_outlives_watchdog(void)
 	printf("    stopped after %ld ms\n", waited);
 	CHECK(waited >= 0 && waited < 5000);
 	CHECK(os_atomic_load_long(&stop_code) == OBS_OUTPUT_SUCCESS);
-	for (int i = 0; i < 250 && obs_output_active(output); i++)
+	for (int i = 0; i < 250 && obs_output_active(output); i++) {
 		os_sleep_ms(20);
+	}
 	CHECK(!obs_output_active(output));
 }
 
 /* no data arrives: Stop ends after the watchdog's 30 s, not before, with an error and its text */
 static void starved_stop(void)
 {
-	if (!start_output(true))
+	if (!start_output(true)) {
 		return;
+	}
 
 	os_sleep_ms(2000);
 	CHECK(packets_received() == 0);
@@ -330,8 +343,9 @@ static void starved_stop(void)
 /* no data arrives and the stop is forced (as OBS does when it shuts down): it ends 5 s after that */
 static void starved_forced_stop(void)
 {
-	if (!start_output(true))
+	if (!start_output(true)) {
 		return;
+	}
 
 	os_sleep_ms(1000);
 	long before = os_atomic_load_long(&stop_signals);
@@ -350,8 +364,9 @@ static void starved_forced_stop(void)
 /* no data arrives and the stop is forced from the start */
 static void starved_only_forced_stop(void)
 {
-	if (!start_output(true))
+	if (!start_output(true)) {
 		return;
+	}
 
 	os_sleep_ms(1000);
 	long before = os_atomic_load_long(&stop_signals);
@@ -365,8 +380,9 @@ static void starved_only_forced_stop(void)
 /* no data arrives and the output is destroyed while it is active: OBS 33.0.1 never returned from that */
 static void starved_destroy(void)
 {
-	if (!start_output(true))
+	if (!start_output(true)) {
 		return;
+	}
 
 	os_sleep_ms(1000);
 	uint64_t start = os_gettime_ns();
@@ -441,8 +457,9 @@ int main(int argc, char **argv)
 	printf("%d checks, %d failures\n", checks, failures);
 	fflush(stdout);
 
-	if (failures) /* an output that is still stuck would make the shutdown wait for ever too */
+	if (failures) { /* an output that is still stuck would make the shutdown wait for ever too */
 		_exit(1);
+	}
 
 	obs_output_release(output);
 	obs_encoder_release(video_encoder);

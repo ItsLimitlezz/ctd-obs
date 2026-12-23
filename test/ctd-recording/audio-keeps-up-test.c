@@ -16,7 +16,7 @@
  *   cc -std=gnu17 -O1 -g test/ctd-recording/audio-keeps-up-test.c -I libobs -I $B/config -L $B/libobs -lobs \
  *      -lpthread -o audio-keeps-up-test
  *   LD_LIBRARY_PATH=$B/libobs:$B/libobs-opengl xvfb-run -a ./audio-keeps-up-test libobs/data/
- * It takes about 45 seconds. */
+ * It takes about 50 seconds. */
 #include <obs.h>
 #include <media-io/audio-io.h>
 #include <util/platform.h>
@@ -82,8 +82,9 @@ static void slow_render(void *data, gs_effect_t *effect)
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(effect);
 	const long ms = os_atomic_load_long(&draw_ms);
-	if (ms)
+	if (ms) {
 		os_sleep_ms((uint32_t)ms);
+	}
 	os_atomic_inc_long(&frames_drawn);
 }
 
@@ -108,8 +109,9 @@ static void on_audio(void *param, size_t mix_idx, struct audio_data *data)
 	UNUSED_PARAMETER(mix_idx);
 	os_atomic_set_long(&audio_frames, os_atomic_load_long(&audio_frames) + (long)data->frames);
 	const long ms = os_atomic_load_long(&tick_ms);
-	if (ms)
+	if (ms) {
 		os_sleep_ms((uint32_t)ms);
+	}
 }
 
 /* ------------------------------------------------------------------ the measurement */
@@ -135,8 +137,8 @@ static struct result measure(long draw, long tick, uint32_t settle_ms, uint32_t 
 	const long f1 = os_atomic_load_long(&frames_drawn);
 
 	struct result r = {(double)(a1 - a0) / SAMPLE_RATE / secs, (double)(f1 - f0) / secs};
-	printf("    drawing takes %ld ms, an audio tick %ld ms: audio at %.2f of real time, %.1f frames a second\n", draw,
-	       tick, r.audio_speed, r.fps);
+	printf("    drawing takes %ld ms, an audio tick %ld ms: audio at %.2f of real time, %.1f frames a second\n",
+	       draw, tick, r.audio_speed, r.fps);
 	fflush(stdout);
 	return r;
 }
@@ -146,10 +148,10 @@ static void fast_drawing(void)
 {
 	const struct result r = measure(0, 0, 1000, 4000);
 	CHECK(r.audio_speed > 0.93 && r.audio_speed < 1.07);
-	CHECK(r.fps > 27.0);
+	CHECK(r.fps > 52.0);
 }
 
-/* drawing takes 4.5 frames' time. Audio ticks are quick here, so on OBS 33.0.1 audio gets through in bursts between
+/* drawing takes 9 frames' time. Audio ticks are quick here, so on OBS 33.0.1 audio gets through in bursts between
  * frames (it measured 1.21 of real time: behind, then catching up); with its turn it is even */
 static void slow_drawing(void)
 {
@@ -167,13 +169,22 @@ static void slow_drawing_slow_audio(void)
 	CHECK(r.fps > 4.0); /* about 5.1 = 1000 / (150 + 45) */
 }
 
-/* an audio thread that doesn't come back (3 s per tick) is waited for 20 ms a frame at most when drawing is fast:
- * the frame rate stays */
+/* audio that is always behind for a reason of its own (30 ms of work per 21 ms tick) while drawing holds the lock for
+ * a small part of the frame: waiting for it would only cost frames, so nothing waits (a turn of at least 20 ms gave
+ * about 40 frames a second here) */
+static void behind_audio_fast_drawing(void)
+{
+	const struct result r = measure(3, 30, 2000, 5000);
+	CHECK(r.audio_speed < 0.9); /* it really is behind */
+	CHECK(r.fps > 52.0);
+}
+
+/* an audio thread that doesn't come back (3 s per tick) isn't waited for when drawing is fast: the frame rate stays */
 static void stuck_audio_fast_drawing(void)
 {
 	const struct result r = measure(0, 3000, 4000, 5000);
 	CHECK(r.audio_speed < 0.5); /* it really is stuck */
-	CHECK(r.fps > 27.0);
+	CHECK(r.fps > 52.0);
 }
 
 /* and for as long as a frame takes to draw when drawing is slow: half the frame rate at worst, never a freeze */
@@ -214,7 +225,7 @@ int main(int argc, char **argv)
 
 	struct obs_video_info ovi = {
 		.graphics_module = "libobs-opengl",
-		.fps_num = 30,
+		.fps_num = 60,
 		.fps_den = 1,
 		.base_width = 320,
 		.base_height = 180,
@@ -244,6 +255,7 @@ int main(int argc, char **argv)
 	RUN(slow_drawing());
 	RUN(slow_drawing_slow_audio());
 	RUN(fast_drawing()); /* audio that was behind is back in real time once drawing is fast again */
+	RUN(behind_audio_fast_drawing());
 	RUN(stuck_audio_fast_drawing());
 	RUN(stuck_audio_slow_drawing());
 

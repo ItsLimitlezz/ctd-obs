@@ -73,11 +73,11 @@ struct fake_disk {
 	size_t pos;
 
 	/* what the test asked for */
-	size_t fail_after;    /* writes fail once this many bytes are on the disk (SIZE_MAX: never) */
+	size_t fail_after; /* writes fail once this many bytes are on the disk (SIZE_MAX: never) */
 	int fail_errno;
-	size_t block_after;   /* writes block once this many bytes are on the disk, until released */
+	size_t block_after; /* writes block once this many bytes are on the disk, until released */
 	bool released;
-	int release_errno;    /* what a blocked write returns when released: 0 writes, else fails with it */
+	int release_errno; /* what a blocked write returns when released: 0 writes, else fails with it */
 	unsigned write_delay_ms;
 	int close_errno;
 
@@ -109,8 +109,9 @@ static ssize_t disk_write(void *cookie, const char *buf, size_t size)
 	if (d->size >= d->block_after) {
 		d->blocked_now = true;
 		pthread_cond_broadcast(&d->cond);
-		while (!d->released)
+		while (!d->released) {
 			pthread_cond_wait(&d->cond, &d->mutex);
+		}
 		d->blocked_now = false;
 		if (d->release_errno) {
 			errno = d->release_errno;
@@ -127,8 +128,9 @@ static ssize_t disk_write(void *cookie, const char *buf, size_t size)
 
 	unsigned delay = d->write_delay_ms;
 	pthread_mutex_unlock(&d->mutex);
-	if (delay)
+	if (delay) {
 		usleep(delay * 1000);
+	}
 	pthread_mutex_lock(&d->mutex);
 
 	if (d->pos + size > d->capacity) {
@@ -137,8 +139,9 @@ static ssize_t disk_write(void *cookie, const char *buf, size_t size)
 	}
 	memcpy(d->data + d->pos, buf, size);
 	d->pos += size;
-	if (d->pos > d->size)
+	if (d->pos > d->size) {
 		d->size = d->pos;
+	}
 
 	pthread_mutex_unlock(&d->mutex);
 	return (ssize_t)size;
@@ -150,12 +153,13 @@ static int disk_seek(void *cookie, off64_t *offset, int whence)
 	int ret = 0;
 
 	pthread_mutex_lock(&d->mutex);
-	if (whence == SEEK_SET)
+	if (whence == SEEK_SET) {
 		d->pos = (size_t)*offset;
-	else if (whence == SEEK_CUR)
+	} else if (whence == SEEK_CUR) {
 		d->pos += (size_t)*offset;
-	else
+	} else {
 		ret = -1;
+	}
 	*offset = (off64_t)d->pos;
 	pthread_mutex_unlock(&d->mutex);
 	return ret;
@@ -179,14 +183,16 @@ static int disk_close(void *cookie)
 
 FILE *os_fopen(const char *path, const char *mode)
 {
-	if (strncmp(path, "fake:", 5) != 0)
+	if (strncmp(path, "fake:", 5) != 0) {
 		return fopen(path, mode);
+	}
 
 	cookie_io_functions_t io = {.read = NULL, .write = disk_write, .seek = disk_seek, .close = disk_close};
 	FILE *file = fopencookie(&disk, mode, io);
 	/* no stdio buffer: one fwrite of the writer is one write to the disk */
-	if (file)
+	if (file) {
 		setvbuf(file, NULL, _IONBF, 0);
+	}
 	return file;
 }
 
@@ -224,8 +230,9 @@ static bool disk_wait(bool *flag, unsigned timeout_ms)
 
 	pthread_mutex_lock(&disk.mutex);
 	while (!*flag) {
-		if (pthread_cond_timedwait(&disk.cond, &disk.mutex, &until) != 0)
+		if (pthread_cond_timedwait(&disk.cond, &disk.mutex, &until) != 0) {
 			break;
+		}
 	}
 	result = *flag;
 	pthread_mutex_unlock(&disk.mutex);
@@ -256,8 +263,9 @@ static uint64_t now_ms(void)
 static uint8_t *pattern(size_t size)
 {
 	uint8_t *data = malloc(size);
-	for (size_t i = 0; i < size; i++)
+	for (size_t i = 0; i < size; i++) {
 		data[i] = (uint8_t)((i * 31 + (i >> 8)) & 0xff);
+	}
 	return data;
 }
 
@@ -275,8 +283,9 @@ static bool write_all(struct serializer *s, const uint8_t *data, size_t size, si
 {
 	for (size_t done = 0; done < size;) {
 		size_t n = size - done < piece ? size - done : piece;
-		if (s_write(s, data + done, n) != n)
+		if (s_write(s, data + done, n) != n) {
 			return false;
+		}
 		done += n;
 	}
 	return true;
@@ -287,8 +296,9 @@ static void *release_with_error_soon(void *param)
 	int *error = param;
 	bool blocked = disk_wait(&disk.blocked_now, 5000);
 	usleep(200 * 1000); /* long enough for the writer to fill the buffer and wait for room */
-	if (blocked)
+	if (blocked) {
 		disk_release(*error);
+	}
 	return NULL;
 }
 
@@ -345,8 +355,9 @@ static void write_error_midway(int error)
 	write_all(&s, data, size, 256 * KIB);
 	/* the I/O thread reports within moments */
 	uint64_t start = now_ms();
-	while (serializer_get_pos(&s) != -1 && now_ms() - start < 5000)
+	while (serializer_get_pos(&s) != -1 && now_ms() - start < 5000) {
 		usleep(10 * 1000);
+	}
 
 	CHECK(serializer_get_pos(&s) == -1);
 	CHECK(buffered_file_serializer_get_error(&s) == error);
@@ -369,7 +380,7 @@ static void error_wakes_waiting_writer(void)
 	int error = EIO;
 
 	disk_reset();
-	disk.block_after = 0; /* the first write blocks, then fails */
+	disk.block_after = 0;  /* the first write blocks, then fails */
 	test_stall_ms = 10000; /* far longer than the test: it must be the error that wakes the writer */
 	CHECK(buffered_file_serializer_init(&s, "fake:error-while-waiting", 256 * KIB, 64 * KIB));
 

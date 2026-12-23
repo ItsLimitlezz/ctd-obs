@@ -922,13 +922,12 @@ static inline void output_frames(void)
 	 * graphics card), every output waited for that audio (video is held back until audio has passed it) and a
 	 * recording started then got no data at all. So wait here while the audio thread asks for the mutex or is
 	 * catching up: for as long as the last frame held the mutex, so that audio gets as much time as rendering
-	 * takes from it, and never less than 20 ms or more than a second. On a machine that keeps up, audio asks for
-	 * microseconds per tick and this loop does nothing. */
+	 * takes from it, and never more than a second. Only when that was more than half a frame's time: below that
+	 * the mutex is free for most of the time and audio gets in without help, so when it is behind the reason is
+	 * another one (slow audio work, the computer woke from sleep) and waiting would only cost frames. */
 	static uint64_t held_ns = 0; /* only the graphics thread comes here */
-	if (os_atomic_load_bool(&obs->video.audio_wants_mixes)) {
-		uint64_t wait_ns = held_ns > 1000000000ULL ? 1000000000ULL : held_ns;
-		if (wait_ns < 20000000ULL)
-			wait_ns = 20000000ULL;
+	if (held_ns > obs->video.video_half_frame_interval_ns && os_atomic_load_bool(&obs->video.audio_wants_mixes)) {
+		const uint64_t wait_ns = held_ns > 1000000000ULL ? 1000000000ULL : held_ns;
 		const uint64_t give_up = os_gettime_ns() + wait_ns;
 		do {
 			os_sleep_ms(1);

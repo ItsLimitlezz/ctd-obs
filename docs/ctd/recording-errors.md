@@ -37,6 +37,7 @@ but they are real: the tests below make each of them happen.
 |---|---|---|
 | The file can't be created (no such folder, no permission, read-only disk) | The recording doesn't start | start fails; "The recording file '…' can't be created: *reason*" |
 | A write fails while recording (disk full, disk error, share gone) | The recording stops by itself at once | `OBS_OUTPUT_NO_SPACE` for a full disk or quota, else `OBS_OUTPUT_ERROR`; "Writing the recording file '…' failed: *reason*" |
+| A recording that is split can't open its next file (folder gone, no permission) | The recording ends with an error; the parts before it are whole. OBS 33.0.1 went on with memory it had freed and could crash | `OBS_OUTPUT_ERROR`; "The recording file '…' can't be created: *reason*" |
 | The last part can't be written when the file is closed | The recording ends with an error instead of looking fine | the same |
 | The disk stops answering while recording (a write never returns) | Nothing changes until the writer's buffer (256 MB) is full: a short hang costs nothing. Once it is full and nothing at all was written for 10 s, the recording stops with an error | `OBS_OUTPUT_ERROR`; "Writing the recording file '…' failed: the disk stopped answering (what is left is written if it answers again)" |
 | The disk stops answering when the file is closed | Closing waits as long as the disk still writes, and 30 s after it last wrote anything; then the recording ends with an error | the same |
@@ -56,9 +57,10 @@ but they are real: the tests below make each of them happen.
   It applies to every output with video and audio that writes a file (Hybrid MP4, MKV and the other FFmpeg muxer
   formats, FLV, the replay buffer), not to streams.
 - The audio thread now goes first for the lock: before each frame the graphics thread lets it in, and lets it catch
-  up when it is behind, for as long as the last frame took to draw (never less than 20 ms or more than a second).
-  Audio then keeps up with real time on a machine that draws slowly, and a recording started there gets its data. On
-  a machine that keeps up nothing changes: audio isn't behind, and the graphics thread doesn't wait.
+  up when it is behind, for as long as the last frame held the lock (a second at most).
+  Audio then keeps up with real time on a machine that draws slowly, and a recording started there gets its data.
+  When drawing holds the lock for less than half of a frame's time nothing changes and nothing waits, also not when
+  audio is behind for a reason of its own.
 - The byte count of the Hybrid MP4 output (`outputBytes` in obs-websocket) now starts at 0 for each recording. In OBS
   33.0.1 a second recording started at the first one's total, so it couldn't show that no data arrived.
 
