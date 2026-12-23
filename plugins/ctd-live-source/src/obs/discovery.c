@@ -95,7 +95,22 @@ struct registration {
 	HANDLE done;
 	volatile LONG step;
 	DWORD status;
+	bool withdrawing; /* set before the deregister call: its answer is not an announcement */
+	struct registration *next_late;
 };
+
+/* Announcements Windows confirmed after announce_as had given up on them: nobody holds them, and freeing one doesn't
+ * withdraw it. on_complete puts them here (any thread), discovery's thread withdraws them (withdraw_late). */
+static PVOID volatile late;
+
+static void keep_late(struct registration *r)
+{
+	PVOID head;
+	do {
+		head = late;
+		r->next_late = head;
+	} while (InterlockedCompareExchangePointer(&late, r, head) != head);
+}
 
 static void registration_free(struct registration *r)
 {
@@ -116,12 +131,14 @@ static VOID WINAPI on_complete(DWORD status, PVOID context, PDNS_SERVICE_INSTANC
 	r->status = status;
 	if (InterlockedCompareExchange(&r->step, STEP_DONE, STEP_PENDING) == STEP_PENDING)
 		SetEvent(r->done); /* the waiting thread frees it; this is the last touch here */
+	else if (status == ERROR_SUCCESS && !r->withdrawing)
+		keep_late(r); /* nobody waits any more, and this OBS is announced: it still has to be withdrawn */
 	else
 		registration_free(r); /* nobody waits any more */
 }
 
 /* True once Windows answered (r->status says what). False if it didn't in time: then r belongs to on_complete, which
- * frees it whenever the answer comes, and must not be touched again. */
+ * frees it (or keeps it for withdraw_late) whenever the answer comes, and must not be touched again. */
 static bool wait_answer(struct registration *r, DWORD ms)
 {
 	if (WaitForSingleObject(r->done, ms) == WAIT_OBJECT_0)
@@ -283,6 +300,7 @@ static bool still_announced(void *handle, char *name, size_t name_size, char *wh
 static void withdraw(void *handle)
 {
 	struct registration *r = handle;
+	r->withdrawing = true;
 	ResetEvent(r->done);
 	InterlockedExchange(&r->step, STEP_PENDING);
 	if (api.dereg(&r->request, NULL) != DNS_REQUEST_PENDING) {
@@ -291,6 +309,17 @@ static void withdraw(void *handle)
 	}
 	if (wait_answer(r, WITHDRAW_WAIT_MS))
 		registration_free(r);
+}
+
+static void withdraw_late(void)
+{
+	struct registration *r = InterlockedExchangePointer(&late, NULL);
+	while (r) {
+		struct registration *next = r->next_late;
+		blog(LOG_INFO, "[CTD] discovery: Windows confirmed an announcement late; withdrawing it");
+		withdraw(r);
+		r = next;
+	}
 }
 
 /* ---------------------------------------------------------------- macOS -- */
@@ -369,6 +398,8 @@ static void withdraw(void *handle)
 	DNSServiceRefDeallocate(r->ref); /* Bonjour says goodbye on the network */
 	bfree(r);
 }
+
+static void withdraw_late(void) {} /* Windows only: Bonjour's answers come on discovery's own thread */
 
 /* One try. label NULL: Bonjour uses the computer's name ("Studio MacBook Pro") and renames it by itself when another
  * machine has it. NULL with *taken set: the name is taken and this dns_sd library doesn't rename (Avahi's). */
@@ -490,6 +521,8 @@ static void withdraw(void *handle)
 	UNUSED_PARAMETER(handle);
 }
 
+static void withdraw_late(void) {}
+
 #endif
 
 /* --------------------------------------------------------------- deciding -- */
@@ -577,6 +610,7 @@ static void *discovery_thread(void *unused)
 	struct disc_announcement refused = {0}; /* what the system refused, and when it may be tried again */
 	uint64_t retry_ns = 0;
 	while (!os_atomic_load_bool(&disc.stopping)) {
+		withdraw_late();
 		struct disc_announcement next;
 		enum disc_state state = decide(&next);
 		if (handle && state == DISC_ANNOUNCE && disc_announcement_same(&next, &current)) {
@@ -641,6 +675,7 @@ static void *discovery_thread(void *unused)
 		withdraw(handle);
 		blog(LOG_INFO, "[CTD] discovery: announcement withdrawn");
 	}
+	withdraw_late();
 	return NULL;
 }
 
