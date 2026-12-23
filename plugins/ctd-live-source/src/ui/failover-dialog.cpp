@@ -16,6 +16,7 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -173,8 +174,10 @@ public:
 		table_->verticalHeader()->setVisible(false);
 		table_->setSelectionMode(QAbstractItemView::NoSelection);
 		table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-		table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-		table_->horizontalHeader()->setSectionResizeMode(ColFeed, QHeaderView::Stretch);
+		/* the widths are fitColumns()'s: a column Qt stretches is squeezed below what is in it in a narrow window */
+		table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+		table_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+		table_->viewport()->installEventFilter(this);
 		table_->setMinimumHeight(140);
 		fillFeeds();
 		outer->addWidget(table_, 1);
@@ -228,7 +231,18 @@ public:
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 		connect(canvasChoice_, &QButtonGroup::idClicked, this, [this](int canvas) { showCanvas(canvas); });
 		showCanvas(FO_MAIN);
-		resize(760, 680);
+		/* wide enough to show the feeds table whole, within reason; narrower, the table scrolls sideways */
+		const QMargins around = outer->contentsMargins();
+		const int tableWidth = fitColumns() + 2 * table_->frameWidth() + around.left() + around.right();
+		resize(qBound(760, tableWidth, 1100), 680);
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override
+	{
+		if (watched == table_->viewport() && event->type() == QEvent::Resize)
+			fitColumns();
+		return QDialog::eventFilter(watched, event);
 	}
 
 private:
@@ -323,6 +337,43 @@ private:
 			ctd::repolish(b);
 			table_->setColumnHidden(targetColumn(other), other != canvas);
 		}
+		fitColumns();
+	}
+
+	/* Every column of the feeds table as wide as what is in it, and the last one ("Go to") takes what is left over.
+	 * In a window too narrow for that the table scrolls sideways, so no name or label is ever cut off. Returns the
+	 * width the columns need. */
+	int fitColumns()
+	{
+		if (fitting_)
+			return 0; /* a scroll bar coming or going resizes the viewport again */
+		fitting_ = true;
+		QHeaderView *header = table_->horizontalHeader();
+		const QAbstractItemView *view = table_; /* where sizeHintForColumn is public */
+		int needed = 0;
+		int last = -1;
+		for (int column = 0; column < ColCount; column++) {
+			if (table_->isColumnHidden(column))
+				continue;
+			const int width = qMax(view->sizeHintForColumn(column), header->sectionSizeHint(column));
+			header->resizeSection(column, width);
+			needed += width;
+			last = column;
+		}
+		const int spare = table_->viewport()->width() - needed;
+		if (last >= 0 && spare > 0)
+			header->resizeSection(last, header->sectionSize(last) + spare);
+		fitting_ = false;
+		return needed;
+	}
+
+	/* The width a label takes in that widget, in the widget's own font (the brand's buttons are spaced-out capitals).
+	 * A little more than the font says: what is drawn can come out a few pixels wider than what is measured. */
+	static int labelWidth(QWidget *widget, const QString &text)
+	{
+		widget->ensurePolished();
+		const QFontMetrics metrics = widget->fontMetrics();
+		return metrics.horizontalAdvance(text) + metrics.averageCharWidth() + 4;
 	}
 
 	void addScene(Canvas &canvas)
@@ -376,6 +427,11 @@ private:
 
 			row.pictureButton = new QPushButton(table_);
 			ctd::button(row.pictureButton);
+			/* room for either label, with the brand's padding and border around it (brand.hpp) */
+			row.pictureButton->setMinimumWidth(
+				qMax(labelWidth(row.pictureButton, uiText("Failover.Picture.Save")),
+				     labelWidth(row.pictureButton, uiText("Failover.Picture.Clear"))) +
+				2 * (12 + 1));
 			table_->setCellWidget(i, ColPicture, row.pictureButton);
 			connect(row.pictureButton, &QPushButton::clicked, this, [this, i] { togglePicture(i); });
 
@@ -394,6 +450,11 @@ private:
 					index = pick->count() - 1;
 				}
 				pick->setCurrentIndex(index < 0 ? 0 : index);
+				/* room for every scene's name, with the brand's padding, border and arrow (brand.hpp) */
+				int widest = 0;
+				for (int item = 0; item < pick->count(); item++)
+					widest = qMax(widest, labelWidth(pick, pick->itemText(item)));
+				pick->setMinimumWidth(widest + 2 * (8 + 1) + 20);
 				table_->setCellWidget(i, targetColumn(canvas), pick);
 				row.target[canvas] = pick;
 			}
@@ -497,6 +558,7 @@ private:
 	QStackedWidget *pages_ = nullptr;
 	QSpinBox *delay_ = nullptr;
 	QTableWidget *table_ = nullptr;
+	bool fitting_ = false;
 	QLabel *empty_ = nullptr;
 	QSpinBox *frozen_ = nullptr;
 	QCheckBox *return_ = nullptr;
