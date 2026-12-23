@@ -125,9 +125,6 @@ async def run(args: argparse.Namespace) -> None:
     colours = {(0.1, 0.1): (255, 0, 0), (0.9, 0.9): (255, 0, 0), (0.55, 0.52): (0, 0, 255)}
     await look(obs, scene, "placed while it is off", want, colours, small_picture)
 
-    await asyncio.sleep(4)  # OBS saves the new items
-    path = docker("exec", args.container, "sh", "-c", f"{FIND} | xargs -d '\\n' grep -l '{scene}'").splitlines()
-    check(len(path) == 1, f"the vertical scene is in {len(path)} saved collections, not 1")
     await obs.close()
     docker("restart", "-t", "60", args.container)
     obs = await connect(args)
@@ -136,6 +133,10 @@ async def run(args: argparse.Namespace) -> None:
     await look(obs, scene, "switched on", want, colours, small_picture)
     step(f"the vertical canvas ({width}x{height}): placed while it was off, and it is all there when it is on")
 
+    # quitting for the restart above saved it; grep says 1 for every collection without the scene
+    path = docker("exec", args.container, "sh", "-c",
+                  f"{FIND} | xargs -d '\\n' grep -l '{scene}' || true").splitlines()
+    check(len(path) == 1, f"the vertical scene is in {len(path)} saved collections, not 1")
     await switch(obs, False)
     await obs.close()
     docker("stop", "-t", "60", args.container)
