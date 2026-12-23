@@ -662,6 +662,31 @@ static void ctd_vertical_set_enabled(void *data, calldata_t *cd)
 	calldata_set_string(cd, "error", error.c_str());
 }
 
+/* CTD: NDI sends the vertical canvas ("CTD OBS Vertical", plugins/ctd-ndi) with an output of its own on this canvas's
+ * video. libobs refuses to remake or remove a canvas's video while any output uses it, and frees the old video when it
+ * does remake it. NDI isn't a live output that should block a size change or the on/off switch, so it lets go of the
+ * video first (its proc waits until its output has) and is told when the change is over (ctd_ndi_video_changed below),
+ * and then sends again, at the new size, by itself. Without the NDI module the calls do nothing. UI thread. */
+static void ctd_ndi_release_video(obs_canvas_t *canvas)
+{
+	video_t *video = canvas ? obs_canvas_get_video(canvas) : nullptr;
+	if (!video) {
+		return;
+	}
+	calldata_t cd = {};
+	calldata_set_ptr(&cd, "video", video);
+	proc_handler_call(obs_get_proc_handler(), "ctd_ndi_release_video", &cd);
+	calldata_free(&cd);
+}
+
+/* CTD: the vertical canvas's video was remade, made, removed, or a change to it was given up: NDI looks again */
+static void ctd_ndi_video_changed()
+{
+	calldata_t cd = {};
+	proc_handler_call(obs_get_proc_handler(), "ctd_ndi_video_changed", &cd);
+	calldata_free(&cd);
+}
+
 /* CTD: void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, in int keyint_sec,
  *                                   out bool success, out string error)
  * Sets the vertical canvas's size, for Relay Pro Max's fresh supervised profile (ctd-obs-plugin docs/supervised.md),
@@ -7683,10 +7708,16 @@ void CanvasDock::DestroyVideo()
 	 * empty video info also keeps obs_reset_video (a profile or video settings change) from making it again. */
 	if (!CtdEnabled()) {
 		blog(LOG_INFO, "[CTD] vertical: the vertical canvas is off: removing its video");
+		/* CTD: NDI's vertical sender would keep the video (libobs refuses while an output uses it), and the canvas
+		 * would go on being rendered while it is off: it stops first, and waits for the canvas to be on again */
+		ctd_ndi_release_video(canvas);
 		obs_video_info none = {};
 		obs_canvas_reset_video(canvas, &none);
 		if (obs_canvas_has_video(canvas)) {
-			blog(LOG_WARNING, "[CTD] vertical: the canvas video is still in use, it stays");
+			const std::string users = CtdVideoUsers();
+			blog(LOG_WARNING, "[CTD] vertical: the canvas video is still in use%s%s, it stays",
+			     users.empty() ? "" : " by ", users.c_str());
+			ctd_ndi_video_changed(); /* the video is still there: NDI may go on sending it */
 		}
 	}
 }
@@ -7769,6 +7800,7 @@ bool CanvasDock::SetCtdEnabled(bool on)
 	};
 	if (on) {
 		StartVideo();
+		ctd_ndi_video_changed(); /* CTD: the canvas has a video again: NDI's vertical sender starts if it is ticked */
 		announce();
 	} else {
 		/* CTD: said at once, before its outputs stop (closing an SRT output can take seconds): the flag is already
@@ -7871,9 +7903,33 @@ std::vector<QString> CanvasDock::GetScenes()
 	return scenes;
 }
 
-/* CTD: the canvas size, as the vertical Settings dialog sets it (config-dialog.cpp SaveSettings), for
- * ctd_vertical_set_video. UI thread. Refused while the canvas streams, records, keeps a replay buffer or runs the
- * virtual camera, so nothing live changes size. Saving config.json is the caller's. */
+/* CTD: the names of the outputs that run on this canvas's video right now ("a", "b"), for the message when libobs
+ * refuses to remake the video. Empty when there are none. UI thread. */
+std::string CanvasDock::CtdVideoUsers() const
+{
+	struct Found {
+		video_t *video;
+		std::string names;
+	} found = {canvas ? obs_canvas_get_video(canvas) : nullptr, {}};
+	if (!found.video) {
+		return found.names;
+	}
+	obs_enum_outputs(
+		[](void *param, obs_output_t *output) {
+			auto *f = static_cast<Found *>(param);
+			if (obs_output_active(output) && obs_output_video(output) == f->video) {
+				const char *name = obs_output_get_name(output);
+				f->names += std::string(f->names.empty() ? "" : ", ") + "'" + (name ? name : "") + "'";
+			}
+			return true;
+		},
+		&found);
+	return found.names;
+}
+
+/* CTD: the canvas size, for ctd_vertical_set_video and the vendor request set_size. UI thread. Refused while the
+ * canvas streams, records, keeps a replay buffer or runs the virtual camera, so nothing live changes size. Saving
+ * config.json is the caller's. */
 bool CanvasDock::CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &error)
 {
 	if (width < 64 || height < 64 || width > 8192 || height > 8192) {
@@ -7890,25 +7946,61 @@ bool CanvasDock::CtdSetCanvasSize(uint32_t width, uint32_t height, std::string &
 	}
 	if (width == canvas_width && height == canvas_height)
 		return true;
+	return CtdApplyCanvasSize(width, height, error);
+}
+
+/* CTD: changes the canvas size, for CtdSetCanvasSize and the vertical Settings dialog (config-dialog.cpp
+ * SaveSettings). UI thread. NDI's vertical sender doesn't block it: it stops for the change and starts again at the new
+ * size by itself (ctd_ndi_release_video above). Returns false, with why in `error`, when libobs won't remake the video
+ * (something else still uses it): then nothing has changed, the canvas keeps its size and its video, and nothing may
+ * say the size was set. While the canvas is switched off it has no video and gets none: the new size is used when it
+ * is switched on. */
+bool CanvasDock::CtdApplyCanvasSize(uint32_t width, uint32_t height, std::string &error)
+{
+	if (!canvas) {
+		error = "no vertical canvas";
+		return false;
+	}
+	if (CtdEnabled()) {
+		obs_video_info ovi;
+		obs_get_video_info(&ovi); /* the frame rate follows OBS's own */
+		ovi.base_width = width;
+		ovi.base_height = height;
+		ovi.output_width = width;
+		ovi.output_height = height;
+		ctd_ndi_release_video(canvas);
+		if (!obs_canvas_reset_video(canvas, &ovi)) {
+			if (obs_canvas_has_video(canvas)) {
+				/* refused: an output still uses the video, which is untouched */
+				const std::string users = CtdVideoUsers();
+				error = "the vertical canvas's video is in use" + (users.empty() ? "" : " by " + users) +
+					": the size is still " + std::to_string(canvas_width) + "x" + std::to_string(canvas_height);
+			} else {
+				/* libobs let the old video go and couldn't make one at the new size: the old size goes back */
+				ovi.base_width = canvas_width;
+				ovi.base_height = canvas_height;
+				ovi.output_width = canvas_width;
+				ovi.output_height = canvas_height;
+				const bool restored = obs_canvas_reset_video(canvas, &ovi);
+				error = "the video couldn't be made at " + std::to_string(width) + "x" + std::to_string(height) +
+					(restored ? ": the size is still " : ": the canvas has no video now; its size is ") +
+					std::to_string(canvas_width) + "x" + std::to_string(canvas_height);
+			}
+			blog(LOG_WARNING, "[CTD] vertical: resolution not changed to %ux%u: %s", width, height, error.c_str());
+			ctd_ndi_video_changed();
+			return false;
+		}
+	}
 	blog(LOG_INFO, "[CTD] vertical: resolution changed from %dx%d to %dx%d", canvas_width, canvas_height, width,
 	     height);
 	canvas_width = width;
 	canvas_height = height;
-	obs_video_info ovi;
-	obs_get_video_info(&ovi); /* the frame rate follows OBS's own */
-	ovi.base_width = width;
-	ovi.base_height = height;
-	ovi.output_width = width;
-	ovi.output_height = height;
-	/* CTD: switched off, the canvas has no video and gets none: the new size is used when it is switched on */
-	if (CtdEnabled()) {
-		obs_canvas_reset_video(canvas, &ovi);
-	}
 	OBSSourceAutoRelease t = obs_weak_source_get_source(source);
 	if (obs_source_get_type(t) == OBS_SOURCE_TYPE_TRANSITION)
 		obs_transition_set_size(t, width, height);
 	LoadScenes();
 	ProfileChanged();
+	ctd_ndi_video_changed();
 	return true;
 }
 

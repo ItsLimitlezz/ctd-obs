@@ -146,6 +146,7 @@ void OBSBasic::SetupNewSceneCollection(const std::string &collectionName)
 
 	SceneCollection &newCollection = CreateSceneCollection(collectionName);
 
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 	OnEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING);
 
 	cleanBackupCollision(newCollection);
@@ -380,6 +381,7 @@ void OBSBasic::ChangeSceneCollection()
 		return;
 	}
 
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 	OnEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING);
 
 	ActivateSceneCollection(selectedCollection);
@@ -635,6 +637,7 @@ void OBSBasic::on_actionRemoveSceneCollection_triggered(bool skipConfirmation)
 	}
 
 	SceneCollection currentCollection;
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 
 	try {
 		currentCollection = GetCurrentSceneCollection();
@@ -789,6 +792,7 @@ void OBSBasic::on_actionRemigrateSceneCollection_triggered()
 		}
 	}
 
+	CtdSwitchScope ctdSwitchScope; /* CTD: NDI comes back if this fails after CHANGING (OBSBasic.hpp) */
 	OnEvent(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING);
 
 	// Temporarily switch the coordinate mode of the current scene collection to "absolute" mode to force the
