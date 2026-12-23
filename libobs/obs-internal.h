@@ -436,6 +436,8 @@ struct obs_core_video {
 
 	pthread_mutex_t mixes_mutex;
 	DARRAY(struct obs_core_video_mix *) mixes;
+	/* CTD: the audio thread is waiting for mixes_mutex, or is behind and about to (obs-video.c, output_frames) */
+	volatile bool audio_wants_mixes;
 };
 
 extern void add_ready_encoder_group(obs_encoder_t *encoder);
@@ -1234,6 +1236,11 @@ struct obs_output {
 	int64_t highest_video_ts[MAX_OUTPUT_VIDEO_ENCODERS];
 	pthread_t end_data_capture_thread;
 	os_event_t *stopping_event;
+	/* CTD: ends a stop that no packet ends (obs-output.c, stop_watchdog_thread) */
+	pthread_t stop_watchdog_thread;
+	os_event_t *stop_watchdog_event;
+	bool stop_watchdog_thread_active;
+	volatile bool stop_watchdog_cancel;
 	pthread_mutex_t interleaved_mutex;
 	DARRAY(struct encoder_packet) interleaved_packets;
 	size_t interleaver_max_batch_size;

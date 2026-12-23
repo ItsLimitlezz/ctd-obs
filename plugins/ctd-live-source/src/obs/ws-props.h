@@ -21,5 +21,10 @@ typedef void (*ws_props_request_fn)(obs_data_t *request, obs_data_t *response, v
 /* Registers the requests above with reg (ws-vendor.c's register_request) */
 bool ws_props_register(bool (*reg)(const char *type, ws_props_request_fn fn));
 
+/* A Properties dialog is open on this input (beginEdit, and no endEdit or revertEdit yet). What it changed may still be
+ * cancelled, so nothing should be concluded from the settings. False once it has been open for 2 minutes: a page that
+ * was just closed never says so. Any thread. */
+bool ws_props_editing(const char *source_uuid);
+
 /* Frees the Properties dialogs' edit snapshots (obs_module_unload, via ws_vendor_shutdown) */
 void ws_props_shutdown(void);

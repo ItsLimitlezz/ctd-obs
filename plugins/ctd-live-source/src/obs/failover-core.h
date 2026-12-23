@@ -7,14 +7,24 @@
  * scene has been down for the delay, the plugin switches program to another scene: the source's own target scene, or
  * the first scene of the fallback list that shows no down source. Optionally it goes back once the source is healthy.
  *
+ * Two canvases, one set of rules: the main canvas and the vertical canvas are each judged on their own program scene,
+ * with their own switch, fallback list and per-source target scene (scene names belong to a canvas: the same name can
+ * be a different scene on each). The sources, their timers and their pictures are shared: a source is looked at once.
+ *
  * Three parts:
  *   fo_grid_*    picture matching on a 16 x 16 luma grid (the engine's frozen-picture sample points).
  *   fo_observe   per-source timers: since when each source is down, or healthy.
- *   fo_decide    what to do about the program scene right now. The caller makes the switch and reports it with
- *                fo_committed; a program scene that changes any other way is the operator's doing.
+ *   fo_decide    what to do about each canvas's program scene right now. The caller makes the switches and reports
+ *                each with fo_committed (then fo_dropped or fo_held if it wasn't made); a program scene that changes
+ *                any other way is the operator's doing.
  *
  * The operator always wins: cutting back to the scene the plugin just left (its source still down) stands the
  * plugin down for that scene until the source recovers, and moving anywhere else cancels a pending return.
+ *
+ * Linked scenes (a main scene that pulls a vertical scene along, the vertical canvas's own feature): the link wins.
+ * While main is on its way to a scene with a link, the vertical canvas makes no switch of its own, since the link is
+ * about to move it (or just did) and two switches would fight; it is judged again where the link put it. When that
+ * move comes from the plugin's own main switch, it is not the operator's: no stand-down, nothing to "go back" to.
  */
 
 #pragma once
@@ -42,6 +52,18 @@ extern "C" {
 #define FO_TOLERANCE_DEFAULT 6 /* mean absolute luma difference (0 to 255) that still counts as the same picture */
 #define FO_RETURN_DEFAULT_MS 5000
 #define FO_COOLDOWN_MS 3000 /* after a switch, how long before the next one (a transition is still running) */
+/* after main arrives on a scene with a link: how long the vertical canvas still waits for the link to move it (the
+ * vertical canvas applies a link when main's transition starts and again when it ends, a moment later each time) */
+#define FO_LINK_SETTLE_MS 1000
+
+enum fo_canvas {
+	FO_MAIN,
+	FO_VERTICAL,
+	FO_CANVASES,
+};
+
+/* "landscape" or "vertical": the canvas as the plugin's events name it */
+const char *fo_canvas_name(enum fo_canvas canvas);
 
 /* ------------------------------------------------------ picture matching -- */
 
@@ -65,24 +87,29 @@ struct fo_rule {
 	bool on_frozen;      /* the picture hasn't changed for fo_config.frozen_ms */
 	bool has_reference;  /* a saved picture to recognise */
 	uint8_t reference[FO_GRID_BYTES];
-	char target[FO_NAME_MAX]; /* the scene to go to; "" = the fallback list */
+	char target[FO_CANVASES][FO_NAME_MAX]; /* per canvas, the scene to go to; "" = the fallback list */
+};
+
+/* What each canvas has of its own. Everything else (what counts as dead, the waits) is the same for both. */
+struct fo_canvas_config {
+	bool enabled;
+	size_t scene_count;
+	char scenes[FO_MAX_SCENES][FO_NAME_MAX]; /* the fallback list, in order: scenes of this canvas */
 };
 
 struct fo_config {
-	bool enabled;
 	int delay_ms;  /* how long a source must be down before program moves */
 	int frozen_ms; /* for rules with on_frozen */
 	int tolerance; /* for saved pictures */
 	bool return_when_back;
 	int return_after_ms; /* healthy this long before going back */
 	bool watch_all;      /* sources without a rule are watched with the defaults (signal lost, colour bars) */
-	size_t scene_count;
-	char scenes[FO_MAX_SCENES][FO_NAME_MAX]; /* the fallback list, in order */
+	struct fo_canvas_config canvas[FO_CANVASES];
 	size_t rule_count;
 	struct fo_rule rules[FO_MAX_RULES];
 };
 
-/* Off, 2 s delay, every source watched for signal loss and colour bars, no fallback scenes yet. */
+/* Off on both canvases, 2 s delay, every source watched for signal loss and colour bars, no fallback scenes yet. */
 void fo_config_defaults(struct fo_config *c);
 /* Limits put right (delays in range, names terminated, counts capped, duplicate and empty list entries dropped). */
 void fo_config_sanitize(struct fo_config *c);
@@ -90,6 +117,8 @@ void fo_config_sanitize(struct fo_config *c);
 void fo_rule_defaults(struct fo_rule *r, const char *source);
 /* The rule that applies to a source: its own, or the defaults when watch_all; false when it isn't watched. */
 bool fo_rule_for(const struct fo_config *c, const char *source, struct fo_rule *out);
+/* On for at least one canvas: only then is any feed read. */
+bool fo_config_enabled(const struct fo_config *c);
 
 /* ---------------------------------------------------------------- health -- */
 
@@ -123,9 +152,8 @@ struct fo_source_state {
 	bool seen;
 };
 
-struct fo_state {
-	size_t count;
-	struct fo_source_state sources[FO_MAX_SOURCES];
+/* What the plugin remembers about one canvas. */
+struct fo_canvas_state {
 	char program[FO_NAME_MAX]; /* the program scene as last seen */
 	/* the switch the plugin made and hasn't undone: for going back, and to recognise the operator's override */
 	bool active;
@@ -140,8 +168,26 @@ struct fo_state {
 	uint64_t quiet_until_ms; /* nothing is decided before this (start-up, a new scene collection) */
 };
 
+struct fo_state {
+	size_t count;
+	struct fo_source_state sources[FO_MAX_SOURCES]; /* shared by the canvases */
+	struct fo_canvas_state canvas[FO_CANVASES];
+	/* linked scenes: main is on its way to (or has just reached) a scene that pulls the vertical canvas along */
+	char main_seen[FO_NAME_MAX]; /* main's program scene at the last decision, to notice it moving */
+	char link_to[FO_NAME_MAX];   /* the vertical scene the link names; "" when nothing is pulling */
+	uint64_t link_until_ms;      /* until then the vertical canvas makes no switch of its own */
+	bool link_own;               /* the plugin's own main switch is what pulls: the move isn't the operator's */
+	/* For fo_held: each canvas, and the link, as they were just before the last fo_committed. `before_ok` while
+	 * nothing has changed that canvas since. */
+	struct fo_canvas_state before[FO_CANVASES];
+	bool before_ok[FO_CANVASES];
+	char before_link_to[FO_NAME_MAX];
+	uint64_t before_link_until_ms;
+	bool before_link_own;
+};
+
 void fo_state_init(struct fo_state *st);
-/* Decide nothing until now_ms + grace_ms: sources need a moment to connect after OBS starts. */
+/* Decide nothing until now_ms + grace_ms, on either canvas: sources need a moment to connect after OBS starts. */
 void fo_state_quiet(struct fo_state *st, uint64_t now_ms, uint64_t grace_ms);
 /* This tick's samples: starts and stops each source's timers. Sources no longer sampled are forgotten. */
 void fo_observe(struct fo_state *st, const struct fo_config *c, const struct fo_sample *samples, size_t count,
@@ -158,12 +204,19 @@ struct fo_scene {
 	const char *name;
 	const char *const *sources;
 	size_t source_count;
+	/* a main-canvas scene only: the vertical-canvas scene its link switches to along with it; NULL or "" for none */
+	const char *linked;
 };
 
+/* One canvas, as it is right now. */
 struct fo_world {
 	const char *program; /* the program scene's name, "" when unknown */
 	const struct fo_scene *scenes;
 	size_t scene_count;
+	bool transitioning; /* the main canvas only: a transition to `program` is still running */
+	/* the canvas can't be used (the vertical canvas is switched off, missing or has no scenes): nothing is decided
+	 * for it, and what the plugin remembered about it is forgotten */
+	bool off;
 };
 
 enum fo_action {
@@ -173,22 +226,34 @@ enum fo_action {
 };
 
 struct fo_decision {
+	enum fo_canvas canvas;
 	enum fo_action action;
 	char from[FO_NAME_MAX];
 	char to[FO_NAME_MAX];
 	char source[FO_NAME_MAX]; /* the source that went down (or came back) */
 	enum fo_reason reason;
 	bool by_target; /* the source's own target scene, not the fallback list */
+	/* a main switch only: the vertical scene that `to`'s link will move the vertical canvas to; "" when it has no
+	 * link, the vertical canvas is already there, or its failover is off */
+	char linked[FO_NAME_MAX];
 };
 
 /* "target", "list" or "return": the mode sent in obs.failover */
 const char *fo_decision_mode(const struct fo_decision *d);
 
-/* What to do now, after fo_observe. FO_NONE most of the time. */
-void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world *w, uint64_t now_ms,
-	       struct fo_decision *out);
-/* The caller made the switch fo_decide asked for. */
+/* What to do now, after fo_observe: one decision per canvas, out[FO_MAIN] and out[FO_VERTICAL]. FO_NONE most of the
+ * time. w[FO_VERTICAL].off while the vertical canvas can't be used. */
+void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES], uint64_t now_ms,
+	       struct fo_decision out[FO_CANVASES]);
+/* The caller is making the switch fo_decide asked for. */
 void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now_ms);
+/* A switch reported with fo_committed was not made after all (the operator moved first): there is nothing to go back
+ * to or stand down for on that canvas, and it is looked at again. */
+void fo_dropped(struct fo_state *st, enum fo_canvas canvas);
+/* A switch reported with fo_committed was held back for a moment and nothing else happened (what it was decided on
+ * had just changed: a scene's link): as if it had not been decided. The next fo_decide decides again, at once, with
+ * the canvas's failover, return and waits as they were. If the canvas did change meanwhile, this is fo_dropped. */
+void fo_held(struct fo_state *st, enum fo_canvas canvas);
 
 #ifdef __cplusplus
 }

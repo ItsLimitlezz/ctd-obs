@@ -134,6 +134,9 @@ describe('supervised server', () => {
     assert.equal(ok.status, 200);
     assert.match(await ok.text(), /CTD OBS Web/);
     assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+    // Relay Max's own pages show this page in a frame (/obs/?embed=1); no other site may
+    assert.match(ok.headers.get('content-security-policy'), /(^|; )frame-ancestors 'self'(;|$)/);
+    assert.equal(ok.headers.get('x-frame-options'), null);
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/'))).status, 401, 'header for another path');
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/js/app.js'))).status, 200);
   });
@@ -480,7 +483,9 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
     let r = await post('/obs/api/record', { action: 'start' }, signed('POST', '/obs/api/record'));
     assert.equal(r.status, 200);
     assert.equal(obs.fake.state.recording, true);
-    assert.equal((await r.json()).record.active, true);
+    let started = await r.json();
+    assert.equal(started.record.active, true);
+    assert.equal(started.record.bytes, 2e6); // OBS's outputBytes while it records
     r = await post('/obs/api/record', { action: 'pause' }, signed('POST', '/obs/api/record'));
     assert.equal((await r.json()).record.paused, true);
     r = await post('/obs/api/record', { action: 'resume' }, signed('POST', '/obs/api/record'));
@@ -488,6 +493,7 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
     r = await post('/obs/api/record', { action: 'stop' }, signed('POST', '/obs/api/record'));
     const b = await r.json();
     assert.equal(b.record.active, false);
+    assert.equal(b.record.bytes, null); // not recording: no number, whatever OBS still says
     assert.equal(b.record.lastFile, 'test.mkv'); // not /recordings/test.mkv
     const h = await (await get(`${w.base}/healthz`)).json();
     assert.equal(h.record.lastFile, 'test.mkv');
@@ -573,7 +579,8 @@ describe('the seam: /api/record, /api/logs and the new /healthz fields', () => {
   it('/healthz has render time, lags, memory and the recording', async () => {
     const h = await (await get(`${w.base}/healthz`)).json();
     for (const k of ['renderTimeMs', 'renderLagged', 'encodeLagged', 'memoryMb']) assert.equal(typeof h[k], 'number', k);
-    assert.deepEqual(Object.keys(h.record).filter((k) => k !== 'lastFile').sort(), ['active', 'paused', 'timecode']);
+    assert.deepEqual(Object.keys(h.record).filter((k) => k !== 'lastFile').sort(), ['active', 'bytes', 'paused', 'timecode']);
+    assert.equal(h.record.bytes, null); // nothing is recording here
   });
 });
 

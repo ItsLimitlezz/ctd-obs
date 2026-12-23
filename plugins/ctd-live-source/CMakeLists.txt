@@ -51,8 +51,11 @@ target_sources(
     src/multistream.c
     src/obs/ctd-live-source.c
     src/obs/ctd-settings.c
+    src/obs/discovery-core.c
+    src/obs/discovery.c
     src/obs/issues.c
     src/obs/failover-core.c
+    src/obs/failover-settings.c
     src/obs/failover.c
     src/obs/keep-live-core.c
     src/obs/keep-live.c
@@ -77,6 +80,8 @@ target_sources(
     src/overlay-scenes.c
     src/overlays-core.c
     src/plugin-main.c
+    src/obs/overlay-source-core.c
+    src/obs/overlay-source.c
     src/obs/relay-feed-core.c
     src/obs/relay-feed-source.c
     src/relay-encoder.c

@@ -9,6 +9,7 @@
 
 #include <obs-module.h>
 
+#include <stdio.h>
 #include <string.h>
 
 static const char *link_name(enum ms_link link)
@@ -159,10 +160,66 @@ static void set_relay_profile(obs_data_t *request, obs_data_t *response, void *p
 	obs_data_set_bool(response, "ok", true);
 }
 
+/* GetRelayFeedChoices {sourceName}: the cameras a "CTD Relay Feed" source can show, for a one-click chooser: the extra
+ * feeds of the source's CTD Relay profile (this OBS's own when the source names none), the ones sending now first.
+ * Choosing one is obs-websocket's own SetInputSettings {profile, feed, feed_label}. */
+static void get_relay_feed_choices(obs_data_t *request, obs_data_t *response, void *param)
+{
+	(void)param;
+	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "sourceName"));
+	const char *id = source ? obs_source_get_unversioned_id(source) : NULL;
+	if (!id || strcmp(id, "ctd_relay_feed_source") != 0) {
+		obs_source_release(source);
+		obs_data_set_bool(response, "ok", false);
+		obs_data_set_string(response, "error", "no such CTD Relay Feed source");
+		return;
+	}
+	obs_data_t *settings = obs_source_get_settings(source);
+	struct ms_snapshot s = {0};
+	ms_snapshot_get(&s);
+	const char *profile = obs_data_get_string(settings, "profile");
+	if (!*profile && s.profile_id)
+		profile = s.profile_id;
+	obs_data_t *feeds = s.guest_feeds && *profile ? obs_data_get_obj(s.guest_feeds, profile) : NULL;
+	obs_data_array_t *items = feeds ? obs_data_get_array(feeds, "guestFeeds") : NULL;
+	obs_data_array_t *choices = obs_data_array_create();
+	for (int pass = 0; pass < 2; pass++) { /* sending now, then the rest; each in Relay's order */
+		for (size_t i = 0; items && i < obs_data_array_count(items); i++) {
+			obs_data_t *item = obs_data_array_item(items, i);
+			const char *slot = obs_data_get_string(item, "slot");
+			const bool online = obs_data_get_bool(item, "online");
+			char feed[32];
+			const int n = snprintf(feed, sizeof(feed), "guest/%s", slot);
+			if (*slot && online == (pass == 0) && n > 0 && (size_t)n < sizeof(feed)) {
+				obs_data_t *choice = obs_data_create();
+				obs_data_set_string(choice, "feed", feed);
+				obs_data_set_string(choice, "name", obs_data_get_string(item, "name"));
+				obs_data_set_bool(choice, "online", online);
+				obs_data_array_push_back(choices, choice);
+				obs_data_release(choice);
+			}
+			obs_data_release(item);
+		}
+	}
+	obs_data_set_bool(response, "ok", true);
+	obs_data_set_bool(response, "connected", s.link == MS_CONNECTED);
+	obs_data_set_bool(response, "known",
+			  feeds != NULL); /* false: the list hasn't arrived (or this Relay has none) */
+	obs_data_set_string(response, "profile", profile);
+	obs_data_set_string(response, "feed", obs_data_get_string(settings, "feed"));
+	obs_data_set_array(response, "choices", choices);
+	obs_data_array_release(choices);
+	obs_data_array_release(items);
+	obs_data_release(feeds);
+	ms_snapshot_free(&s);
+	obs_data_release(settings);
+	obs_source_release(source);
+}
+
 bool ws_relay_register(bool (*reg)(const char *type, ws_relay_request_fn fn))
 {
 	return reg("GetRelayStatus", get_relay_status) && reg("SetRelayServer", set_relay_server) &&
 	       reg("StartRelayPairing", start_relay_pairing) && reg("DisconnectRelay", disconnect_relay) &&
 	       reg("SetRelayProfile", set_relay_profile) && reg("SendStreamToRelay", supervised_ws_send_stream) &&
-	       reg("GetSupervisedState", supervised_ws_state);
+	       reg("GetSupervisedState", supervised_ws_state) && reg("GetRelayFeedChoices", get_relay_feed_choices);
 }

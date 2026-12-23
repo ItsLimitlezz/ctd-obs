@@ -652,6 +652,22 @@ void sv_plan_collection(const struct sv_feed_in *feeds, size_t count, struct sv_
 	out->wide = out->count > 1;
 }
 
+enum sv_placeholder sv_placeholder_action(bool exists, bool editing, const char *source_profile, const char *feed,
+					  const char *own_profile, bool have_camera, bool on_air)
+{
+	if (!exists)
+		return SV_PLACEHOLDER_FORGET;
+	if (editing)
+		return SV_PLACEHOLDER_WAIT;
+	const bool own = !source_profile || !*source_profile ||
+			 (own_profile && strcmp(source_profile, own_profile) == 0);
+	const bool untouched = !feed || !*feed ||
+			       (own && (strcmp(feed, "landscape") == 0 || strcmp(feed, "vertical") == 0));
+	if (!untouched)
+		return SV_PLACEHOLDER_FINISH;
+	return have_camera && !on_air ? SV_PLACEHOLDER_FILL : SV_PLACEHOLDER_WAIT;
+}
+
 bool sv_collection_is_fresh(size_t scenes, size_t items_in_first_scene, size_t other_inputs)
 {
 	return scenes == 1 && items_in_first_scene == 0 && other_inputs == 0;

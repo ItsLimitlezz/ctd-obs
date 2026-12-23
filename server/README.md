@@ -149,9 +149,15 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
 (404). Relay-Pro `docs/relay-pro/ONE-APP.md` has the contract.
 
 - `GET /healthz`, which also gives `renderTimeMs`, `renderLagged`, `encodeLagged`, `memoryMb` and
-  `record: {active, paused, timecode, lastFile?}`. `lastFile` is the last recording's name, never its folder.
+  `record: {active, paused, timecode, bytes, lastFile?}`. `lastFile` is the last recording's name, never its folder.
+  - `bytes` is OBS's `outputBytes` for the recording: what this recording has been given to write so far, from 0
+    at its start. It is `null` when nothing is recording or OBS doesn't say.
+  - It counts data handed to the recording's file writer, **not** data that has reached the disk. So it stands still
+    when no data reaches the recording (as the timecode does), but with a disk that stopped answering it keeps
+    growing until OBS gives up on the disk (`docs/ctd/recording-errors.md`). To see what is on the disk, use the
+    file's `size` in `GET <base>/api/recordings`.
 - `POST <base>/api/record` with `{"action": "start" | "stop" | "pause" | "resume"}`:
-  - 200 `{ok, record}`;
+  - 200 `{ok, record}` (`record` as in `/healthz`, `bytes` included);
   - 409 `{error}` when OBS says no;
   - 503 when CTD OBS isn't running.
 - `GET <base>/api/video` → `{video, encoder, audio, recording, vertical, sending, resetNeeded}`.
@@ -270,9 +276,11 @@ its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: 
 ## Tests
 
 `server/test/e2e.py` (Python 3 and `pip install websockets`) runs against a running server, through `/ws` as the page
-does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd`; a scene with a
-colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the log
-(headless on, CTD plugin loaded, no dialog left waiting).
+does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd` (a CTD Relay
+Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input` and `xshm_input`; in
+a supervised engine the Overlay source: its kind, its Properties by kind, and what it says without a Relay); a
+scene with a colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the
+log (headless on, CTD plugin loaded, no dialog left waiting).
 
 ```sh
 CTD_OBS_PASSWORD=<password> python3 server/test/e2e.py --url http://127.0.0.1:8080 \

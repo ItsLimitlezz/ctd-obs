@@ -944,6 +944,7 @@ static void stop_audio(void)
 		audio_output_close(audio->audio);
 		audio->audio = NULL;
 	}
+	os_atomic_set_bool(&obs->video.audio_wants_mixes, false); /* CTD: its thread is gone */
 }
 
 static void obs_free_audio(void)
@@ -951,6 +952,7 @@ static void obs_free_audio(void)
 	struct obs_core_audio *audio = &obs->audio;
 	if (audio->audio)
 		audio_output_close(audio->audio);
+	os_atomic_set_bool(&obs->video.audio_wants_mixes, false); /* CTD: its thread is gone */
 
 	deque_free(&audio->buffered_timestamps);
 	da_free(audio->render_order);

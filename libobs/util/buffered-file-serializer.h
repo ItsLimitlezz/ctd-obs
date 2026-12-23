@@ -27,6 +27,12 @@ EXPORT bool buffered_file_serializer_init(struct serializer *s, const char *path
 					  size_t chunk_size);
 EXPORT void buffered_file_serializer_free(struct serializer *s);
 
+/* CTD: why writing failed (an errno; ETIMEDOUT when the disk stopped answering), or 0. And
+ * buffered_file_serializer_free that returns the same once the file is closed: 0 means all of it is on disk. Neither
+ * buffered_file_serializer_free nor this waits for ever for a disk that doesn't answer (see the .c file). */
+EXPORT int buffered_file_serializer_get_error(struct serializer *s);
+EXPORT int buffered_file_serializer_close(struct serializer *s);
+
 #ifdef __cplusplus
 }
 #endif

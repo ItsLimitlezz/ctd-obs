@@ -115,6 +115,21 @@ jobs:
           done
           bash -n test/ctd-ndi/ctd-ndi-soak.sh
 
+      # docs/ctd/recording-errors.md: the recording's file writer on a disk that can't be opened, fails, fills up,
+      # stops answering (the writer and Stop must not wait for ever) or is only slow (nothing lost); also under
+      # AddressSanitizer / UBSan (a writer thread given up on frees itself later) and ThreadSanitizer
+      - name: Recording file writer tests
+        run: |
+          cmake -S test/ctd-recording -B build_ctd_recording_test
+          cmake --build build_ctd_recording_test
+          ctest --test-dir build_ctd_recording_test --output-on-failure
+          for san in address,undefined thread; do
+            cmake -S test/ctd-recording -B "build_ctd_recording_test_${san%%,*}" -DCMAKE_C_FLAGS="-fsanitize=${san} -g"
+            cmake --build "build_ctd_recording_test_${san%%,*}"
+            # setarch -R: this compiler's ThreadSanitizer can't start with some kernels' address layout
+            setarch "$(uname -m)" -R ctest --test-dir "build_ctd_recording_test_${san%%,*}" --output-on-failure
+          done
+
   windows:
     name: Windows
     needs: setup

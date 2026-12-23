@@ -4,9 +4,44 @@ The plugin can be driven and read three ways:
 
 | Way | For | How |
 |---|---|---|
-| **obs-websocket vendor `ctd`** | anything that already talks to OBS (CTD Live Studio, scripts, Stream Deck, an overlay) | `CallVendorRequest` with `vendorName: "ctd"`; events arrive as `VendorEvent` |
+| **obs-websocket vendor `ctd`** | anything that already talks to OBS (CTD Live Studio, scripts, Stream Deck, an overlay) | `CallVendorRequest` with `vendorName: "ctd"`; events arrive as `VendorEvent`. On the local network, find OBS by [browsing for `_ctd-obs._tcp`](#finding-obs-on-the-network) |
 | **Webhook** | things that don't speak OBS WebSocket (a graphics server, a bot) | set a URL on a server profile (Feed servers…); events are POSTed as JSON |
 | **CTD Relay** | CTD Live mobile, CTD Overlay and the rest of the CTD family | pair in Docks ▸ CTD Relay; events go to Relay's `/apps/{appId}/events` |
+
+## Finding OBS on the network
+
+So CTD Live Studio (phone or PC) doesn't need an address typed in, the plugin announces each CTD OBS on the local
+network over mDNS / DNS-SD (Bonjour) while obs-websocket's server is on:
+
+| | |
+|---|---|
+| Service type | `_ctd-obs._tcp` in `local.` |
+| Instance name | the computer's name (Windows: its host name; macOS: its name in Sharing settings). If another machine on the network already has that name: `name (2)`, `name (3)`… |
+| Host and port | the computer's `.local` name and LAN address, and **obs-websocket's port** (4455 unless changed) |
+| TXT `v` | `1`, this format |
+| TXT `auth` | `1` if obs-websocket needs a password, `0` if not. The password itself is never announced: ask for it |
+| TXT `plugin`, `obs` | the plugin's and OBS's versions (printable ASCII, at most 63 characters each; left out when unknown) |
+
+Browse for `_ctd-obs._tcp`, resolve the instance, and connect to `ws://<host>:<port>` with obs-websocket 5 as above.
+Nothing else is in the announcement: the computer's name and address, the port and those four TXT values.
+
+The announcement follows changes to the port, the password setting and the LAN address within 5 s. It is withdrawn
+when CTD OBS closes, when obs-websocket's server is turned off (within 5 s), and at once when **Let CTD apps on this
+network find this OBS** is unticked in Settings ▸ CTD (on by default; saved per computer in OBS's user config,
+`[CTDLive] Discoverable`, not in profiles). The line under the switch says whether this OBS is announced now, under
+which name, or why not.
+
+It is never announced:
+
+- in CTD OBS Server or supervised by Relay Pro (`--ctd-headless`, `CTD_OBS_HEADLESS`, `CTD_OBS_SUPERVISED`): there
+  obs-websocket only answers the same machine, and the web page or Relay Pro is the way in;
+- when obs-websocket only listens on this computer (`CTD_OBS_WS_BIND` set to a loopback address);
+- on Linux, for now (Settings ▸ CTD shows the switch greyed out and says so), and on Windows before 10 version 1809.
+
+Windows 10 1809 or later (the system's own DNS-SD) and macOS (Bonjour). On macOS the first announcement makes the
+system ask once whether CTD OBS may find devices on the local network; if that is refused, the log and Settings ▸ CTD
+say so (System Settings ▸ Privacy & Security ▸ Local Network). iOS apps must list `_ctd-obs._tcp` under
+`NSBonjourServices` in their Info.plist (and have `NSLocalNetworkUsageDescription`) to browse for it.
 
 Every request answers with JSON. A request that can fail has `"ok": true|false`, and an `"error"` (or `"message"`) when it
 did. `serverId` is a server profile id from `GetServers`; leave it out for the default profile.
@@ -68,9 +103,11 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 {"ok": true, "message": "Kicked the publisher of \"mob944\": the camera should reconnect."}
 ```
 
-### Feeds (CTD Live sources)
+### Feeds (CTD Live and CTD Relay Feed sources)
 
-**`GetFeeds`** — every CTD source, each as `GetFeed`'s `feed`. **`GetFeed`** `{sourceName}`:
+**`GetFeeds`** — every CTD Live, CTD Live Audio and CTD Relay Feed source, each as `GetFeed`'s `feed`. Tell them apart
+by `kind`: `video`, `audio`, or `relay` (see "Relay feeds" below, a shorter object). **`GetFeed`** `{sourceName}`,
+for a CTD Live source:
 
 ```json
 {"feed": {
@@ -94,7 +131,52 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 `state` is `CONNECTING`, `LIVE`, `STALLED`, `RECONNECTING`, `NO SIGNAL`, `DISCONNECTED` (not in an active scene, on
 purpose) or `STOPPED`.
 
-**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once.
+**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once. For a relay feed: asks CTD Relay
+again at once instead of after its wait (nothing to do while it is `DISCONNECTED`: showing it starts it).
+
+#### Relay feeds (`kind: "relay"`)
+
+A CTD Relay Feed source (`ctd_relay_feed_source`) plays one feed of a CTD Relay profile. It is in the same list, with
+the fields a list needs and none it can't honestly fill:
+
+```json
+{"feed": {
+  "sourceName": "Stage camera (Relay)", "kind": "relay", "state": "LIVE",
+  "relayState": "live", "text": "Live.",
+  "profile": "default", "feed": "guest/k3v9x0a2bq", "feedLabel": "Stage camera",
+  "width": 1920, "height": 1080, "fps": 29.97, "nominalFps": 30, "transport": "rtsp"}}
+```
+
+- `state` uses the words above, so one list reads the same for both kinds: `CONNECTING`, `LIVE`, `RECONNECTING`,
+  `STOPPED` (no feed chosen yet), `DISCONNECTED` (no scene shows it, so on purpose nothing plays and no player is held
+  open on Relay) and `NO SIGNAL` for every reason Relay gives for not playing. Never `STALLED`.
+- `relayState` says which reason: `idle`, `not-connected`, `connecting`, `live`, `reconnecting`, `need-video`,
+  `offline`, `codec`, `viewer-cap`, `watch-off`, `unknown-feed`, `profile-forbidden`, `token-refused`, `unsupported`,
+  `unreachable`, or `hidden`. `text` is the same explanation the source's Properties show (empty while hidden).
+- `feed` is `landscape`, `vertical` or `guest/<slot>` (empty: none chosen); `feedLabel` the feed's name when it was
+  chosen; `profile` the CTD Relay profile's id.
+- `width`, `height` (the feed's own size, before "Scale to the canvas"), `fps` (measured), `nominalFps` (what the
+  stream says, 0 when it doesn't) and `transport` (`rtsp` or `hls`) are known only while it is `LIVE`: otherwise 0 and
+  empty, never the last known or a guess.
+- No `serverId`, `host`, `port`, `path`, audio repair, delay or timecode fields: an app that reads them gets
+  obs-websocket's "missing" values. `SetAudioRepair`, `ResetAudio`, `SetDelays`, `SetTimecodeInput`, `StartSyncCheck`
+  and `ApplySyncCheck` answer `{"ok": false, "error": "not for a CTD Relay Feed source"}`; `GetFeedTiming` and the
+  sync group requests work as before. An app should not offer those for `kind: "relay"`.
+- No `FeedStateChanged` event for relay feeds yet: ask `GetFeeds` (CTD OBS Web does, every 2 s).
+
+**`GetRelayFeedChoices`** `{sourceName}` — the cameras a CTD Relay Feed source can show, for a one-click chooser: the
+extra feeds of the source's profile (this OBS's own profile when the source names none), the ones sending now first.
+
+```json
+{"ok": true, "connected": true, "known": true, "profile": "default", "feed": "",
+ "choices": [{"feed": "guest/k3v9x0a2bq", "name": "Stage camera", "online": true},
+             {"feed": "guest/p0s8d7f6g5", "name": "Guest laptop", "online": false}]}
+```
+
+`known: false` means the list hasn't arrived yet (or this CTD Relay has no extra feeds). To choose one, use
+obs-websocket's own `SetInputSettings` with `{"profile": "<profile>", "feed": "<feed>", "feed_label": "<name>"}`
+(`overlay: true`). In supervised mode the plugin then shows the source and removes the "Waiting for a camera" text
+(docs/supervised.md, section 5). Any other source: `{"ok": false, "error": "no such CTD Relay Feed source"}`.
 
 **`AddFeedToScene`** `{serverId?, path, sceneName?, sourceName?}` — a CTD Live Source for `path`, added to `sceneName`
 (the current program scene by default) and fitted to the canvas.
@@ -102,6 +184,44 @@ purpose) or `STOPPED`.
 ```json
 {"ok": true, "sourceName": "mob944 2"}
 ```
+
+### Overlay source (supervised mode)
+
+Only in supervised mode (Relay Max; [supervised.md](supervised.md), section 9). An input of the kind
+`ctd_overlay_source` ("Overlay") shows one of the overlays made in the same app. Its settings are `overlay_id`, `canvas`
+and `overlay_name`, and nothing else: the page's address, which holds a key, is never in a setting or in any answer.
+To make one, use obs-websocket's own `CreateInput` with `{"inputKind": "ctd_overlay_source", "inputSettings":
+{"overlay_id": "<id>"}}`; to see whether an engine has the kind, `GetInputKindList`.
+
+**`GetOverlayChoices`** `{}` — the overlays Relay lists, for a chooser.
+
+```json
+{"ok": true, "known": true,
+ "overlays": [{"id": "scoreboard", "name": "Scoreboard", "width": 1920, "height": 1080, "problem": ""}]}
+```
+
+`known: false` until Relay's list has arrived. `width` and `height` are those of the canvas a source shows when it
+names none (1920 × 1080 when Relay gives no size). `problem` is Relay's own sentence about the overlay, or `""` (an
+obs-websocket answer can't carry `null`).
+
+**`GetOverlayState`** `{sourceName}` — what one Overlay source is doing.
+
+```json
+{"ok": true, "overlayId": "scoreboard", "name": "Scoreboard", "state": "drawing", "text": "Showing."}
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `drawing` | the overlay's page is open |
+| `loading` | Relay's list hasn't arrived yet, or the page is being opened |
+| `waiting` | the overlays are off or restarting, or Relay isn't connected; what was drawn stays |
+| `removed` | the overlay was deleted: nothing is drawn. It draws again by itself if the overlay comes back |
+| `problem` | something a person has to see to; `text` says what |
+| `not-chosen` | the source has no `overlay_id` |
+
+`text` is a sentence for a person, in OBS's language. A source just made answers `loading` (not `not-chosen`) when
+it has an `overlay_id`, and has its canvas's size already. Any other source: `{"ok": false, "error": "no such Overlay
+source"}`. The event `OverlayStateChanged` says when `state` changes.
 
 ### Issues
 
@@ -342,6 +462,11 @@ callbacks set visibility, enabled state and list items, as in OBS's window), the
   "Defaults" button restores.
 - `deferUpdate` true: send changes on OK/Apply, not on every keystroke (OBS does the same).
 - `roots`: the folders a path picker may open (see `ListDirectory`).
+- **By kind, the exceptions**: `{"target": "input", "kind": "v4l2_input"}` answers
+  `{"ok": false, "error": "this kind's properties need a source: create it, then ask with sourceName"}`, and so do the
+  screen captures: `xshm_input`, `xshm_input_v2`, `pipewire-desktop-capture-source`, `pipewire-window-capture-source`
+  and `pipewire-screen-capture-source`. These OBS sources read their own instance when they build their properties, so
+  asking the kind alone crashed OBS (until this check). Create the input, then ask with `sourceName`.
 - **Secrets**: password text properties, and settings called `key`, `stream_key`, `password`, `passwd`, `passphrase`,
   `bearer_token`, `token` or `secret`, read as `"••••••••"` (8 × U+2022), or `""` when they are empty. They are listed
   in `maskedKeys` as `[{"name": "key"}]` (obs-websocket carries only objects inside arrays). Send the mask back unchanged
@@ -583,12 +708,13 @@ CTD OBS also registers `ctd_frontend_hooks(out string names)`. `names` lists the
 | Event | When | Data |
 |---|---|---|
 | `FeedStateChanged` | a CTD source's state changes | `sourceName`, `path`, `serverId`, `state`, `previous` |
-| `IssueRaised`, `IssueCleared` | an issue is raised, or has been gone for 10 s | `GetIssues`'s fields, plus, for an issue about one source, `onProgram` (it is visible on the program scene) and `scene` (that scene) |
-| `FailoverTriggered` | the plugin switched program away from a dead feed, or back ([failover.md](failover.md)) | `canvas` (`landscape`), `from`, `to`, `source`, `reason` (`signal-lost`, `color-bars`, `image-match`, `frozen-picture`; empty for a return), `mode` (`target`, `list`, `return`), `title` |
+| `IssueRaised`, `IssueCleared` | an issue is raised, or has been gone for 10 s | `GetIssues`'s fields, plus, for an issue about one source, `onProgram` (it is visible on the program scene of the main canvas or of the vertical canvas) and, when it is, `scene` (that scene: main's if main shows it, else the vertical canvas's), `canvas` (`landscape` or `vertical`: the canvas `scene` is a scene of) and `verticalScene` (the vertical canvas's program scene, whenever that one shows it) |
+| `FailoverTriggered` | the plugin switched a canvas's program away from a dead feed, or back ([failover.md](failover.md)) | `canvas` (`landscape` for main, `vertical` for the vertical canvas: `from` and `to` are scenes of that canvas), `from`, `to`, `source`, `reason` (`signal-lost`, `color-bars`, `image-match`, `frozen-picture`; empty for a return), `mode` (`target`, `list`, `return`), `title` (for the vertical canvas it starts with "Vertical canvas:") |
 | `SyncStatusChanged` | a sync group member's state changes | `group`, `sourceName`, `state`, `previous`, `lost`, `offsetMs`, `delayMs`, `pendingDelayMs` (only while a new delay waits for Sync all) |
 | `ProgramSceneChanged` | a canvas's program scene changes (within 100 ms; a transition counts from its start), or its scene list changes (no `previous`) | `canvas`, `scene`, `sceneUuid`, `previous`, `atMs`, `scenes` (the canvas's whole list) |
 | `OutputStateChanged` | a stream or OBS's recording goes live, reconnects or stops (within 1 s) | `output` (`main`, `record`, or the output's name, e.g. `vertical_canvas_stream` for Aitum Vertical's), `canvas` (`landscape`, `vertical`, …; missing if none matched), `state` (`live`, `reconnecting`, `stopped`), `previous`, `error` (why it stopped, when OBS says) |
 | `InputMonoChanged` | `SetInputMono` changed an input's Mono flag | `inputName`, `mono` |
+| `OverlayStateChanged` | an Overlay source's state changes (supervised mode) | `sourceName`, `overlayId`, `state` (as `GetOverlayState`) |
 
 ```json
 {"eventType": "FeedStateChanged",
@@ -620,8 +746,8 @@ on to its other apps:
 | `obs.feed.stats` | every 5 s while LIVE | `source`, `fps`, `width`, `height`, `latenessMs`, `resyncs`, `reconnects`, `decoder` |
 | `obs.output` | the main stream, the recording or another streaming output (Aitum Vertical's) changes | `output`, `canvas`, `state` (`live`, `reconnecting`, `stopped`), `error` |
 | `obs.scene` | a canvas's program scene changes; its scene list changes; everything again every minute | `canvas`, `scene`, `sceneUuid`, `previous` (on a change of scene only), `atMs`, `scenes` [{`name`, `uuid`}] |
-| `obs.issue.raised`, `obs.issue.cleared` | as `IssueRaised`, `IssueCleared` | the same (`onProgram` / `scene`: Relay API 1.12) |
-| `obs.failover` | as `FailoverTriggered` (Relay API 1.12; sent at once) | the same |
+| `obs.issue.raised`, `obs.issue.cleared` | as `IssueRaised`, `IssueCleared` | the same (`onProgram` / `scene`: Relay API 1.12; `canvas` and `verticalScene` are newer and may be missing) |
+| `obs.failover` | as `FailoverTriggered` (Relay API 1.12; sent at once) | the same; `canvas` is `landscape` or `vertical` |
 | `obs.sync.status` | as `SyncStatusChanged` | the same |
 
 Events wait in a small queue while CTD Relay is away and never affect playback.

@@ -23,6 +23,11 @@ docs/relay-pro/MAX-INTEGRATION.md, "For Lucia: the built-in connection as built"
     PUT /apps/{id}/obs-websocket (OBS's WebSocket share): counted in "obs_websocket", there must be none;
   GET /events: Server-Sent Events, pings, and one guest.feeds.changed (no address in it, as Relay's events) a second
     after the first stream opens; GET /events/poll: an empty page;
+  GET /video/overlays (the Overlay source's list; only with STUB_OVERLAY_KEY_A and _B set, else 404 like a Relay
+    without the route): the list with key A on port 41001 until the first stream has sent video.overlays.changed
+    (2 s after it opens, and only to a stream that named it in ?types=, as Relay sends it), then twice 503
+    overlays_unavailable, then the list with key B on port 41777 (the overlay server restarted). The second overlay's
+    address is on another machine: the engine must refuse it;
   any WebSocket upgrade: 404 (counted in "upgrades": there must be none);
   any other route: 404.
 Only the token in STUB_ACCEPT_FILE (read at every request, as Relay Pro holds a re-issued one) is accepted; any other
@@ -42,12 +47,15 @@ PORT, DIR, TOKEN, STATS = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4
 stats = {"requests": 0, "no_auth": 0, "wrong_token": 0, "segments": 0, "viewers": 0, "query_token": 0,
          "unauthorized": 0, "api_ok": 0, "ingest": 0, "guest_feeds": 0, "status": 0, "registered": 0,
          "app_owned": 0, "upgrades": 0, "sse_opens": 0, "events_sent": 0, "hub_events": 0,
-         "obs_websocket": 0}
+         "obs_websocket": 0, "video_overlays": 0, "overlays_unavailable": 0, "overlay_event_named": 0,
+         "overlay_event_sent": 0}
+OVERLAY_KEYS = (os.environ.get("STUB_OVERLAY_KEY_A", ""), os.environ.get("STUB_OVERLAY_KEY_B", ""))
 ACCEPT_FILE = os.environ.get("STUB_ACCEPT_FILE")
 RTSP_READ = os.environ.get("STUB_RTSP_READ", "")
 SRT_PUBLISH = {"landscape": os.environ.get("STUB_SRT_PUBLISH_LANDSCAPE", ""),
                "vertical": os.environ.get("STUB_SRT_PUBLISH_VERTICAL", "")}
-API = re.compile(r"/api/v1/(|profiles|status|events|events/poll|profiles/([A-Za-z0-9_-]+)/(guest-feeds|ingest))")
+API = re.compile(r"/api/v1/(|profiles|status|events|events/poll|video/overlays|"
+                 r"profiles/([A-Za-z0-9_-]+)/(guest-feeds|ingest))")
 APPS = re.compile(r"/api/v1/apps/([A-Za-z0-9_.-]+)(/events)?")
 NOT_MARKED = ("This input is not marked as fed by CTD OBS (server). An admin marks it in Relay (Settings, or "
               "PUT /api/v1/profiles/{id}/obs/local).")
@@ -100,12 +108,36 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         return True
 
-    def events(self, profile):
+    def overlays(self):
+        """GET /video/overlays: see the top of this file."""
+        if not all(OVERLAY_KEYS):
+            return self.problem(404, "not_found", "Not in this stub")
+        with lock:
+            stats["video_overlays"] += 1
+            changed = stats["overlay_event_sent"] > 0
+            unavailable = changed and stats["overlays_unavailable"] < 2
+            if unavailable:
+                stats["overlays_unavailable"] += 1
+        if unavailable:
+            return self.problem(503, "overlays_unavailable", "The overlay server is restarting")
+        port, key = (41777, OVERLAY_KEYS[1]) if changed else (41001, OVERLAY_KEYS[0])
+        body = {"overlays": [
+            {"id": "scoreboard", "name": "Scoreboard", "problem": None, "canvases": [
+                {"id": "main", "width": 1920, "height": 1080,
+                 "url": "http://127.0.0.1:%d/o/scoreboard?key=%s" % (port, key)}]},
+            {"id": "elsewhere", "name": "Elsewhere", "problem": None, "canvases": [
+                {"id": "main", "width": None, "height": None, "url": "http://192.0.2.7/o/elsewhere?key=%s" % key}]}]}
+        return self.send(json.dumps(body).encode(), "application/json")
+
+    def events(self, profile, types=""):
         """GET /events: Server-Sent Events. A second after the first stream opens, one guest.feeds.changed (with no
-        address in it, as Relay's events); pings every second until the client goes."""
+        address in it, as Relay's events); a second later video.overlays.changed, to a stream that named it; pings
+        every second until the client goes."""
+        named = "video.overlays.changed" in types.split(",")
         with lock:
             stats["sse_opens"] += 1
             first = stats["sse_opens"] == 1
+            stats["overlay_event_named"] += 1 if named else 0
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -123,6 +155,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(("id: e1\nevent: guest.feeds.changed\ndata: %s\n\n" % json.dumps(event)).encode())
                     with lock:
                         stats["events_sent"] += 1
+                elif first and tick == 4 and named and all(OVERLAY_KEYS):
+                    # no content, and about no single profile
+                    event = {"id": "e2", "type": "video.overlays.changed"}
+                    with lock:
+                        stats["overlay_event_sent"] += 1
+                    self.wfile.write(("id: e2\nevent: video.overlays.changed\ndata: %s\n\n" % json.dumps(event)).encode())
                 elif tick % 2:
                     self.wfile.write(b": ping\n\n")
                 self.wfile.flush()
@@ -149,7 +187,10 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "profiles":
             body = {"items": [{"id": "show-a", "name": "Show A"}, {"id": "show-b", "name": "Show B"}]}
         elif route == "events":
-            return self.events(profile) or True
+            return self.events(profile, parse_qs(url.query).get("types", [""])[0]) or True
+        elif route == "video/overlays":
+            self.overlays()
+            return True
         elif route == "events/poll":
             body = {"items": [], "cursor": None}
         elif route == "status":

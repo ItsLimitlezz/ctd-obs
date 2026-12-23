@@ -29,7 +29,7 @@ export const panel = {
   order: 10,
   drawerSize: 'wide',
   // Relay Max (ONE-APP.md, "Settings"): hidden when supervised; Relay's Settings › Video takes what moves, and Hotkeys
-  // become their own Switcher panel (hotkeysPanel below)
+  // become their own panel on the OBS page (hotkeysPanel below)
   when: (store) => !store.get('supervised'),
   mount(el, ctx) {
     useShellUi(ctx.ui);
@@ -45,7 +45,7 @@ export const panel = {
   beforeLeave: () => (inst ? inst.beforeLeave() : Promise.resolve(true)),
 };
 
-// Relay Max, supervised only: Settings › Hotkeys as its own Switcher panel. The same window with one section (the same
+// Relay Max, supervised only: Settings › Hotkeys as its own panel on the OBS page. The same window with one section (the same
 // form, Apply / OK / Cancel and the unsaved-changes guard), not a copy.
 let hotkeysInst = null;
 export const hotkeysPanel = {

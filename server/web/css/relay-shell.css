@@ -43,6 +43,8 @@ html.relay-shell {
   --pro-topbar-h: calc(var(--pro-bar-h) + var(--pro-nav-h));
   --pro-gutter: 16px;
   --pro-profile-color: transparent;
+  --pro-test: #ff8a1f; /* Relay's --test and --test-soft: the orange of test mode */
+  --pro-test-soft: rgb(255 138 31 / 14%);
   --chrome-h: calc(var(--topbar-h) + var(--pro-topbar-h));
 }
 @media (prefers-color-scheme: light) {
@@ -79,6 +81,8 @@ html.relay-shell {
     --color-rec-soft: rgb(200 16 46 / 8%);
     --color-preview-soft: rgb(18 130 62 / 10%);
     --color-warn-soft: rgb(214 140 20 / 14%);
+    --pro-test: #b35000;
+    --pro-test-soft: rgb(235 120 20 / 12%);
     --color-info: #00708a;
     --color-accent: #00708a;
     --screen-bg: #000000;
@@ -88,6 +92,11 @@ html.relay-shell {
   html.relay-shell {
     --pro-nav-h: 0px;
   }
+}
+
+/* ---- embedded (/obs/?embed=1, js/core/embed.js): the page around the frame has the header, so ours takes no room ---- */
+html.relay-embed {
+  --pro-topbar-h: 0px;
 }
 
 /* ---- the page under Relay's header: our grid and stripe are Relay's plain ground; our bar slims down ---- */
@@ -287,7 +296,7 @@ html.relay-shell .banner {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  height: var(--touch);
+  height: 36px; /* Relay's: one header, one height on every page */
   padding: 0 8px 0 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
@@ -362,7 +371,7 @@ html.relay-shell .banner {
   gap: var(--space-2);
   max-width: 220px;
   min-width: 0;
-  height: var(--touch);
+  height: 34px; /* Relay's */
   padding: 0 8px 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -430,6 +439,12 @@ html.relay-shell .banner {
 .pro-tone-live {
   --pro-tone: var(--on-air-text);
 }
+.pro-tone-success {
+  --pro-tone: var(--success);
+}
+.pro-tone-danger {
+  --pro-tone: var(--danger);
+}
 .pro-dot {
   display: inline-block;
   flex: none;
@@ -484,9 +499,40 @@ html.relay-shell .banner {
 .pro-topbar .pro-live-pill.is-warn {
   color: var(--warn);
 }
+.pro-topbar .pro-live-pill.is-danger {
+  color: var(--danger);
+}
+/* TEST MODE: Relay's orange pill, a flask and the words */
 .pro-topbar .pro-live-pill.is-test {
-  color: var(--warn);
-  background: var(--color-warn-soft);
+  gap: 6px;
+  padding: 0 10px;
+  border-color: color-mix(in srgb, var(--pro-test) 60%, transparent);
+  background: var(--pro-test-soft);
+  color: var(--pro-test);
+  letter-spacing: 0.03em;
+}
+.pro-live-pill.is-test svg {
+  flex: none;
+}
+/* Relay Max's Video chip: its dot, "Video" and the state. On a narrow bar it steps back while all is well, and is
+   its dot and name when not (Relay's .video-chip rules). */
+.pro-live-pill.pro-video-chip {
+  gap: 6px;
+}
+.pro-topbar .pro-video-chip .pro-video-chip-name {
+  color: var(--text-muted);
+}
+.pro-topbar .pro-video-chip.is-warn .pro-video-chip-name,
+.pro-topbar .pro-video-chip.is-danger .pro-video-chip-name {
+  color: inherit;
+}
+@media (max-width: 900px) {
+  .pro-topbar-inner > .pro-video-chip.is-quiet {
+    display: none;
+  }
+  .pro-topbar-inner > .pro-video-chip .pro-video-chip-state {
+    display: none;
+  }
 }
 .pro-live-elapsed {
   font-variant-numeric: tabular-nums;
@@ -516,12 +562,35 @@ html.relay-shell .banner {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Relay's footer under the page: its version line, then the engine's licence line */
 .pro-app-footer {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
   padding: 12px var(--pro-gutter) 20px;
   border-top: 1px solid var(--border);
   color: var(--text-muted);
   font: 0.85rem/1.55 var(--font-body);
   text-align: center;
+  overflow-wrap: anywhere;
+}
+.pro-app-footer a {
+  color: inherit;
+  text-decoration: underline dotted;
+}
+.pro-app-footer a:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm, 4px);
+  box-shadow: var(--focus-ring);
+}
+.pro-app-footer-licence {
+  margin-top: 2px;
+}
+@media (max-width: 720px) {
+  /* phone: the tab bar is fixed over the bottom of the page; the footer ends above it */
+  .pro-app-footer {
+    padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 20px);
+  }
 }
 
 /* narrow screens: the menu behind its button, as in Relay */
@@ -574,29 +643,61 @@ html.relay-shell .banner {
     display: none;
   }
 }
-@media (max-width: 480px) {
-  /* as Relay: the brand gives way to the profile switcher */
-  .pro-brand {
-    display: none;
-  }
-  .pro-profile-button {
-    padding: 0 6px 0 9px;
-  }
-}
-@media (max-width: 400px) {
-  /* a tighter LIVE pill (dot, word and time all stay) leaves the profile name some room */
-  .pro-live-pill {
-    gap: var(--space-1);
-    padding: 0 8px;
-    letter-spacing: 0.06em;
-  }
-}
 @media (max-width: 720px) {
   /* never wider than the switcher around it: it shrank, the button ran over the LIVE timer */
   .pro-profile-button {
     max-width: min(130px, 100%);
   }
+}
+@media (max-width: 560px) {
+  /* as Relay: a compact "● 2" pill (the full list is in its title and label) */
+  .pro-live-pill.pro-live-summary {
+    gap: 5px;
+    padding: 0 8px;
+  }
   .pro-live-summary-word {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  /* as Relay (its max-width: 480px rules): the brand gives way to the profile switcher; the pills are tighter, the
+     profile keeps room for its arrow and gives way first, and the TEST pill gives up " MODE", then its word, before
+     its flask */
+  .pro-brand {
+    display: none;
+  }
+  .pro-profile-button {
+    max-width: 100%;
+    padding: 0 6px 0 9px;
+  }
+  .pro-test-pill-long {
+    display: none;
+  }
+  .pro-profile-switcher {
+    min-width: 40px;
+    flex-shrink: 100;
+  }
+  .pro-topbar-inner > .pro-live-pill {
+    gap: 5px;
+    padding: 0 8px;
+    letter-spacing: 0.08em;
+  }
+  .pro-topbar-inner > .pro-live-pill.is-test {
+    flex: 0 1 auto;
+    min-width: 30px;
+    overflow: hidden;
+  }
+  .pro-topbar-inner > .pro-live-pill.is-test > svg {
+    flex: none;
+  }
+  .pro-topbar-inner > .pro-live-pill.is-test > span {
+    min-width: 0;
+    overflow: hidden;
+  }
+}
+@media (max-width: 380px) {
+  /* as Relay: on the narrowest phones the bar keeps "LIVE"; the running clock is on Relay's dashboard */
+  .pro-topbar-inner > .pro-live-pill .pro-live-elapsed {
     display: none;
   }
 }

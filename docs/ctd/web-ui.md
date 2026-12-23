@@ -230,6 +230,50 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   with Log out, and the live side (profile switcher, live pills, pairing banner) from `GET /api/pro/status`. The live
   side is polled every `live.everyMs` while the tab is visible. Our own bar stays under it, with Start
   streaming/recording, stats and connection, and without our wordmark.
+- **Same words and sizes as Relay's pages:** the pills are in Relay's order (live summary, TEST MODE, VIDEO, stream
+  status, account) and heights (pills 32 px, profile button 34, account button 36), and follow Relay's rules for
+  narrow screens (≤ 480 px: "TEST", no brand text; ≤ 380 px: no timer).
+  - **TEST MODE** is Relay's orange pill with its flask and explanation.
+  - **VIDEO** is Relay's Video chip, from `video` in the status answer: `{ label, tone, pulse, quiet }`, `label` one
+    of Running, Starting, Restarting, Stopped, Problem. Anything else, or no `video`, shows no chip. A `quiet` chip
+    steps back at ≤ 900 px, where the others show only the word VIDEO. It is a link only when Relay sends `href`.
+  - **Tab:** the title is "<page> · <product>" ("OBS · Relay Max") once the shell answered, and the icon is
+    Relay's `/favicon.svg`.
+  - **Footer:** Relay's version line ("Relay Max v… · build … · API …", the build linked to its commit), then the
+    engine's licence line with the link to licences and source. It is under the page; on a phone it ends above the
+    tab bar.
+- **Overlays** (`js/core/relay-overlays.js`, `js/panels/overlay-sources.js`): when the shell answer has
+  `videoOverlays: { path }`, Add source starts with **Overlay ▸**, the overlays made in the same app by name.
+  - `GET <path>` → `{ overlays: [{ id, name, width, height, updatedAt }] }`. One click sends
+    `POST <path>/<id>/add` with `{ scene }` and Relay's CSRF token (`csrfToken` from `GET /api/auth/me`, in
+    `x-csrf-token`); Relay answers `{ result: "added" | "already", scene, source }`.
+  - Relay makes the browser source, marks it with `relay_overlay_id` and keeps its address right. The page never
+    creates it and never sees or writes an address. A refusal (`{ error, code }`) is shown in Relay's words, as text.
+  - Properties of a source with `relay_overlay_id` name the overlay, leave the address fields out, and Defaults
+    leaves the mark and the address alone.
+  - `/obs/#add-overlay=<id>` (Relay's Overlays page links here) asks which scene, the one being edited first, then
+    adds it. The hash is cleared as soon as it is read.
+  - **The engine's Overlay source** (kind `ctd_overlay_source`, supervised mode; the plugin's `docs/supervised.md`,
+    section 9). When the engine has the kind, Relay's `add` makes one of those instead of a browser source; the page
+    still adds through Relay and still creates nothing itself. The kind is that same **Overlay ▸** entry: it is never
+    listed a second time, never under Browser or More. Only when the engine has the kind and Relay announces no
+    `videoOverlays` does **Overlay** stand at the top of Add source by itself (its Properties list the overlays).
+  - A row of that kind reads "Overlay · <the overlay's name>" (vendor `GetOverlayState`; an engine that can't say:
+    `overlay_name` from the settings). A pill says what a person has to see to, with the engine's sentence as its
+    tooltip: **Deleted**, **Problem**, **No overlay chosen**. Waiting for Relay or opening the page shows no pill.
+    The row follows the event `OverlayStateChanged` and `InputSettingsChanged`.
+  - Its Properties are the engine's own (the overlays by name, the canvases when there are several, a status line):
+    no note, no address fields; Defaults leaves `overlay_id`, `canvas` and `overlay_name` alone.
+  - With an engine from before the kind, or a Relay that still makes browser sources, everything above this point is
+    as it was; nothing converts a marked browser source.
+  - Without `videoOverlays` (or with a path that isn't same-origin) none of this shows.
+  - "Make or edit overlays…" goes to the item with id `overlays` in the shell answer's `files` (the tabs of Relay Max's
+    Library), or in `nav` (a Relay from before the Library). With neither, the entry isn't there.
+- **Embedded** (`/obs/?embed=1`, `js/core/embed.js`): the page as one part of a page of Relay's, in a frame of the same
+  origin. It draws no header, banners or footer of Relay's and fills its window; everything else is the same, the
+  confirms included. A link that leaves the page leaves in the window around the frame. The page around it shows the
+  footer's licence line, which is also in the page's keyboard help. Only supervised mode: Relay Max's server for the
+  page sends `frame-ancestors 'self'`, while the standalone server forbids frames and the page ignores the parameter.
 - **Untrusted input:** both answers are treated as untrusted.
   - A link is used only if its href starts with exactly one `/` and has no backslash or control characters.
   - Labels are set as text.
@@ -249,3 +293,12 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   - the live pill and pairing banner;
   - Log out with CSRF;
   - Night/Paper, phone width, and no CSP violations.
+- **Tests for one app** (`test/suites/x-one-app.mjs`, its own fake Relay that follows the contract, and
+  `test/fake/x-one-app.mjs`): the header's words, order, heights and narrow-screen rules, the Video chip's states, the
+  footer, overlays (list, add, already, refusals, Properties, `#add-overlay`), relay feeds in Feeds, Choose camera,
+  and where capture devices go; standalone gets none of Relay's.
+- **Tests for the Overlay source** (`test/suites/x-overlay-source.mjs`, `test/fake/x-overlay-source.mjs`, with
+  x-one-app's fake Relay): Add source with the kind (one entry, the add through Relay, nothing created by the page),
+  the row's kind, name and pills as the overlay is deleted, renamed, back, with a problem or not chosen, Properties
+  and Defaults, an engine from before the kind (a marked browser source, as before), the kind without
+  `videoOverlays`, and standalone (nothing of it).

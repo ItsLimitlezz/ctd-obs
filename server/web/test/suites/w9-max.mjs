@@ -1,5 +1,5 @@
 // Relay Max (item O, ONE-APP.md "CTD OBS Web's side"): in supervised mode the page hides what Relay owns, keeps the
-// Switcher, and gives Hotkeys a panel of their own. Standalone CTD OBS Web must not change at all. This suite serves the
+// OBS page, and gives Hotkeys a panel of their own. Standalone CTD OBS Web must not change at all. This suite serves the
 // page itself (supervised: config.json and Relay's shell; standalone: the password), like w2-phone-width.
 
 import { readFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 const json = (res, body) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
-// hidden when supervised (Relay owns them) / kept (the Switcher)
+// hidden when supervised (Relay owns them) / kept (the OBS page)
 const HIDDEN = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs', 'ndi'];
 const KEPT = ['transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'];
 const DOCKS = ['scenes', 'sources', 'mixer', 'transitions', 'controls'];
@@ -23,7 +23,7 @@ function serve(fake, supervised) {
     if (supervised && p === '/config.json') return json(res, { supervised: true });
     if (supervised && p === '/api/pro/shell') {
       return json(res, { brand: 'Relay Max', user: { username: 'producer', role: 'operator' },
-        nav: [{ id: 'live', label: 'Live', href: '/live' }, { id: 'obs', label: 'Switcher', href: '/obs/' }],
+        nav: [{ id: 'live', label: 'Live', href: '/live' }, { id: 'obs', label: 'OBS', href: '/obs/' }],
         live: { path: '/api/pro/status', everyMs: 5000 } });
     }
     if (supervised && p === '/api/pro/status') return json(res, { profiles: [{ id: 'p1', name: 'Sunday service', status: 'live' }], pairings: [] });
@@ -80,7 +80,7 @@ export default async function ({ browser, check, until, sleep }) {
       const rail = await page.$$eval('#rail [data-nav]', (els) => els.filter((e) => !e.hidden).map((e) => e.dataset.nav));
       if (supervised) {
         check(HIDDEN.every((id) => !rail.includes(id)), `${tag}: hides ${HIDDEN.join(', ')} (${HIDDEN.filter((id) => rail.includes(id)).join(', ') || 'all hidden'})`);
-        check(rail.includes('hotkeys'), `${tag}: Hotkeys is a Switcher panel of its own`);
+        check(rail.includes('hotkeys'), `${tag}: Hotkeys is a panel of its own on the OBS page`);
       } else {
         check(HIDDEN.filter((id) => id !== 'outputs-relay').every((id) => rail.includes(id)), `${tag}: every panel as before (${rail.join(', ')})`);
         check(!rail.includes('hotkeys') && !rail.includes('outputs-relay'), `${tag}: no Hotkeys panel (it's in Settings), no Outputs to Relay entry, as before`);

@@ -24,7 +24,9 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-ctd-live-source", "en-US")
 #include "show/show.h"
 #include "obs/ctd-settings.h"
 #include "obs/supervised.h"
+#include "obs/overlay-source.h"
 #include "nextcloud/nextcloud.h"
+#include "obs/discovery.h"
 
 extern struct obs_source_info ctd_live_source_info;
 extern struct obs_source_info ctd_live_audio_source_info;
@@ -70,8 +72,12 @@ bool obs_module_load(void)
 	obs_register_source(&ctd_live_source_info);
 	obs_register_source(&ctd_live_audio_source_info);
 	obs_register_source(&ctd_relay_feed_source_info);
+	/* the "Overlay" source (supervised mode only, docs/supervised.md section 9): set up before the CTD Relay client,
+	 * whose thread brings it Relay's list of overlays, and registered once supervised mode is known */
+	overlay_source_init();
 	ms_init();
 	supervised_init(); /* Relay Pro Max: only when CTD_OBS_SUPERVISED=1 (docs/supervised.md) */
+	overlay_source_register();
 	obs_watch_start();
 	ctd_multistream_dock_register();
 	ctd_servers_dialog_register();
@@ -95,11 +101,13 @@ void obs_module_post_load(void)
 	issues_start();      /* D1: after the vendor, so its first issues reach obs-websocket */
 	sync_groups_start(); /* S9 */
 	webhook_start();     /* I4 */
+	discovery_start();   /* network discovery: reads obs-websocket's settings (docs/api.md) */
 }
 
 void obs_module_unload(void)
 {
 	ctd_ui_workers_shutdown(); /* first: their calls use the issues, the servers and libcurl */
+	discovery_stop();          /* withdraws the announcement on the network */
 	keep_live_stop();          /* gives back any show references still held */
 	show_shutdown();           /* waits for a running save or switch step */
 	sync_groups_stop();
@@ -110,6 +118,7 @@ void obs_module_unload(void)
 	ws_vendor_shutdown();
 	supervised_shutdown(); /* before the CTD Relay client it reads */
 	ms_shutdown();
+	overlay_source_shutdown();
 	mtx_pollers_shutdown(); /* the sources are gone by now; anything else still holding one */
 	servers_shutdown();
 	ctd_overlays_dock_shutdown(); /* its template-kit downloads use libcurl */

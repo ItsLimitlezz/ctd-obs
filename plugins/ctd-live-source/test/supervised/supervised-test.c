@@ -369,6 +369,42 @@ static void test_plan(void)
 	CHECK(!sv_vertical_is_fresh(1, 2) && !sv_vertical_is_fresh(2, 0));
 }
 
+/* the first run's waiting "Camera 1": filled once, never over a person's choice, never by itself on air */
+static void test_placeholder(void)
+{
+	/* untouched, a camera has come, nothing on air: it gets the camera */
+	CHECK(sv_placeholder_action(true, false, "default", "", "default", true, false) == SV_PLACEHOLDER_FILL);
+	CHECK(sv_placeholder_action(true, false, "", NULL, "default", true, false) == SV_PLACEHOLDER_FILL);
+	/* no camera yet: it keeps waiting, and is asked again */
+	CHECK(sv_placeholder_action(true, false, "default", "", "default", false, false) == SV_PLACEHOLDER_WAIT);
+	/* a show is on air, or CTD OBS records: the picture doesn't change by itself */
+	CHECK(sv_placeholder_action(true, false, "default", "", "default", true, true) == SV_PLACEHOLDER_WAIT);
+	/* a person chose a camera: it is never replaced, only finished (shown, the text removed), on air too */
+	CHECK(sv_placeholder_action(true, false, "default", "guest/q7m2x9k4tb", "default", true, false) ==
+	      SV_PLACEHOLDER_FINISH);
+	CHECK(sv_placeholder_action(true, false, "default", "guest/q7m2x9k4tb", "default", false, true) ==
+	      SV_PLACEHOLDER_FINISH);
+	/* another profile's Landscape is a choice too */
+	CHECK(sv_placeholder_action(true, false, "show-b", "landscape", "default", true, false) ==
+	      SV_PLACEHOLDER_FINISH);
+	/* the own profile's Landscape or Vertical is what the Defaults button leaves: this CTD OBS's own output, not a
+	 * camera anyone chose, so the first camera still goes in */
+	CHECK(sv_placeholder_action(true, false, "default", "landscape", "default", true, false) ==
+	      SV_PLACEHOLDER_FILL);
+	CHECK(sv_placeholder_action(true, false, "", "vertical", "default", true, false) == SV_PLACEHOLDER_FILL);
+	CHECK(sv_placeholder_action(true, false, "default", "landscape", "default", false, false) ==
+	      SV_PLACEHOLDER_WAIT);
+	/* removed, or made into something else: left alone for good */
+	CHECK(sv_placeholder_action(false, false, "default", "", "default", true, false) == SV_PLACEHOLDER_FORGET);
+	CHECK(sv_placeholder_action(false, false, NULL, NULL, NULL, false, true) == SV_PLACEHOLDER_FORGET);
+	/* its Properties are open: a choice there can still be cancelled, and a camera put in now would be taken out
+	 * again by Cancel, so both wait until they close */
+	CHECK(sv_placeholder_action(true, true, "show-b", "guest/q7m2x9k4tb", "default", false, false) ==
+	      SV_PLACEHOLDER_WAIT);
+	CHECK(sv_placeholder_action(true, true, "default", "", "default", true, false) == SV_PLACEHOLDER_WAIT);
+	CHECK(sv_placeholder_action(false, true, "default", "", "default", true, false) == SV_PLACEHOLDER_FORGET);
+}
+
 static void test_grid(void)
 {
 	struct sv_rect r;
@@ -619,6 +655,7 @@ int main(void)
 	test_profile();
 	test_fresh_video();
 	test_plan();
+	test_placeholder();
 	test_grid();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

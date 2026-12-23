@@ -915,6 +915,26 @@ static inline void output_frame(struct obs_core_video_mix *video)
 
 static inline void output_frames(void)
 {
+	/* CTD: the audio thread goes first. Every audio tick (about 21 ms) takes mixes_mutex for a moment to read the
+	 * views; this thread holds it for the whole render. When rendering takes longer than a frame (software
+	 * rendering, a loaded machine) this thread unlocks and locks again at once, a mutex isn't fair, and the audio
+	 * thread hardly ever got in: audio fell further and further behind real time (minutes, on a server without a
+	 * graphics card), every output waited for that audio (video is held back until audio has passed it) and a
+	 * recording started then got no data at all. So wait here while the audio thread asks for the mutex or is
+	 * catching up: for as long as the last frame held the mutex, so that audio gets as much time as rendering
+	 * takes from it, and never more than a second. Only when that was more than half a frame's time: below that
+	 * the mutex is free for most of the time and audio gets in without help, so when it is behind the reason is
+	 * another one (slow audio work, the computer woke from sleep) and waiting would only cost frames. */
+	static uint64_t held_ns = 0; /* only the graphics thread comes here */
+	if (held_ns > obs->video.video_half_frame_interval_ns && os_atomic_load_bool(&obs->video.audio_wants_mixes)) {
+		const uint64_t wait_ns = held_ns > 1000000000ULL ? 1000000000ULL : held_ns;
+		const uint64_t give_up = os_gettime_ns() + wait_ns;
+		do {
+			os_sleep_ms(1);
+		} while (os_atomic_load_bool(&obs->video.audio_wants_mixes) && os_gettime_ns() < give_up);
+	}
+	const uint64_t lock_ns = os_gettime_ns();
+
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
 		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
@@ -929,6 +949,7 @@ static inline void output_frames(void)
 		}
 	}
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
+	held_ns = os_gettime_ns() - lock_ns; /* CTD */
 }
 
 #define NBSP "\xC2\xA0"

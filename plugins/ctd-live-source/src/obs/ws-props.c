@@ -284,6 +284,10 @@ static bool resolve(obs_data_t *request, struct target *t, bool allow_kind, obs_
 			fail(response, "no such kind");
 			return false;
 		}
+		if (t->kind == T_INPUT && pj_kind_needs_source(kind)) {
+			fail(response, "this kind's properties need a source: create it, then ask with sourceName");
+			return false;
+		}
 		t->type_id = kind;
 		return true;
 	}
@@ -616,10 +620,14 @@ static void write_roots(obs_data_t *response, char roots[][PJ_PATH_MAX], size_t 
  * on several. */
 #define MAX_EDITS 32
 #define EDIT_TTL_NS (30ULL * 60 * 1000000000ULL)
+/* ws_props_editing: a dialog whose page was closed without OK or Cancel never ends its edit, so it only counts as open
+ * this long */
+#define EDIT_HOLD_NS (2ULL * 60 * 1000000000ULL)
 
 struct edit_snapshot {
 	char id[24];
 	struct dstr key; /* target, kind and name: a snapshot reverts only the object it was taken from */
+	char source[64]; /* an input's uuid, else "" */
 	obs_data_t *settings;
 	uint64_t at;
 };
@@ -668,14 +676,16 @@ static void edit_begin(const struct target *t, char *id)
 	snprintf(slot->id, sizeof(slot->id), "e%llx-%llx", (unsigned long long)++edit_counter,
 		 (unsigned long long)(now & 0xffffff));
 	target_key(t, &slot->key);
+	if (t->kind == T_INPUT && t->source)
+		snprintf(slot->source, sizeof(slot->source), "%s", obs_source_get_uuid(t->source));
 	slot->settings = copy;
 	slot->at = now;
 	snprintf(id, 24, "%s", slot->id);
 	pthread_mutex_unlock(&edits_mutex);
 }
 
-/* The snapshot id took of t (a new reference), removing it; NULL if there is none for t */
-static obs_data_t *edit_take(const struct target *t, const char *id)
+/* The snapshot id took of t (a new reference); NULL if there is none for t. It stays until edit_end. */
+static obs_data_t *edit_get(const struct target *t, const char *id)
 {
 	struct dstr key = {0};
 	target_key(t, &key);
@@ -684,8 +694,7 @@ static obs_data_t *edit_take(const struct target *t, const char *id)
 	for (size_t i = 0; i < MAX_EDITS && !settings; i++) {
 		if (edits[i].settings && strcmp(edits[i].id, id) == 0 && strcmp(edits[i].key.array, key.array) == 0) {
 			settings = edits[i].settings;
-			edits[i].settings = NULL;
-			edit_drop(&edits[i]);
+			obs_data_addref(settings);
 		}
 	}
 	pthread_mutex_unlock(&edits_mutex);
@@ -700,6 +709,18 @@ static void edit_end(const char *id)
 		if (edits[i].settings && strcmp(edits[i].id, id) == 0)
 			edit_drop(&edits[i]);
 	pthread_mutex_unlock(&edits_mutex);
+}
+
+bool ws_props_editing(const char *source_uuid)
+{
+	bool editing = false;
+	const uint64_t now = os_gettime_ns();
+	pthread_mutex_lock(&edits_mutex);
+	for (size_t i = 0; i < MAX_EDITS && !editing; i++)
+		editing = edits[i].settings && *edits[i].source && strcmp(edits[i].source, source_uuid) == 0 &&
+			  now - edits[i].at < EDIT_HOLD_NS;
+	pthread_mutex_unlock(&edits_mutex);
+	return editing;
 }
 
 /* ------------------------------------------------------------ requests -- */
@@ -784,7 +805,7 @@ static void set_properties_settings(obs_data_t *request, obs_data_t *response, v
 		edit_end(end_id); /* OK: the dialog's snapshot isn't needed any more */
 	if (*revert_id) {
 		/* Cancel: back to the snapshot exactly (secrets too), as if nothing was edited */
-		obs_data_t *snapshot = edit_take(&t, revert_id);
+		obs_data_t *snapshot = edit_get(&t, revert_id);
 		obs_data_release(incoming);
 		if (!snapshot) {
 			fail(response, "no such edit for this object (it expires after 30 minutes)");
@@ -796,6 +817,7 @@ static void set_properties_settings(obs_data_t *request, obs_data_t *response, v
 		obs_data_release(live);
 		update_target(&t, snapshot);
 		obs_data_release(snapshot);
+		edit_end(revert_id); /* only now: until the old settings are back, the edit is still open */
 		if (t.encoder)
 			persist_encoder(t.encoder);
 		respond_schema(response, &t, NULL);

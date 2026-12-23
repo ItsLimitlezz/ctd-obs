@@ -8,7 +8,9 @@ server's /ws, exactly as CTD OBS Web connects:
       --recordings-dir ./recordings --log-command "docker logs ctd-obs-e2e"
 
 Checks: the page and its security headers; obs-websocket refuses a wrong password and accepts the right one (v5
-challenge); GetVersion; the CTD plugin's vendor "ctd"; a scene with a colour source; switching the program scene;
+challenge); GetVersion; the CTD plugin's vendor "ctd", with a CTD Relay Feed source in its feed list and Properties by
+kind refused for a V4L2 device; in a supervised engine the Overlay source (the kind, its Properties by kind, what it
+says without a Relay); a scene with a colour source; switching the program scene;
 a screenshot of it that shows the colour; a browser source (CEF) that draws a page; a 3 s recording whose file lands in the recordings folder; and in CTD OBS's
 log: headless mode on, the CTD plugin loaded, no dialog left unanswered.
 
@@ -241,6 +243,91 @@ async def run(args: argparse.Namespace) -> None:
         feeds = (vendor.get("responseData") or {}).get("feeds")
         check(isinstance(feeds, list), f"vendor {VENDOR} GetFeeds: no feeds list in {vendor}")
         step(f"CTD plugin vendor '{VENDOR}' answers (GetFeeds: {len(feeds)} feeds)")
+
+        # 4b. a CTD Relay Feed source is in that list (kind "relay") with nothing guessed, the requests that are only
+        # for CTD Live sources say so, and its cameras can be asked for (plugins/ctd-live-source/docs/api.md)
+        async def ctd(request_type: str, data: dict) -> dict:
+            answer = await obs.request("CallVendorRequest", {"vendorName": VENDOR, "requestType": request_type,
+                                                             "requestData": data})
+            return answer.get("responseData") or {}
+
+        relay = f"CTD e2e relay feed {int(time.time())}"
+        relay_scene = f"{relay} scene"  # never on program: nothing shows the source, so nothing plays
+        await obs.request("CreateScene", {"sceneName": relay_scene})
+        await obs.request("CreateInput", {"sceneName": relay_scene, "inputName": relay,
+                                          "inputKind": "ctd_relay_feed_source", "inputSettings": {"feed": ""},
+                                          "sceneItemEnabled": True})
+        rows = [f for f in (await ctd("GetFeeds", {})).get("feeds") or [] if f.get("sourceName") == relay]
+        check(len(rows) == 1, f"GetFeeds: the relay feed source isn't listed once: {rows}")
+        row = rows[0]
+        check(row.get("kind") == "relay" and row.get("state") == "DISCONNECTED" and row.get("relayState") == "hidden",
+              f"GetFeeds: a relay feed no scene shows should be kind relay, DISCONNECTED, hidden: {row}")
+        check(row.get("feed") == "" and not row.get("width") and not row.get("height") and not row.get("fps")
+              and row.get("transport") == "", f"GetFeeds: a relay feed that isn't playing has a size or a feed: {row}")
+        one = (await ctd("GetFeed", {"sourceName": relay})).get("feed") or {}
+        check(one.get("kind") == "relay" and one.get("sourceName") == relay, f"GetFeed: not the relay feed: {one}")
+        choices = await ctd("GetRelayFeedChoices", {"sourceName": relay})
+        check(choices.get("ok") is True and isinstance(choices.get("choices"), list) and choices.get("feed") == "",
+              f"GetRelayFeedChoices: {choices}")
+        other = await ctd("GetRelayFeedChoices", {"sourceName": f"{relay} (none)"})
+        check(other.get("ok") is False and other.get("error") == "no such CTD Relay Feed source",
+              f"GetRelayFeedChoices for a source that isn't there: {other}")
+        for request_type, data in (("SetAudioRepair", {"fillGaps": True}), ("ResetAudio", {}),
+                                   ("SetDelays", {"videoMs": 10}), ("StartSyncCheck", {})):
+            refused = await ctd(request_type, {"sourceName": relay, **data})
+            check(refused.get("ok") is False and refused.get("error") == "not for a CTD Relay Feed source",
+                  f"{request_type} on a relay feed source: {refused}")
+        await obs.request("RemoveInput", {"inputName": relay})
+        await obs.request("RemoveScene", {"sceneName": relay_scene})
+        step(f"a CTD Relay Feed source is in GetFeeds (kind relay, {row.get('state')}); its cameras can be asked "
+             f"({len(choices['choices'])} now); CTD Live-only requests refuse it")
+
+        # 4c. Properties by kind for a V4L2 device or an X screen capture are refused, not asked of libobs: that ended
+        # CTD OBS
+        kinds = (await obs.request("GetInputKindList", {"unversioned": False})).get("inputKinds") or []
+        for kind in ("v4l2_input", "xshm_input", "xshm_input_v2"):
+            if kind not in kinds:
+                step(f"no {kind} in this build: its Properties-by-kind check is skipped")
+                continue
+            schema = await ctd("GetPropertiesSchema", {"target": "input", "kind": kind})
+            check(schema.get("ok") is False and "need a source" in str(schema.get("error")),
+                  f"GetPropertiesSchema by kind for {kind} wasn't refused: {str(schema)[:200]}")
+            await obs.request("GetVersion")
+            step(f"GetPropertiesSchema by kind for {kind} is refused, and CTD OBS still answers")
+
+        # 4d. The Overlay source (plugins/ctd-live-source/docs/supervised.md, section 9): only a supervised engine has
+        # the kind. Without a Relay it has nothing to draw, but it must exist, say why, and keep to its three settings.
+        overlay_kind = "ctd_overlay_source"
+        if overlay_kind in kinds:
+            schema = await ctd("GetPropertiesSchema", {"target": "input", "kind": overlay_kind})
+            names = [p.get("name") for p in schema.get("properties") or []]
+            check(schema.get("ok") is not False and "overlay_id" in names,
+                  f"GetPropertiesSchema by kind for {overlay_kind}: {str(schema)[:200]}")
+            choices = await ctd("GetOverlayChoices", {})
+            check(choices.get("ok") is True and isinstance(choices.get("overlays"), list) and "known" in choices,
+                  f"GetOverlayChoices: {str(choices)[:200]}")
+            overlay = f"CTD e2e overlay {int(time.time())}"
+            overlay_scene = f"{overlay} scene"
+            await obs.request("CreateScene", {"sceneName": overlay_scene})
+            await obs.request("CreateInput", {"sceneName": overlay_scene, "inputName": overlay, "inputKind": overlay_kind,
+                                              "inputSettings": {"overlay_id": "ctd-e2e-none"}})
+            said = await ctd("GetOverlayState", {"sourceName": overlay})
+            check(said.get("ok") is True and said.get("overlayId") == "ctd-e2e-none" and said.get("text")
+                  and said.get("state") in ("loading", "waiting", "removed", "problem"), f"GetOverlayState: {said}")
+            settings = (await obs.request("GetInputSettings", {"inputName": overlay})).get("inputSettings") or {}
+            check(set(settings) <= {"overlay_id", "canvas", "overlay_name"}, f"an Overlay source's settings: {settings}")
+            inputs = [i.get("inputName") for i in (await obs.request("GetInputList")).get("inputs") or []]
+            check(inputs.count(overlay) == 1 and not [i for i in inputs if i != overlay and overlay in str(i)],
+                  f"the Overlay source's page is in the input list: {inputs}")
+            other = await ctd("GetOverlayState", {"sourceName": f"{overlay} (none)"})
+            check(other.get("ok") is False, f"GetOverlayState for a source that isn't there: {other}")
+            await obs.request("RemoveInput", {"inputName": overlay})
+            await obs.request("RemoveScene", {"sceneName": overlay_scene})
+            await obs.request("GetVersion")
+            step(f"the Overlay source: Properties by kind, GetOverlayChoices ({len(choices['overlays'])} overlays), a "
+                 f"source that says \"{said.get('state')}\" with only its own settings; CTD OBS still answers")
+        else:
+            step("no Overlay source in this engine (it is not supervised): its checks are skipped")
 
         # 5. a scene with a colour source, on program
         scene = f"CTD e2e {int(time.time())}"

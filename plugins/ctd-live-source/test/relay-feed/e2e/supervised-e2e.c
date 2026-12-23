@@ -10,20 +10,24 @@
  *   stream asks for the addresses again, and the list keeps its rtspReadUrl although the event carries none), plan
  *   (the first-run scenes), stream (Send stream's targets from the profile's ingest: loopback SRT, never RTMP, never
  *   the empty serverUrl/streamKey; a null srtUrl leaves that output unset with Relay's srtUrlReason), server (the
- *   API base in use: this start's port).
- * Usage: supervised-e2e EXPECTED_PROFILE EXPECTED_TOKEN SECONDS
+ *   API base in use: this start's port), overlays (what the link told the Overlay sources, in order: each list as
+ *   "list:<overlays>:<the first one's port>:<addresses refused>", and "unavailable", "unsupported", "forbidden" or
+ *   "not-connected" when Relay couldn't give it; never an address or its key).
+ * Usage: supervised-e2e EXPECTED_PROFILE EXPECTED_TOKEN SECONDS [WAIT_FOR_IN_OVERLAYS]
  */
 
 #include "multistream.h"
 #include "http-client.h"
 #include "supervised-core.h"
 #include "obs/relay-feed-core.h"
+#include "obs/overlay-source-core.h"
 
 #include <util/bmem.h>
 #include <util/dstr.h>
 #include <util/platform.h>
 
 #include <curl/curl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +38,57 @@ static const char *link_name(enum ms_link link)
 	       : link == MS_ERROR   ? "error"
 	       : link == MS_PAIRING ? "pairing"
 				    : "disconnected";
+}
+
+/* What src/obs/overlay-source.c gets from the link's thread (overlay-source.h): recorded here, one entry per change. */
+void overlay_source_set_list(struct ov_list *list);
+void overlay_source_set_link(enum ov_link link);
+
+static pthread_mutex_t overlays_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct dstr overlays_seen;
+static char overlays_last[96];
+
+static void overlays_note(const char *what)
+{
+	pthread_mutex_lock(&overlays_mutex);
+	if (strcmp(overlays_last, what) != 0) {
+		snprintf(overlays_last, sizeof(overlays_last), "%s", what);
+		dstr_catf(&overlays_seen, "%s%s", overlays_seen.len ? "," : "", what);
+	}
+	pthread_mutex_unlock(&overlays_mutex);
+}
+
+void overlay_source_set_list(struct ov_list *list)
+{
+	size_t refused = 0;
+	int port = 0;
+	for (size_t i = 0; i < list->count; i++) {
+		for (size_t c = 0; c < list->items[i].canvas_count; c++)
+			refused += list->items[i].canvases[c].refused ? 1 : 0;
+	}
+	if (list->count && list->items[0].canvas_count && list->items[0].canvases[0].url)
+		sscanf(list->items[0].canvases[0].url, "http://127.0.0.1:%d/", &port);
+	char what[96];
+	snprintf(what, sizeof(what), "list:%zu:%d:%zu", list->count, port, refused);
+	ov_list_free(list);
+	overlays_note(what);
+}
+
+void overlay_source_set_link(enum ov_link link)
+{
+	overlays_note(link == OV_LINK_UNAVAILABLE     ? "unavailable"
+		      : link == OV_LINK_UNSUPPORTED   ? "unsupported"
+		      : link == OV_LINK_FORBIDDEN     ? "forbidden"
+		      : link == OV_LINK_NOT_CONNECTED ? "not-connected"
+						      : "other");
+}
+
+static bool overlays_saw(const char *what)
+{
+	pthread_mutex_lock(&overlays_mutex);
+	const bool saw = overlays_seen.array && strstr(overlays_seen.array, what);
+	pthread_mutex_unlock(&overlays_mutex);
+	return saw;
 }
 
 static bool ready(const struct ms_snapshot *s, const char *profile)
@@ -192,7 +247,12 @@ int main(int argc, char **argv)
 	bfree(base);
 	bfree(profile);
 	ms_snapshot_free(&s);
+	/* the Overlay sources' list: wait for what the script expects to have been said (at most 20 s) */
+	for (int i = 0; argc > 4 && i < 200 && !overlays_saw(argv[4]); i++)
+		os_sleep_ms(100);
 	ms_shutdown();
+	printf("overlays=%s\n", overlays_seen.array ? overlays_seen.array : "");
+	dstr_free(&overlays_seen);
 	curl_global_cleanup();
 	return 0;
 }

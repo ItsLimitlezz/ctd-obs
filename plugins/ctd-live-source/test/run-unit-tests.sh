@@ -7,8 +7,8 @@ cd "$(dirname "$0")/.."
 build="${1:-build-tests}"
 [ $# -gt 0 ] && shift
 tests=("$@")
-[ ${#tests[@]} -gt 0 ] || tests=(failover keep-live nextcloud overlay-scenes overlays-dock producer props-schema relay-encoder relay-feed
-  show supervised sync uplink)
+[ ${#tests[@]} -gt 0 ] || tests=(discovery failover keep-live nextcloud overlay-scenes overlay-source overlays-dock producer
+  props-schema relay-encoder relay-feed show supervised sync uplink)
 failed=()
 for name in "${tests[@]}"; do
   echo "::group::$name"

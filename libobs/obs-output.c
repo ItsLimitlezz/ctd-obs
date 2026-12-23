@@ -238,6 +238,8 @@ obs_output_t *obs_output_create(const char *id, const char *name, obs_data_t *se
 	ret = os_event_init(&output->reconnect_stop_event, OS_EVENT_TYPE_MANUAL);
 	if (ret < 0)
 		goto fail;
+	if (os_event_init(&output->stop_watchdog_event, OS_EVENT_TYPE_AUTO) != 0) /* CTD */
+		goto fail;
 
 	output->reconnect_retry_sec = 2;
 	output->reconnect_retry_max = 20;
@@ -288,6 +290,8 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 	*ctrack_ptr = NULL;
 }
 
+static void cancel_stop_watchdog(struct obs_output *output); /* CTD */
+
 void obs_output_destroy(obs_output_t *output)
 {
 	if (output) {
@@ -301,6 +305,7 @@ void obs_output_destroy(obs_output_t *output)
 		os_event_wait(output->stopping_event);
 		if (data_capture_ending(output))
 			pthread_join(output->end_data_capture_thread, NULL);
+		cancel_stop_watchdog(output); /* CTD */
 
 		if (output->service)
 			output->service->output = NULL;
@@ -336,6 +341,7 @@ void obs_output_destroy(obs_output_t *output)
 		clear_raw_audio_buffers(output);
 
 		os_event_destroy(output->stopping_event);
+		os_event_destroy(output->stop_watchdog_event); /* CTD */
 		pthread_mutex_destroy(&output->pause.mutex);
 		pthread_mutex_destroy(&output->interleaved_mutex);
 		pthread_mutex_destroy(&output->delay_mutex);
@@ -469,16 +475,121 @@ static void log_frame_info(struct obs_output *output)
 
 static inline void signal_stop(struct obs_output *output);
 
+/* CTD: a stop that always ends.
+ *
+ * An encoded output that writes a file (Hybrid MP4, the FFmpeg muxer, FLV, the replay buffer) doesn't stop when it is
+ * told to: its stop() only notes the time, and the stop happens in its packet callback, when a packet from that time
+ * or later comes. If no such packet comes, nothing ever ended the stop: the output stayed active, the file stayed
+ * open, StopRecord never finished and obs_output_destroy waited for ever. Packets stop coming while the encoders run
+ * when audio and video drift apart, because the interleaver holds video back until audio has passed it (seen on a
+ * loaded server without a graphics card: the audio thread fell minutes behind, a recording started then got no packet
+ * at all, the file stayed at 0 bytes).
+ *
+ * So each stop of such an output starts this watchdog. When the stop hasn't ended after OUTPUT_STOP_TIMEOUT_MS (or
+ * OUTPUT_FORCE_STOP_TIMEOUT_MS after a forced stop, which waits for any next packet), it gives the output the "no
+ * more packets" call OBS already makes when an encoder fails (full_stop in obs-encoder.c): the output closes its file
+ * with what it has and signals "stop" with OBS_OUTPUT_ENCODE_ERROR and the text below. A stop that ends by itself,
+ * which a healthy one does within a second or two, is not touched, and neither is one that is busy writing the end of
+ * its file (that happens in the packet callback, under interleaved_mutex, which the watchdog waits for). Only for
+ * outputs with video and audio (those go through the interleaver, and their packet callback runs under that mutex);
+ * not for outputs to a service (a stream has its own shutdown time and may reconnect), nor with a stream delay. */
+#define OUTPUT_STOP_TIMEOUT_MS 30000
+#define OUTPUT_FORCE_STOP_TIMEOUT_MS 5000
+
+static void *stop_watchdog_thread(void *data)
+{
+	struct obs_output *output = data;
+	unsigned long wait_ms = OUTPUT_STOP_TIMEOUT_MS;
+
+	os_set_thread_name("libobs: output stop watchdog");
+
+	/* woken before the time is up: the stop was forced (a shorter wait from now), or this watchdog is cancelled */
+	while (os_event_timedwait(output->stop_watchdog_event, wait_ms) != ETIMEDOUT) {
+		if (os_atomic_load_bool(&output->stop_watchdog_cancel))
+			return NULL;
+		wait_ms = OUTPUT_FORCE_STOP_TIMEOUT_MS;
+	}
+
+	/* the packet callback runs under this mutex: a stop that is happening right now finishes first */
+	pthread_mutex_lock(&output->interleaved_mutex);
+	if (!os_atomic_load_bool(&output->stop_watchdog_cancel) && stopping(output) && data_active(output) &&
+	    output->context.data) {
+		blog(LOG_WARNING,
+		     "Output '%s': told to stop %lu s ago and no packet has ended it "
+		     "(the encoders aren't delivering); ending it without one",
+		     output->context.name, wait_ms / 1000);
+		obs_output_set_last_error(output, "The encoders didn't deliver the end of the recording in time "
+						  "after Stop, so the file was closed without its last part. This "
+						  "computer may be overloaded.");
+		output->info.encoded_packet(output->context.data, NULL);
+	}
+	pthread_mutex_unlock(&output->interleaved_mutex);
+
+	return NULL;
+}
+
+/* stops can come from more than one thread (the UI's, and an encoder's thread when it fails) */
+static pthread_mutex_t stop_watchdog_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static void cancel_stop_watchdog_locked(struct obs_output *output)
+{
+	if (!output->stop_watchdog_thread_active)
+		return;
+
+	os_atomic_set_bool(&output->stop_watchdog_cancel, true);
+	os_event_signal(output->stop_watchdog_event);
+	pthread_join(output->stop_watchdog_thread, NULL);
+	output->stop_watchdog_thread_active = false;
+}
+
+static void cancel_stop_watchdog(struct obs_output *output)
+{
+	pthread_mutex_lock(&stop_watchdog_mutex);
+	cancel_stop_watchdog_locked(output);
+	pthread_mutex_unlock(&stop_watchdog_mutex);
+}
+
+/* Called before stopping_event is reset, so that the watchdog of an earlier stop is gone before this stop begins and
+ * can't take it for its own. was_stopping: this is a forced stop of a stop that is already under way. */
+static void start_stop_watchdog(struct obs_output *output, bool force, bool was_stopping)
+{
+	bool wanted = flag_encoded(output) && flag_video(output) && flag_audio(output) && !flag_service(output) &&
+		      !delay_active(output) && data_active(output);
+
+	pthread_mutex_lock(&stop_watchdog_mutex);
+
+	if (was_stopping && output->stop_watchdog_thread_active) {
+		if (wanted)
+			os_event_signal(output->stop_watchdog_event);
+	} else {
+		cancel_stop_watchdog_locked(output);
+
+		if (wanted) {
+			os_atomic_set_bool(&output->stop_watchdog_cancel, false);
+			os_event_reset(output->stop_watchdog_event);
+			if (force)
+				os_event_signal(output->stop_watchdog_event);
+
+			output->stop_watchdog_thread_active = pthread_create(&output->stop_watchdog_thread, NULL,
+									     stop_watchdog_thread, output) == 0;
+		}
+	}
+
+	pthread_mutex_unlock(&stop_watchdog_mutex);
+}
+
 void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 {
 	bool call_stop = true;
 	bool was_reconnecting = false;
+	bool was_stopping = stopping(output); /* CTD */
 
 	if (stopping(output) && !force)
 		return;
 
 	obs_output_pause(output, false);
 
+	start_stop_watchdog(output, force, was_stopping); /* CTD */
 	os_event_reset(output->stopping_event);
 
 	was_reconnecting = reconnecting(output) && !delay_active(output);

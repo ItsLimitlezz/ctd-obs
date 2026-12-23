@@ -247,6 +247,24 @@ const char *rf_state_name(enum rf_state state)
 	return state >= 0 && state < RF_STATE_COUNT ? states[state].name : "?";
 }
 
+const char *rf_list_state(enum rf_state state, bool showing)
+{
+	if (!showing)
+		return "DISCONNECTED";
+	switch (state) {
+	case RF_STATE_IDLE:
+		return "STOPPED";
+	case RF_STATE_CONNECTING:
+		return "CONNECTING";
+	case RF_STATE_LIVE:
+		return "LIVE";
+	case RF_STATE_RECONNECTING:
+		return "RECONNECTING";
+	default:
+		return "NO SIGNAL";
+	}
+}
+
 bool rf_is_feedback(const char *feed_profile_id, const struct rf_feed *feed, const char *sends_profile_id,
 		    const char *canvas)
 {

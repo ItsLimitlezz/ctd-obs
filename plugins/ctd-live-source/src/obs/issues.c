@@ -155,13 +155,19 @@ static obs_data_t *issue_data(const struct condition *c)
 	obs_data_set_string(data, "title", c->title);
 	obs_data_set_string(data, "cause", c->cause);
 	obs_data_set_int(data, "firstSeen", c->first_seen_ms);
-	/* Relay API 1.12: whether viewers can see it. Only for an issue about one source (a path may feed several). */
+	/* Relay API 1.12: whether viewers can see it. Only for an issue about one source (a path may feed several).
+	 * Viewers of the vertical canvas count: a feed that only its program scene shows is on program too, and
+	 * "canvas" says which canvas "scene" is a scene of. */
 	if (*c->source) {
-		char scene[FO_NAME_MAX];
-		const bool on_program = failover_source_on_program(c->source, scene, sizeof(scene));
+		struct failover_seen seen;
+		const bool on_program = failover_source_seen(c->source, &seen);
 		obs_data_set_bool(data, "onProgram", on_program);
-		if (on_program)
-			obs_data_set_string(data, "scene", scene);
+		if (on_program) {
+			obs_data_set_string(data, "scene", seen.on_main ? seen.scene : seen.vertical_scene);
+			obs_data_set_string(data, "canvas", fo_canvas_name(seen.on_main ? FO_MAIN : FO_VERTICAL));
+		}
+		if (seen.on_vertical)
+			obs_data_set_string(data, "verticalScene", seen.vertical_scene);
 	}
 	return data;
 }
