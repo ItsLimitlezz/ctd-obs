@@ -145,12 +145,13 @@ jobs:
   release:
     name: Release
     needs: [setup, unit-tests, windows, macos]
-    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough. always(), not !cancelled(): when GitHub
-    # finds no Mac for one of them it cancels that job, and !cancelled() then skips this one too. "Stopped by someone?"
-    # stops here when the run itself was cancelled; with no Mac build at all, "Release payload" fails
+    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough. When GitHub finds no Mac for one of
+    # them it cancels that job, and !cancelled() alone then skips this one too: so it only counts when both Macs built.
+    # Otherwise "Stopped by someone?" stops here when the run itself was cancelled before this job (once it has started,
+    # only a force-cancel stops it); with no Mac build at all, "Release payload" fails
     if: >-
-      always() && needs.setup.result == 'success' && needs.unit-tests.result == 'success' &&
-      needs.windows.result == 'success' && needs.macos.result != 'skipped'
+      always() && (!cancelled() || needs.macos.result != 'success') && needs.setup.result == 'success' &&
+      needs.unit-tests.result == 'success' && needs.windows.result == 'success' && needs.macos.result != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
