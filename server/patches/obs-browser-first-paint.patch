@@ -1,0 +1,200 @@
+diff --git a/browser-client.cpp b/browser-client.cpp
+index de4587e..f2256bd 100644
+--- a/browser-client.cpp
++++ b/browser-client.cpp
+@@ -342,7 +342,7 @@ void BrowserClient::OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const
+ 	}
+ #endif
+ 
+-	if (!valid()) {
++	if (!valid() || bs->DropsPaints()) {
+ 		return;
+ 	}
+ 
+@@ -408,7 +408,7 @@ void BrowserClient::OnAcceleratedPaint(CefRefPtr<CefBrowser>, PaintElementType t
+ 		return;
+ 	}
+ 
+-	if (!valid()) {
++	if (!valid() || bs->DropsPaints()) {
+ 		return;
+ 	}
+ 
+@@ -638,6 +638,9 @@ bool BrowserClient::GetAudioParameters(CefRefPtr<CefBrowser> browser, CefAudioPa
+ 	return true;
+ }
+ 
++/* CTD OBS: what a page writes to its console once it has painted, followed by its number */
++static constexpr const char *page_painted = "ctd-obs: page painted ";
++
+ void BrowserClient::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType)
+ {
+ 	if (!valid()) {
+@@ -647,6 +650,10 @@ void BrowserClient::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFram
+ 	if (reroute_audio && frame->IsMain()) {
+ 		browser->GetHost()->SetAudioMuted(true);
+ 	}
++
++	if (frame->IsMain()) {
++		bs->BeginPage(BrowserSource::PAGE_LOADING);
++	}
+ }
+ 
+ void BrowserClient::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int)
+@@ -655,7 +662,11 @@ void BrowserClient::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+ 		return;
+ 	}
+ 
+-	if (frame->IsMain() && bs->css.length()) {
++	if (!frame->IsMain()) {
++		return;
++	}
++
++	if (bs->css.length()) {
+ 		std::string uriEncodedCSS = CefURIEncode(bs->css, false).ToString();
+ 
+ 		std::string script;
+@@ -667,6 +678,13 @@ void BrowserClient::OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
+ 
+ 		frame->ExecuteJavaScript(script, "", 0);
+ 	}
++
++	/* CTD OBS: the page says when it has painted with its styles (OnConsoleMessage) */
++	frame->ExecuteJavaScript("(() => { let frames = 3; const next = () => frames-- ? requestAnimationFrame(next) : "
++				 "console.log('" +
++					 std::string(page_painted) + std::to_string(bs->page_state >> 2) +
++					 "'); next(); })();",
++				 "", 0);
+ }
+ 
+ void BrowserClient::OnLoadError(CefRefPtr<CefBrowser>, [[maybe_unused]] CefRefPtr<CefFrame> frame,
+@@ -688,6 +706,19 @@ void BrowserClient::OnLoadError(CefRefPtr<CefBrowser>, [[maybe_unused]] CefRefPt
+ bool BrowserClient::OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t level, const CefString &message,
+ 				     const CefString &source, int line)
+ {
++	const std::string text = message.ToString();
++	if (text.rfind(page_painted, 0) == 0) {
++		if (valid()) {
++			uint32_t state = bs->page_state;
++			if (BrowserSource::PhaseOf(state) == BrowserSource::PAGE_LOADING &&
++			    text == page_painted + std::to_string(state >> 2)) {
++				bs->page_state.compare_exchange_strong(state, state >> 2 << 2 |
++										      BrowserSource::PAGE_PAINTED);
++			}
++		}
++		return true;
++	}
++
+ 	int errorLevel = LOG_INFO;
+ 	const char *code = "Info";
+ 	switch (level) {
+diff --git a/obs-browser-plugin.cpp b/obs-browser-plugin.cpp
+index 3c6f163..104cbda 100644
+--- a/obs-browser-plugin.cpp
++++ b/obs-browser-plugin.cpp
+@@ -479,8 +479,8 @@ void RegisterBrowserSource()
+ 	info.get_height = [](void *data) {
+ 		return (uint32_t)static_cast<BrowserSource *>(data)->height;
+ 	};
+-	info.video_tick = [](void *data, float) {
+-		static_cast<BrowserSource *>(data)->Tick();
++	info.video_tick = [](void *data, float seconds) {
++		static_cast<BrowserSource *>(data)->Tick(seconds);
+ 	};
+ 	info.video_render = [](void *data, gs_effect_t *) {
+ 		static_cast<BrowserSource *>(data)->Render();
+diff --git a/obs-browser-source.cpp b/obs-browser-source.cpp
+index bb43839..f3b7e10 100644
+--- a/obs-browser-source.cpp
++++ b/obs-browser-source.cpp
+@@ -238,6 +238,7 @@ bool BrowserSource::CreateBrowser()
+ 		cefBrowserSettings.default_font_size = 16;
+ 		cefBrowserSettings.default_fixed_font_size = 16;
+ 
++		BeginPage(PAGE_OPENING);
+ 		auto browser = CefBrowserHost::CreateBrowserSync(windowInfo, browserClient, url, cefBrowserSettings,
+ 								 CefRefPtr<CefDictionaryValue>(), nullptr);
+ 
+@@ -564,12 +565,42 @@ void BrowserSource::Update(obs_data_t *settings)
+ 	first_update = false;
+ }
+ 
+-void BrowserSource::Tick()
++/* CTD OBS: lets a page's paints through once it has painted, or after a while if it never says so (its loading never
++ * ends, or its script stands still). Only the time it is shown counts: a hidden page paints nothing. */
++void BrowserSource::WatchPage(float seconds)
++{
++	constexpr float settle_seconds = 0.15f;
++	constexpr float longest_seconds = 3.0f;
++
++	uint32_t state = page_state;
++	if (state != page_state_seen) {
++		page_state_seen = state;
++		page_state_seconds = 0.0f;
++		return;
++	}
++	const PagePhase phase = PhaseOf(state);
++	if (!is_showing || (phase != PAGE_LOADING && phase != PAGE_PAINTED)) {
++		return;
++	}
++	page_state_seconds += seconds;
++	if (page_state_seconds < (phase == PAGE_PAINTED ? settle_seconds : longest_seconds)) {
++		return;
++	}
++	if (page_state.compare_exchange_strong(state, state | PAGE_OPEN)) {
++		/* a page that stands still wouldn't paint again by itself */
++		ExecuteOnBrowser([](CefRefPtr<CefBrowser> cefBrowser) { cefBrowser->GetHost()->Invalidate(PET_VIEW); },
++				 true);
++	}
++}
++
++void BrowserSource::Tick(float seconds)
+ {
+ 	if (os_event_try(cef_started_event) != 0) {
+ 		return;
+ 	}
+ 
++	WatchPage(seconds);
++
+ 	if (create_browser && CreateBrowser()) {
+ 		create_browser = false;
+ 	}
+diff --git a/obs-browser-source.hpp b/obs-browser-source.hpp
+index 5bf26b5..da25678 100644
+--- a/obs-browser-source.hpp
++++ b/obs-browser-source.hpp
+@@ -83,6 +83,25 @@ struct BrowserSource {
+ #endif
+ 	bool is_showing = false;
+ 
++	/* CTD OBS: CEF's first paint of a new page can be opaque white, whatever the page's own background is (as in
++	 * CEF issue 1984). A page's paints are dropped until it has painted by itself; until then the source draws what
++	 * it drew before. One value for the page's number (upper bits) and its phase, so a phase is never taken for
++	 * the next page's. */
++	enum PagePhase : uint32_t {
++		PAGE_OPENING = 0, /* a new browser: nothing of the page is here yet */
++		PAGE_LOADING = 1, /* its loading began */
++		PAGE_PAINTED = 2, /* it has painted; that picture may still be on its way */
++		PAGE_OPEN = 3,    /* its paints are drawn */
++	};
++	std::atomic<uint32_t> page_state = PAGE_OPENING;
++	uint32_t page_state_seen = PAGE_OPENING; /* Tick's own */
++	float page_state_seconds = 0.0f;         /* how long it has been like that while shown; Tick's own */
++
++	static inline PagePhase PhaseOf(uint32_t state) { return static_cast<PagePhase>(state & 3); }
++	inline bool DropsPaints() const { return PhaseOf(page_state) != PAGE_OPEN; }
++	inline uint32_t BeginPage(PagePhase phase) { return page_state = ((page_state >> 2) + 1) << 2 | phase; }
++	void WatchPage(float seconds);
++
+ 	inline void DestroyTextures()
+ 	{
+ 		obs_enter_graphics();
+@@ -114,7 +133,7 @@ struct BrowserSource {
+ 	void Destroy();
+ 
+ 	void Update(obs_data_t *settings = nullptr);
+-	void Tick();
++	void Tick(float seconds);
+ 	void Render();
+ 
+ 	void SendMouseClick(const struct obs_mouse_event *event, int32_t type, bool mouse_up, uint32_t click_count);

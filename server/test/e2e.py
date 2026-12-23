@@ -177,6 +177,53 @@ def read_log(command: str | None, path: str | None) -> str:
     return ""
 
 
+async def no_flash(obs, scene, name):
+    """CEF's first paint of a new page can be opaque white. A page with a red left edge that is see-through elsewhere is
+    opened a few times and loaded again: in no picture on the way may the see-through part be anything else."""
+    page = ("data:text/html,<html><style>html,body{margin:0;height:100%25;background:transparent}"
+            "div{width:20%25;height:100%25;background:%23ff0000}</style><body><div></div></body></html>")
+    pictures = 0
+    seen = []
+
+    async def watch(what, red_already):
+        """Until the red edge is there (loading again: for 2 s, as it never goes away)."""
+        nonlocal pictures
+        start = time.monotonic()
+        while True:
+            shot = await obs.request("GetSourceScreenshot", {"sourceName": name, "imageFormat": "png",
+                                                             "imageWidth": 64, "imageHeight": 36})
+            width, height, channels, rows = png_pixels(base64.b64decode(shot["imageData"].split(",", 1)[1]))
+            check(channels == 4, f"the browser source's picture has {channels} channels, not RGBA")
+            pictures += 1
+            row = rows[height // 2]
+            at = time.monotonic() - start
+            clear = row[(width * 3 // 4) * channels:(width * 3 // 4) * channels + 4]
+            if clear[3] > 20:
+                seen.append(f"{what}: rgba{tuple(clear)} after {at * 1000:.0f} ms")
+            edge = row[(width // 20) * channels:(width // 20) * channels + 4]
+            red = edge[0] > 200 and edge[1] < 60 and edge[2] < 60 and edge[3] > 200
+            if red_already and at > 2:
+                check(red, f"{what}: the page isn't drawn any more: rgba{tuple(edge)}")
+                return
+            if red and not red_already:
+                return
+            check(at < 30, f"{what}: the page wasn't drawn in 30 s: rgba{tuple(edge)}")
+
+    for i in range(6):
+        await obs.request("CreateInput", {
+            "sceneName": scene, "inputName": name, "inputKind": "browser_source",
+            "inputSettings": {"url": page, "width": 1920, "height": 1080}, "sceneItemEnabled": True,
+        })
+        await watch(f"opened, time {i + 1}", False)
+        if i < 2:
+            await obs.request("PressInputPropertiesButton", {"inputName": name, "propertyName": "refreshnocache"})
+            await watch(f"loaded again, time {i + 1}", True)
+        await obs.request("RemoveInput", {"inputName": name})
+        await asyncio.sleep(0.5)
+    check(not seen, f"a page that should be see-through covered the picture ({pictures} pictures): {'; '.join(seen)}")
+    print(f"     {pictures} pictures while pages opened, none covered")
+
+
 async def run(args: argparse.Namespace) -> None:
     base = args.url.rstrip("/")
     ws_url = ("wss" if base.startswith("https") else "ws") + base[base.index(":"):] + "/ws"
@@ -379,6 +426,8 @@ async def run(args: argparse.Namespace) -> None:
                       f"the browser source didn't draw its red page in 30 s: rgb{tuple(middle)}")
                 await asyncio.sleep(1)
             step("browser source (CEF) draws a page")
+            await no_flash(obs, browser_scene, f"{scene} see-through")
+            step("a page that opens, or is loaded again, never covers the picture (server/patches/obs-browser-first-paint.patch)")
             await obs.request("SetCurrentProgramScene", {"sceneName": scene})
             await obs.request("RemoveScene", {"sceneName": browser_scene})
 
