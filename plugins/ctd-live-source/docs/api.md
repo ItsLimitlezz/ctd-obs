@@ -4,9 +4,44 @@ The plugin can be driven and read three ways:
 
 | Way | For | How |
 |---|---|---|
-| **obs-websocket vendor `ctd`** | anything that already talks to OBS (CTD Live Studio, scripts, Stream Deck, an overlay) | `CallVendorRequest` with `vendorName: "ctd"`; events arrive as `VendorEvent` |
+| **obs-websocket vendor `ctd`** | anything that already talks to OBS (CTD Live Studio, scripts, Stream Deck, an overlay) | `CallVendorRequest` with `vendorName: "ctd"`; events arrive as `VendorEvent`. On the local network, find OBS by [browsing for `_ctd-obs._tcp`](#finding-obs-on-the-network) |
 | **Webhook** | things that don't speak OBS WebSocket (a graphics server, a bot) | set a URL on a server profile (Feed servers…); events are POSTed as JSON |
 | **CTD Relay** | CTD Live mobile, CTD Overlay and the rest of the CTD family | pair in Docks ▸ CTD Relay; events go to Relay's `/apps/{appId}/events` |
+
+## Finding OBS on the network
+
+So CTD Live Studio (phone or PC) doesn't need an address typed in, the plugin announces each CTD OBS on the local
+network over mDNS / DNS-SD (Bonjour) while obs-websocket's server is on:
+
+| | |
+|---|---|
+| Service type | `_ctd-obs._tcp` in `local.` |
+| Instance name | the computer's name (Windows: its host name; macOS: its name in Sharing settings). If another machine on the network already has that name: `name (2)`, `name (3)`… |
+| Host and port | the computer's `.local` name and LAN address, and **obs-websocket's port** (4455 unless changed) |
+| TXT `v` | `1`, this format |
+| TXT `auth` | `1` if obs-websocket needs a password, `0` if not. The password itself is never announced: ask for it |
+| TXT `plugin`, `obs` | the plugin's and OBS's versions (printable ASCII, at most 63 characters each; left out when unknown) |
+
+Browse for `_ctd-obs._tcp`, resolve the instance, and connect to `ws://<host>:<port>` with obs-websocket 5 as above.
+Nothing else is in the announcement: the computer's name and address, the port and those four TXT values.
+
+The announcement follows changes to the port, the password setting and the LAN address within 5 s. It is withdrawn
+when CTD OBS closes, when obs-websocket's server is turned off (within 5 s), and at once when **Let CTD apps on this
+network find this OBS** is unticked in Settings ▸ CTD (on by default; saved per computer in OBS's user config,
+`[CTDLive] Discoverable`, not in profiles). The line under the switch says whether this OBS is announced now, under
+which name, or why not.
+
+It is never announced:
+
+- in CTD OBS Server or supervised by Relay Pro (`--ctd-headless`, `CTD_OBS_HEADLESS`, `CTD_OBS_SUPERVISED`): there
+  obs-websocket only answers the same machine, and the web page or Relay Pro is the way in;
+- when obs-websocket only listens on this computer (`CTD_OBS_WS_BIND` set to a loopback address);
+- on Linux, for now (Settings ▸ CTD shows the switch greyed out and says so), and on Windows before 10 version 1809.
+
+Windows 10 1809 or later (the system's own DNS-SD) and macOS (Bonjour). On macOS the first announcement makes the
+system ask once whether CTD OBS may find devices on the local network; if that is refused, the log and Settings ▸ CTD
+say so (System Settings ▸ Privacy & Security ▸ Local Network). iOS apps must list `_ctd-obs._tcp` under
+`NSBonjourServices` in their Info.plist (and have `NSLocalNetworkUsageDescription`) to browse for it.
 
 Every request answers with JSON. A request that can fail has `"ok": true|false`, and an `"error"` (or `"message"`) when it
 did. `serverId` is a server profile id from `GetServers`; leave it out for the default profile.

@@ -10,6 +10,15 @@
 	<true/>
 	<key>LSAppNapIsDisabled</key>
 	<true/>
+	<!-- CTD OBS: network discovery (plugins/ctd-live-source/src/obs/discovery.c) announces this CTD OBS over
+	     Bonjour so CTD apps on the same network can list it. macOS asks the person once whether CTD OBS may use the
+	     local network, and shows this text with the question. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>CTD OBS uses your local network so CTD apps can find this computer, and to reach cameras, CTD Relay and other devices you connect it to.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ctd-obs._tcp</string>
+	</array>
 	<key>SUFeedURL</key>
 	<string>${SPARKLE_APPCAST_URL}</string>
 	<key>SUPublicEDKey</key>

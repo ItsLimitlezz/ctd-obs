@@ -26,6 +26,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-ctd-live-source", "en-US")
 #include "obs/supervised.h"
 #include "obs/overlay-source.h"
 #include "nextcloud/nextcloud.h"
+#include "obs/discovery.h"
 
 extern struct obs_source_info ctd_live_source_info;
 extern struct obs_source_info ctd_live_audio_source_info;
@@ -101,11 +102,13 @@ void obs_module_post_load(void)
 	issues_start();      /* D1: after the vendor, so its first issues reach obs-websocket */
 	sync_groups_start(); /* S9 */
 	webhook_start();     /* I4 */
+	discovery_start();   /* network discovery: reads obs-websocket's settings (docs/api.md) */
 }
 
 void obs_module_unload(void)
 {
 	ctd_ui_workers_shutdown(); /* first: their calls use the issues, the servers and libcurl */
+	discovery_stop();          /* withdraws the announcement on the network */
 	keep_live_stop();          /* gives back any show references still held */
 	show_shutdown();           /* waits for a running save or switch step */
 	sync_groups_stop();

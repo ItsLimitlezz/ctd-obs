@@ -66,6 +66,11 @@ jobs:
                 -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
               cmake --build build-uplink-e2e --target ctd-uplink-e2e
               python3 -I test/uplink/e2e/uplink_e2e.py build-uplink-e2e/ctd-uplink-e2e
+          - name: Network discovery, end to end
+            packages: libobs-dev libavahi-compat-libdnssd-dev avahi-daemon avahi-utils
+            run: |
+              sudo systemctl start avahi-daemon || true
+              test/discovery/e2e/discovery-e2e.sh
           - name: Relay feed player, end to end
             packages: >-
               ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libcurl4-openssl-dev
