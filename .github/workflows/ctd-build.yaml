@@ -145,14 +145,17 @@ jobs:
   release:
     name: Release
     needs: [setup, unit-tests, windows, macos]
-    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough. 'cancelled': GitHub found no Mac for one
-    # of them (cancelling the whole run still stops here); with no Mac build at all, "Release payload" fails
+    # macOS builds twice (two hosts, ctd-macos.yaml); one good build is enough. always(), not !cancelled(): when GitHub
+    # finds no Mac for one of them it cancels that job, and !cancelled() then skips this one too. "Stopped by someone?"
+    # stops here when the run itself was cancelled; with no Mac build at all, "Release payload" fails
     if: >-
-      !cancelled() && needs.setup.result == 'success' && needs.unit-tests.result == 'success' &&
-      needs.windows.result == 'success' && contains(fromJSON('["success", "failure", "cancelled"]'), needs.macos.result)
+      always() && needs.setup.result == 'success' && needs.unit-tests.result == 'success' &&
+      needs.windows.result == 'success' && needs.macos.result != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read # "Stopped by someone?": this run's jobs
+      checks: read # and why they were cancelled
     # A concurrency group holds one running and one pending job; a newer pending job replaces the older one whatever
     # cancel-in-progress says. So each kind gets its own group: test builds publish one at a time (a newer pending
     # test build may replace an older pending one, which it supersedes anyway), a stable draft can never be replaced
@@ -169,6 +172,27 @@ jobs:
       PUBLISH: ${{ needs.setup.outputs.publish }}
       SHA: ${{ github.sha }}
     steps:
+      # A Mac job GitHub had no machine for says so in its annotations; any other cancelled job means someone stopped the
+      # run, and then nothing is published
+      - name: Stopped by someone?
+        if: needs.macos.result != 'success'
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cancelled="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled") | "\(.id) \(.name)"')"
+          while read -r id name; do
+            [[ -n ${id} ]] || continue
+            reasons="$(gh api "repos/${REPO}/check-runs/${id}/annotations" --jq '.[].message')"
+            if [[ ${reasons} == *'not acquired by Runner'* ]]; then
+              echo "::notice::${name}: GitHub had no Mac for it; the other Mac build is used"
+            else
+              echo "::error::${name} was cancelled: nothing is published"
+              exit 1
+            fi
+          done <<< "${cancelled}"
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
