@@ -7,7 +7,7 @@
 import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModule, NEEDS_PLUGIN } from './scene-tools.js';
 import { overlayMenuItem, watchAddOverlay } from './overlay-sources.js';
 import { chooseCamera, RELAY_FEED_KIND } from './relay-feed-choice.js';
-import { overlaysOn as overlaysShown } from '../core/relay-overlays.js';
+import { overlaysOn as overlaysShown, OVERLAY_KIND } from '../core/relay-overlays.js';
 
 // source types that mean nothing on a headless server (no desktop, no speakers): shown greyed out, never created
 const NOT_ON_SERVER = /^(xshm_input|xcomposite_input|pipewire-.*capture|monitor_capture|window_capture|game_capture|display_capture|screen_capture|.*output_capture|sck_audio_capture|wasapi_process_output_capture|virtualcam)/;
@@ -20,6 +20,8 @@ const KIND_NAMES = {
   v4l2_input: 'Video Capture Device (V4L2)', 'decklink-input': 'Blackmagic Device',
   // the CTD plugin's sources, by the names its own Properties and OBS's menus give them (data/locale/en-US.ini)
   ctd_live_source: 'CTD Live Source', ctd_live_audio_source: 'CTD Live Audio', ctd_relay_feed_source: 'CTD Relay Feed',
+  // Relay Max: one of the app's own overlays, drawn by the engine itself (core/relay-overlays.js, OVERLAY_KIND)
+  ctd_overlay_source: 'Overlay',
   pulse_output_capture: 'Audio Output Capture (PulseAudio)', xshm_input: 'Screen Capture (XSHM)',
   xshm_input_v2: 'Screen Capture (XSHM)', 'pipewire-screen-capture-source': 'Screen Capture (PipeWire)',
 };
@@ -352,7 +354,7 @@ export const panel = {
       const byName = new Map();
       for (const k of (r && r.inputKinds) || []) byName.set(kindName(k), k); // the newest version of a kind wins
       kinds = [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([label, kind]) => (
-        { label, kind, device: isDeviceKind(kind), server: isDeviceKind(kind) || !NOT_ON_SERVER.test(kind) }));
+        { label, kind, device: isDeviceKind(kind), server: isDeviceKind(kind) || !NOT_ON_SERVER.test(kind), overlay: baseKind(kind) === OVERLAY_KIND }));
       return kinds;
     }
     // standalone: which askable device kinds have no device (DEVICE_KINDS). Asked when the engine connects and again
@@ -383,8 +385,12 @@ export const panel = {
     const addItems = (ks, anchor, parent = null) => [
       // Relay Max: the overlays made in this app come first; one click adds one (panels/overlay-sources.js)
       overlayMenuItem(ctx, { anchor, parent, scene: () => sceneName, added: overlayAdded }),
-      overlaysShown() ? '-' : null,
-      ...ks.filter((k) => k.server && !inMore(k)).map(kindItem),
+      // The engine's own Overlay kind is that same entry: an overlay is added by name and Relay makes the source,
+      // so the kind is never listed a second time (and never under Browser). Only where Relay offers no overlays
+      // here does the kind stand in that place by itself; its Properties list the overlays then.
+      ...(overlaysShown() ? [] : ks.filter((k) => k.overlay).map(kindItem)),
+      overlaysShown() || ks.some((k) => k.overlay) ? '-' : null,
+      ...ks.filter((k) => k.server && !k.overlay && !inMore(k)).map(kindItem),
       '-',
       { label: t('Scene'), icon: 'scenes', onselect: () => addSource({ scene: true, label: t('Scene') }) },
       caps.groups ? { label: t('Group'), onselect: addGroup } : { label: `${t('Group')} (${t(NEEDS_PLUGIN)})`, disabled: true },
@@ -604,6 +610,20 @@ export const panel = {
     // CTD Relay Feed sources that have no feed yet (Relay Max's first "Camera 1" while it waits): their row offers
     // "Choose camera". Filled in by load().
     const needsCamera = new Set(); // source names
+    // Overlay sources (the engine's own kind): the overlay each one shows and what it is doing. Filled in by load().
+    const overlayRows = new Map(); // source name → { name, state, text }
+    const words = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : '');
+    const kindLabel = (i) => {
+      const shows = i.inputKind === OVERLAY_KIND ? overlayRows.get(i.sourceName) : null;
+      return shows && shows.name ? `${t(kindName(i.inputKind))} · ${shows.name}` : t(kindName(i.inputKind));
+    };
+    // only what a person has to see to: a deleted overlay, one with a problem, a source with no overlay chosen
+    const OVERLAY_PILLS = { removed: 'Deleted', problem: 'Problem', 'not-chosen': 'No overlay chosen' };
+    const overlayPill = (i) => {
+      const shows = i.inputKind === OVERLAY_KIND ? overlayRows.get(i.sourceName) : null;
+      const label = shows && Object.prototype.hasOwnProperty.call(OVERLAY_PILLS, shows.state) ? OVERLAY_PILLS[shows.state] : '';
+      return label ? ui.statusPill('warn', t(label), { title: shows.text || undefined, 'data-overlay-state': shows.state }) : null;
+    };
     async function pickCamera(i, anchor) {
       const offered = await chooseCamera(ctx, i.sourceName, anchor, { onChosen: async () => {
         // an engine whose plugin doesn't show the source by itself after a choice: it was hidden while it waited
@@ -652,8 +672,8 @@ export const panel = {
         // the "Hidden" pill sits under the name, next to the type, so a narrow dock never squeezes the name away
         tagBar(i),
         h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
-          h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : t(kindName(i.inputKind))),
-            i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden'))),
+          h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : kindLabel(i)),
+            i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')), overlayPill(i)),
           // a relay feed source with no camera yet: the one thing to do with it, on its own line under the name
           needsCamera.has(i.sourceName) ? ui.button({ label: t('Choose camera'), variant: 'primary', size: 'sm', class: 'choose-camera',
             attrs: { 'data-choose-camera': i.sourceName, 'aria-label': t('Choose camera for {name}', { name: i.sourceName }), 'aria-haspopup': 'menu' },
@@ -784,8 +804,23 @@ export const panel = {
         if (set && Object.prototype.hasOwnProperty.call(set, 'feed') && !set.feed) waiting.add(name);
       }
       if (n !== seq) return;
+      // Overlay sources: the engine says which overlay and how it is doing; one that can't say (an engine without
+      // the request) still has the overlay's name in its settings
+      const shows = new Map();
+      for (const name of new Set(rows.filter((x) => x.inputKind === OVERLAY_KIND).map((x) => x.sourceName))) {
+        const said = await obs.vendor('GetOverlayState', { sourceName: name }).catch(() => null);
+        if (said && said.ok !== false && typeof said.state === 'string') {
+          shows.set(name, { name: words(said.name, 120), state: said.state, text: words(said.text, 300) });
+        } else {
+          const r = await obs.call('GetInputSettings', { inputName: name }).catch(() => null);
+          shows.set(name, { name: words(r && r.inputSettings && r.inputSettings.overlay_name, 120), state: '', text: '' });
+        }
+      }
+      if (n !== seq) return;
       needsCamera.clear();
       for (const name of waiting) needsCamera.add(name);
+      overlayRows.clear();
+      for (const [name, said] of shows) overlayRows.set(name, said);
       list.update(rows);
       const keys = new Set(rows.map(key));
       const kept = selection.filter((k) => keys.has(k));
@@ -799,7 +834,9 @@ export const panel = {
     for (const e of ['SceneItemEnableStateChanged', 'SceneItemLockStateChanged', 'SceneItemCreated', 'SceneItemRemoved',
       'SceneItemListReindexed', 'InputNameChanged', 'SceneNameChanged']) obs.on(e, load);
     // a feed chosen elsewhere (the engine filling the waiting camera, the Feeds panel, another browser)
-    obs.on('InputSettingsChanged', (d) => d && needsCamera.has(d.inputName) && load());
+    obs.on('InputSettingsChanged', (d) => d && (needsCamera.has(d.inputName) || overlayRows.has(d.inputName)) && load());
+    // an overlay was deleted, came back, got a problem (the engine's own Overlay sources)
+    obs.on('ctd:OverlayStateChanged', (d) => d && overlayRows.has(d.sourceName) && load());
     obs.onConnect(() => {
       load();
       capabilities(obs).then((c) => {

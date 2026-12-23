@@ -253,6 +253,19 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
     leaves the mark and the address alone.
   - `/obs/#add-overlay=<id>` (Relay's Overlays page links here) asks which scene, the one being edited first, then
     adds it. The hash is cleared as soon as it is read.
+  - **The engine's Overlay source** (kind `ctd_overlay_source`, supervised mode; the plugin's `docs/supervised.md`,
+    section 9). When the engine has the kind, Relay's `add` makes one of those instead of a browser source; the page
+    still adds through Relay and still creates nothing itself. The kind is that same **Overlay ▸** entry: it is never
+    listed a second time, never under Browser or More. Only when the engine has the kind and Relay announces no
+    `videoOverlays` does **Overlay** stand at the top of Add source by itself (its Properties list the overlays).
+  - A row of that kind reads "Overlay · <the overlay's name>" (vendor `GetOverlayState`; an engine that can't say:
+    `overlay_name` from the settings). A pill says what a person has to see to, with the engine's sentence as its
+    tooltip: **Deleted**, **Problem**, **No overlay chosen**. Waiting for Relay or opening the page shows no pill.
+    The row follows the event `OverlayStateChanged` and `InputSettingsChanged`.
+  - Its Properties are the engine's own (the overlays by name, the canvases when there are several, a status line):
+    no note, no address fields; Defaults leaves `overlay_id`, `canvas` and `overlay_name` alone.
+  - With an engine from before the kind, or a Relay that still makes browser sources, everything above this point is
+    as it was; nothing converts a marked browser source.
   - Without `videoOverlays` (or with a path that isn't same-origin) none of this shows.
   - "Make or edit overlays…" goes to the item with id `overlays` in the shell answer's `files` (the tabs of Relay Max's
     Library), or in `nav` (a Relay from before the Library). With neither, the entry isn't there.
@@ -284,3 +297,8 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   `test/fake/x-one-app.mjs`): the header's words, order, heights and narrow-screen rules, the Video chip's states, the
   footer, overlays (list, add, already, refusals, Properties, `#add-overlay`), relay feeds in Feeds, Choose camera,
   and where capture devices go; standalone gets none of Relay's.
+- **Tests for the Overlay source** (`test/suites/x-overlay-source.mjs`, `test/fake/x-overlay-source.mjs`, with
+  x-one-app's fake Relay): Add source with the kind (one entry, the add through Relay, nothing created by the page),
+  the row's kind, name and pills as the overlay is deleted, renamed, back, with a problem or not chosen, Properties
+  and Defaults, an engine from before the kind (a marked browser source, as before), the kind without
+  `videoOverlays`, and standalone (nothing of it).

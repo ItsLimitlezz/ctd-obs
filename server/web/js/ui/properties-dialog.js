@@ -13,7 +13,7 @@
 
 import { modal } from './overlay.js';
 import { createPropertiesForm, ensureStyles, h } from './properties-form.js';
-import { overlaysOn, overlayId, overlayName, SETTINGS_KEY } from '../core/relay-overlays.js';
+import { overlaysOn, overlayId, overlayName, SETTINGS_KEY, OVERLAY_KIND, OVERLAY_KIND_SETTINGS } from '../core/relay-overlays.js';
 
 const trFor = (ctx) => (s, vars) => {
   const out = ctx && ctx.t ? ctx.t(s, vars) : s;
@@ -181,14 +181,21 @@ export function openPropertiesDialog(ctx, target, opts = {}) {
 // Relay Max: a browser source that shows one of the app's own overlays (Relay marks its settings with
 // relay_overlay_id and keeps its address right by itself). Its Properties say which overlay it is, leave the address
 // fields out, and the Defaults button leaves the mark and the address alone. Nothing changes for any other source.
+// The engine's own Overlay source (OVERLAY_KIND) has no address at all and says what it shows in its own status
+// line: only Defaults is told to leave its choice of overlay alone.
 const OVERLAY_ADDRESS = ['url', 'is_local_file', 'local_file'];
 function overlayRules(tr) {
-  if (!overlaysOn()) return {};
-  const note = h('p', { class: 'pf-subtitle', hidden: true, dataset: { overlayNote: '' } });
+  const on = overlaysOn();
+  const note = on ? h('p', { class: 'pf-subtitle', hidden: true, dataset: { overlayNote: '' } }) : undefined;
   let said;
   return {
     note,
     adapt: (schema) => {
+      if (schema.kind === OVERLAY_KIND) {
+        if (note) note.hidden = true;
+        return { keep: OVERLAY_KIND_SETTINGS };
+      }
+      if (!on) return null;
       const id = overlayId(schema.settings && schema.settings[SETTINGS_KEY]);
       note.hidden = !id;
       if (!id) return null;
