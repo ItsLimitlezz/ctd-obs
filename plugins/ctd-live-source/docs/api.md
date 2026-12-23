@@ -150,6 +150,44 @@ obs-websocket's own `SetInputSettings` with `{"profile": "<profile>", "feed": "<
 {"ok": true, "sourceName": "mob944 2"}
 ```
 
+### Overlay source (supervised mode)
+
+Only in supervised mode (Relay Max; [supervised.md](supervised.md), section 9). An input of the kind
+`ctd_overlay_source` ("Overlay") shows one of the overlays made in the same app. Its settings are `overlay_id`, `canvas`
+and `overlay_name`, and nothing else: the page's address, which holds a key, is never in a setting or in any answer.
+To make one, use obs-websocket's own `CreateInput` with `{"inputKind": "ctd_overlay_source", "inputSettings":
+{"overlay_id": "<id>"}}`; to see whether an engine has the kind, `GetInputKindList`.
+
+**`GetOverlayChoices`** `{}` — the overlays Relay lists, for a chooser.
+
+```json
+{"ok": true, "known": true,
+ "overlays": [{"id": "scoreboard", "name": "Scoreboard", "width": 1920, "height": 1080, "problem": ""}]}
+```
+
+`known: false` until Relay's list has arrived. `width` and `height` are those of the canvas a source shows when it
+names none (1920 × 1080 when Relay gives no size). `problem` is Relay's own sentence about the overlay, or `""` (an
+obs-websocket answer can't carry `null`).
+
+**`GetOverlayState`** `{sourceName}` — what one Overlay source is doing.
+
+```json
+{"ok": true, "overlayId": "scoreboard", "name": "Scoreboard", "state": "drawing", "text": "Showing."}
+```
+
+| `state` | Meaning |
+| --- | --- |
+| `drawing` | the overlay's page is open |
+| `loading` | Relay's list hasn't arrived yet, or the page is being opened |
+| `waiting` | the overlays are off or restarting, or Relay isn't connected; what was drawn stays |
+| `removed` | the overlay was deleted: nothing is drawn. It draws again by itself if the overlay comes back |
+| `problem` | something a person has to see to; `text` says what |
+| `not-chosen` | the source has no `overlay_id` |
+
+`text` is a sentence for a person, in OBS's language. A source just made answers `loading` (not `not-chosen`) when
+it has an `overlay_id`, and has its canvas's size already. Any other source: `{"ok": false, "error": "no such Overlay
+source"}`. The event `OverlayStateChanged` says when `state` changes.
+
 ### Issues
 
 **`GetIssues`** — the raised issues, newest first.
@@ -641,6 +679,7 @@ CTD OBS also registers `ctd_frontend_hooks(out string names)`. `names` lists the
 | `ProgramSceneChanged` | a canvas's program scene changes (within 100 ms; a transition counts from its start), or its scene list changes (no `previous`) | `canvas`, `scene`, `sceneUuid`, `previous`, `atMs`, `scenes` (the canvas's whole list) |
 | `OutputStateChanged` | a stream or OBS's recording goes live, reconnects or stops (within 1 s) | `output` (`main`, `record`, or the output's name, e.g. `vertical_canvas_stream` for Aitum Vertical's), `canvas` (`landscape`, `vertical`, …; missing if none matched), `state` (`live`, `reconnecting`, `stopped`), `previous`, `error` (why it stopped, when OBS says) |
 | `InputMonoChanged` | `SetInputMono` changed an input's Mono flag | `inputName`, `mono` |
+| `OverlayStateChanged` | an Overlay source's state changes (supervised mode) | `sourceName`, `overlayId`, `state` (as `GetOverlayState`) |
 
 ```json
 {"eventType": "FeedStateChanged",

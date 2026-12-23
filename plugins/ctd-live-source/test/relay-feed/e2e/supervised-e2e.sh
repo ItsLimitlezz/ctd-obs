@@ -9,6 +9,10 @@
 #     and the client must read it again and connect; it registers ctd-obs-server (any other id: 409 app_owned);
 #     events come over SSE (every WebSocket upgrade: 404, and none may be tried), with a guest.feeds.changed that
 #     carries no address, after which the client asks again and keeps the feed's rtspReadUrl;
+#   - the Overlay sources' list (GET /video/overlays, src/obs/overlay-source-core.c): asked once connected, again at
+#     video.overlays.changed (an event the stream has to name), again with a backoff while Relay answers 503, and the
+#     new list (another port, another key) is passed on; an address on another machine is refused; a Relay without
+#     the route (404) is "unsupported" and the rest of the link is untouched; no key reaches the log;
 #   - the profile comes from the environment, nothing can pair or disconnect, nothing secret is saved (no settings
 #     file at all: the URL's port changes between Relay starts);
 #   - /status lists the profile's own landscape and vertical without rtspReadUrl: never read;
@@ -42,6 +46,8 @@ HLS_TOKEN="ctd_pat_e2eHLSonly0000000000000000000000000000"
 READ_PASS="e2eRTSPreadPASS"
 PUB_PASS="e2ePUBLISHpass"
 PASSPHRASE="e2e-srt-passphrase-1"
+OVERLAY_KEY_A="e2eOVERLAYkeyAAAA0001"
+OVERLAY_KEY_B="e2eOVERLAYkeyBBBB0002"
 FEED_PATH="live/show-b/guest/q7m2x9k4tb"
 trap 'kill ${FF:-} ${STUB:-} ${STUB2:-} ${STUB3:-} ${MTX:-} ${MTX2:-} 2>/dev/null || true; wait 2>/dev/null || true; [ -n "${KEEP:-}" ] && cp "$WORK/client.log" "$KEEP"; rm -rf "$WORK"' EXIT
 
@@ -51,6 +57,7 @@ E="$ROOT/src/engine"
 gcc -std=gnu11 -O1 -Wall -Wextra -I"$HERE" -I"$ROOT/src" -I"$E" $OBS -o "$WORK/supervised-e2e" \
 	"$HERE/supervised-e2e.c" "$HERE/ms-stubs.c" "$ROOT/src/multistream.c" "$ROOT/src/supervised-core.c" \
 	"$ROOT/src/http-client.c" "$ROOT/src/show/json.c" "$ROOT/src/show/show-fs.c" "$ROOT/src/obs/relay-feed-core.c" "$ROOT/src/sync/relay-timing.c" \
+	"$ROOT/src/obs/overlay-source-core.c" \
 	$(pkg-config --libs libobs libcurl) $FF_LIBS -lpthread -lm
 gcc -std=gnu11 -O1 -Wall -Wextra -I"$ROOT/src" $OBS -o "$WORK/supervised-outputs" "$HERE/supervised-outputs.c" \
 	"$ROOT/src/supervised-core.c" "$ROOT/src/http-client.c" $(pkg-config --libs libobs libcurl) $FF_LIBS -lpthread -lm
@@ -69,7 +76,8 @@ RTSP_READ="rtsp://ctdobs:$READ_PASS@127.0.0.1:$RTSP_PORT/$FEED_PATH"
 export STUB_ACCEPT_FILE="$WORK/accepted.token" STUB_RTSP_READ="$RTSP_READ"
 export STUB_SRT_PUBLISH_LANDSCAPE="srt://127.0.0.1:8890?streamid=publish:live/show-b/landscape:key=StubKeyL&latency=20000&passphrase=$PASSPHRASE"
 export STUB_SRT_PUBLISH_VERTICAL=""
-python3 "$HERE/relay_stub.py" "$PORT" "$WORK/hls" "$HLS_TOKEN" "$WORK/stats.json" &
+STUB_OVERLAY_KEY_A="$OVERLAY_KEY_A" STUB_OVERLAY_KEY_B="$OVERLAY_KEY_B" \
+	python3 "$HERE/relay_stub.py" "$PORT" "$WORK/hls" "$HLS_TOKEN" "$WORK/stats.json" &
 STUB=$!
 sleep 0.5
 
@@ -82,7 +90,7 @@ check() { # name, expected substring, actual
 (sleep 0.6 && (umask 077 && printf '%s\n' "$NEW_TOKEN" >"$WORK/data/relay.token.tmp") && mv "$WORK/data/relay.token.tmp" "$WORK/data/relay.token") &
 out="$(SV_E2E_DIR="$WORK/data" CTD_OBS_SUPERVISED=1 CTD_OBS_RELAY_URL="http://127.0.0.1:$PORT/api/v1/" \
 	CTD_OBS_RELAY_TOKEN_FILE="$WORK/data/relay.token" CTD_OBS_RELAY_PROFILE=show-b \
-	"$WORK/supervised-e2e" show-b "$NEW_TOKEN" 20 2>"$WORK/client.err")" || true
+	"$WORK/supervised-e2e" show-b "$NEW_TOKEN" 20 "list:2:41777:1" 2>"$WORK/client.err")" || true
 # libobs logs to stdout without OBS: the client's log lines are the ones that aren't key=value results
 grep -v '^[a-z_]*=' <<<"$out" >"$WORK/client.log" || true
 cat "$WORK/client.err" >>"$WORK/client.log"
@@ -101,9 +109,13 @@ check "the URL as Relay gave it at this start" "server=http://127.0.0.1:$PORT/ap
 check "first-run plan: one camera per extra feed, Wide" "plan=Camera 1=guest/q7m2x9k4tb,Camera 2=guest/c4n8w1p6zd wide=yes" "$out"
 check "Send stream: landscape to loopback SRT, vertical unset (null srtUrl)" "stream=ok landscape=srt://127.0.0.1:8890 vertical=unset" "$out"
 check "the vertical output's reason is Relay's srtUrlReason" 'reasons=landscape:-|vertical:This input is not marked as fed by CTD OBS (server).' "$out"
+check "overlays: the list, then 503 (what is drawn stays), then the list from the new port; one address refused" \
+	"list:2:41001:1,unavailable,list:2:41777:1" "$(grep '^overlays=' <<<"$out")"
+check "overlays: a refused token is 'not connected', then the list" "overlays=not-connected,list:2:41001:1" "$out"
 
 # the log and the saved settings: never a token
-if grep -q -e "$OLD_TOKEN" -e "$NEW_TOKEN" -e "$READ_PASS" -e "$PASSPHRASE" -e StubKeyL "$WORK/client.log"; then
+if grep -q -e "$OLD_TOKEN" -e "$NEW_TOKEN" -e "$READ_PASS" -e "$PASSPHRASE" -e StubKeyL -e "$OVERLAY_KEY_A" \
+	-e "$OVERLAY_KEY_B" "$WORK/client.log"; then
 	echo "FAIL a secret reached the log"; fail=1
 else
 	echo "ok   no token, read credentials or passphrase in the log"
@@ -131,6 +143,8 @@ stat() { [[ "$stats" =~ \"$1\":\ ([0-9]+) ]] && echo "${BASH_REMATCH[1]}" || ech
 [ "$(stat registered)" -ge 1 ] && [ "$(stat app_owned)" -eq 0 ] && echo "ok   registered as ctd-obs-server only" || { echo "FAIL registration: $(stat registered) ok, $(stat app_owned) refused"; fail=1; }
 [ "$(stat sse_opens)" -ge 1 ] && [ "$(stat events_sent)" -ge 1 ] && echo "ok   events over SSE" || { echo "FAIL no SSE stream"; fail=1; }
 [ "$(stat guest_feeds)" -ge 2 ] && echo "ok   the feed list asked again after guest.feeds.changed" || { echo "FAIL guest-feeds asked $(stat guest_feeds) time(s)"; fail=1; }
+[ "$(stat overlay_event_named)" -ge 1 ] && [ "$(stat overlay_event_sent)" -eq 1 ] && echo "ok   the event stream names video.overlays.changed" || { echo "FAIL video.overlays.changed not named in ?types="; fail=1; }
+[ "$(stat overlays_unavailable)" -eq 2 ] && [ "$(stat video_overlays)" -ge 4 ] && [ "$(stat video_overlays)" -le 8 ] && echo "ok   the overlay list asked again after the event and after each 503, $(stat video_overlays) times in all" || { echo "FAIL the overlay list was asked $(stat video_overlays) time(s), $(stat overlays_unavailable) of them answered 503"; fail=1; }
 
 # a second start: Relay restarted on another port (a free one each time); the token file is the re-issued one
 python3 "$HERE/relay_stub.py" "$PORT2" "$WORK/hls" "$HLS_TOKEN" "$WORK/stats2.json" &
@@ -138,11 +152,12 @@ STUB2=$!
 sleep 0.5
 out2="$(SV_E2E_DIR="$WORK/data" CTD_OBS_SUPERVISED=1 CTD_OBS_RELAY_URL="http://127.0.0.1:$PORT2/api/v1" \
 	CTD_OBS_RELAY_TOKEN_FILE="$WORK/data/relay.token" CTD_OBS_RELAY_PROFILE=show-b \
-	"$WORK/supervised-e2e" show-b "$NEW_TOKEN" 15 2>>"$WORK/client.err")" || true
+	"$WORK/supervised-e2e" show-b "$NEW_TOKEN" 15 unsupported 2>>"$WORK/client.err")" || true
 grep -v '^[a-z_]*=' <<<"$out2" >>"$WORK/client.log" || true
 out2="$(grep '^[a-z_]*=' <<<"$out2" || true)"
 check "second start: connected on the new port" "server=http://127.0.0.1:$PORT2/api/v1" "$out2"
 check "second start: connected" "link=connected" "$out2"
+check "second start: a Relay without the overlay list is 'unsupported', and the link stays connected" "overlays=unsupported" "$out2"
 check "second start: the outputs from the new Relay" "stream=ok landscape=srt://127.0.0.1:8890 vertical=unset" "$out2"
 kill -TERM "$STUB2"; wait "$STUB2" 2>/dev/null || true; STUB2=
 if grep -rqs -e ":$PORT/" -e "$NEW_TOKEN" "$WORK/data" --exclude=relay.token; then

@@ -72,6 +72,8 @@ target_sources(
     src/overlay-scenes.c
     src/overlays-core.c
     src/plugin-main.c
+    src/obs/overlay-source-core.c
+    src/obs/overlay-source.c
     src/obs/relay-feed-core.c
     src/obs/relay-feed-source.c
     src/relay-encoder.c

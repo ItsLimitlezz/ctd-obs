@@ -11,7 +11,8 @@ matches it; where they differ, that document wins.
 
 Code: `src/supervised-core.c` (the rules, pure C, tested in `test/supervised`), `src/multistream.c` (the managed
 CTD Relay link), `src/obs/supervised.c` (first run, Send stream), `src/obs/ws-relay.c` (vendor requests),
-`src/obs/relay-feed-source.c` (RTSP read path). End-to-end: `test/relay-feed/e2e/supervised-e2e.sh`.
+`src/obs/relay-feed-source.c` (RTSP read path), `src/obs/overlay-source-core.c` and `src/obs/overlay-source.c` (the
+Overlay source, section 9). End-to-end: `test/relay-feed/e2e/supervised-e2e.sh`.
 
 ## 1. The environment
 
@@ -88,6 +89,7 @@ gives a CTD OBS plugin, with `feeds:watch`. What the plugin uses them for:
 | `obs:write` | `POST /apps/{appId}/events` | recommended: OBS's events (scenes, outputs, feeds) to the hub, for CTD Live mobile and the dashboard |
 | `chat:read` | `GET /chat`, `chat.*` events | optional: the CTD Producer dock's chat |
 | `show:read` (+ `show:write`, `show:secrets`) | `GET /library`, `/profiles/{id}/show…`, `/blobs…` | optional: the LUT library mirror and Show Profiles sync |
+| `overlays:render` | `GET /video/overlays` | the Overlay source (section 9): where each overlay's page is. Without it the sources say so and the rest of the link works as before |
 
 Any valid token: `GET /` (whoami: scopes and `apiRevision`), `GET /events` (the SSE stream; `GET /events/poll`
 also exists). Not used in supervised mode: pairing, `POST /pairing/upgrade`, `PUT /apps/{appId}/obs-websocket`, the
@@ -346,6 +348,7 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
 | `SetRelayServer`, `StartRelayPairing`, `DisconnectRelay`, `SetRelayProfile` (and `CancelRelayPairing` once it exists) | `{"ok": false, "error": "managed by Relay Pro"}` in supervised mode |
 | `SendStreamToRelay` | section 6; `{"start": true}` is a person starting to send: their stop is forgotten and the outputs start (section 6a) |
 | `GetRelayFeedChoices` `{sourceName}` | the cameras a CTD Relay Feed source can show (docs/api.md "Relay feeds"); not only in supervised mode |
+| `GetOverlayChoices`, `GetOverlayState` `{sourceName}` | the Overlay source (section 9; docs/api.md "Overlay source"); registered only in supervised mode |
 | `GetSupervisedState` | `supervised`; in supervised mode also `collection`, `sendStream` (the last outcome, or "pending"/"done"), `sendStreamDone` (Relay has answered the outputs' `GET` since this start), `outputs` (`landscape` and `vertical`: `{set, reason, state, paused_by_user, sending}`, section 6a), `waitingForCamera` |
 
 ## 8. Tests
@@ -379,3 +382,104 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
   `srtUrlReason`; Relay answered no request with an error but the expected 401.
 - Not covered without OBS: building the collection in a live CTD OBS, the Send stream's OBS side, and OBS's own
   start, stop and signals for the outputs; those land in Relay Pro Max's end-to-end test on the real image.
+
+## 9. The Overlay source
+
+An overlay made in Relay Max is drawn by the engine's own source, kind `ctd_overlay_source`, shown as **Overlay**. It
+is registered only in supervised mode; Relay detects it with `GetInputKindList` and makes one with
+`CreateInput { inputKind, inputSettings: { overlay_id } }`. Before this kind an overlay was a browser source that Relay
+marked (`relay_overlay_id`) and repaired from outside; those keep working, and nothing converts them.
+
+**Settings** (all of them): `overlay_id` (`[A-Za-z0-9_-]{1,64}`), `canvas` (a canvas id of that overlay; empty or
+absent: the first landscape canvas, which is the first whose width and height are both known with the width at
+least the height, else the first there is; Relay uses the same rule) and `overlay_name` (a label the engine keeps
+current, so a list can name the overlay without asking). The address of the page is not a setting.
+
+**The page.** The source owns a private browser source (`obs_source_create_private`), named after it. It is in no
+input list, no scene collection and no obs-websocket answer. Its settings are the browser source's own defaults
+(transparent background, sRGB, the canvas's frame rate, the default CSS, no "shut down when not visible", no
+"refresh when active"), as Relay's browser sources had them, with two differences: `url`, `width` and `height` come
+from Relay's list, and its sound is routed through OBS (`reroute_audio`), because the server image has no sound
+device. The sound comes out of the Overlay source, which has a mixer strip, tracks, volume and mute like any input.
+The page is shown and active exactly while the Overlay source is (the browser source's own
+`obsSourceVisibleChanged` and `obsSourceActiveChanged` reach the page), and mouse and key events pass through.
+The source's size is the overlay canvas's; until Relay's list arrives it is 1920 × 1080. A source just made (or
+pointed at another overlay or canvas) has that size, its overlay's name and a state at once, in the same call: it can
+be asked about and fitted to the canvas right after `CreateInput`. The page itself is opened at its next frame.
+
+**The list.** `GET {CTD_OBS_RELAY_URL}/video/overlays` with the built-in token:
+
+```json
+{"overlays": [{"id": "scoreboard", "name": "Scoreboard", "problem": null,
+               "canvases": [{"id": "main", "width": 1920, "height": 1080, "url": "http://127.0.0.1:<port>/o/…?key=…"}]}]}
+```
+
+At most 500 overlays, no paging. `width` and `height` may be null: 1920 × 1080, except that a page already open
+for that overlay and canvas stays as large as it is (an overlay with a problem may come without its size, and
+nothing in a running show should jump). An address is used only if it is `http`, on a loopback host, without user
+info, with a path under `/o/`; any other is refused and the source says so.
+The list is asked for at the start, each time the event stream opens (Relay watches the overlays only while a stream
+is open, and says what changed meanwhile then), on the events `video.overlays.changed` (named in
+`GET /events?types=…` in supervised mode) and `system.reset`, and every 60 s. A burst of events is one ask, never
+sooner than 500 ms after the last; an event that arrives while the list is being read is not lost: the list is read
+once more. Outside supervised mode it is never asked for.
+
+| Relay answers | The sources |
+| --- | --- |
+| 200, the overlay listed | open its page; a new key, port or path points the same page object at the new address, a new size resizes it without loading it again; nothing changed: nothing is touched, so a running overlay never blinks |
+| 200, the overlay missing | it was deleted: draw nothing and say so (`removed`). It draws again by itself when it is back |
+| 503 (`overlays_unavailable`), no answer, another 5xx | the overlay server is off or restarting: keep drawing what is drawn, ask again after 1, 2, 4, 8, 15, then every 30 s (`waiting`) |
+| 404 | a Relay without the route: say so (`problem`), keep what is drawn, ask again every 60 s |
+| 403 | the token lacks `overlays:render`: say so (`problem`), keep what is drawn, ask again every 60 s |
+| 401 | the link reads Relay's token file again (section 3); the sources wait |
+
+None of these upsets the rest of the link. The outer source, its scene items, transforms and filters are never
+touched by any of this.
+
+**The key.** The address holds a key, and lives only in memory:
+
+- It is in no setting of the Overlay source, so not in a saved scene, `GetInputSettings`, `GetPropertiesSchema`,
+  `GetSourceFilterList`, a vendor answer, an event, a show profile or a support bundle.
+- The list's text is wiped after it is read; the plugin never logs an address.
+- The browser source logs a page's JavaScript errors with the page's address
+  (`[obs-browser: '…'] Error: … (http://127.0.0.1:…/o/…?key=…:12)`). In supervised mode the plugin therefore puts a
+  filter in front of OBS's log handler: every line has `key=<value>` and every key it has seen in Relay's lists
+  replaced with `[redacted]` before OBS writes it to the log file, standard output, `GetCurrentLog` or the Logs
+  panel. The rest of the address (loopback host, port, overlay id) stays in such a line.
+- CTD OBS Web's own masking (`server/web/js/core/redact.js`) replaces every `http://…` address in what a person
+  copies from the Logs panel, so nothing of an address leaves by that way either.
+- What remains: the browser's own profile on disk (Chromium's cache and history, in `plugin_config/obs-browser`
+  under the engine's config and cache folders) holds the addresses of the pages it loaded, key included, as it does
+  for any browser source and as it did for Relay's marked browser sources. obs-browser offers no way to keep one
+  source out of it. The folder is inside the container's data; anything that collects files from there (a support
+  bundle, a backup) should leave `plugin_config/obs-browser` out. A key in it stops working when Relay makes a new
+  one.
+
+**Properties**: the overlays by name (with a "(not found)" row for a chosen overlay that is gone), the overlay's
+canvases only when it has more than one, and a status line. Vendor requests `GetOverlayChoices` and
+`GetOverlayState`, and the event `OverlayStateChanged`: docs/api.md "Overlay source". If the engine has no browser
+source, the state is `problem` and says so.
+
+**Tests**
+
+- `test/overlay-source` (unit job; run with ASan and UBSan while written): ids, which addresses are refused, reading
+  the list and its limits, the canvas choice (a canvas without a size is not "the landscape one"), Relay's answers,
+  the events that read the list again, when to ask again, what a source does for every list and link state (never a
+  reload when the address didn't change, never a release while Relay can't say, no resize when a size goes
+  missing), the words, the log mask.
+- `test/relay-feed/e2e/supervised-e2e.sh`: the real `src/multistream.c` names `video.overlays.changed` in its event
+  stream only in supervised mode, asks for the list at the start, again on the event, again after two 503s with a
+  backoff, takes the new port, refuses an address on another host, logs no key, and takes a 404 without upsetting the
+  link.
+- `test/overlay-source/engine/run.sh <image> <ctd-live-source.so>` (by hand; not in CI, it needs the server image):
+  a real engine with a stand-in Relay and overlay server in one container. Create, draw (a screenshot shows the
+  overlay's colour and transparency; asked at once it knows its overlay and size), no reload over events and the
+  60 s ask, a new key, a new port, a new size, 503 and back, 404, 403, deleted and back, two sources with one
+  overlay, canvases, a problem that comes without a size, shown and hidden, sound in the
+  mixer, a restart (the saved scene holds only the id and the name), and a search of every obs-websocket message, the
+  engine's files and its log for a key or an address. `--no-browser` hides the browser source's module. The plugin
+  given must be built against that image's libobs and FFmpeg, as `server/Dockerfile` builds it.
+- Found with that test, not fixed here: a scene made over obs-websocket (`CreateScene`) at the moment the engine
+  builds its first scenes (section 5) stops the engine for good. libobs holds the `source_create` signal while OBS's
+  own handler waits for the main thread, and the main thread, creating a source, waits for that signal. `CreateInput`
+  does not wait for the main thread and is not affected.
