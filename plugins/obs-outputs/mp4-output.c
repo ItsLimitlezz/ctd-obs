@@ -18,6 +18,7 @@
 #include "mp4-mux.h"
 
 #include <inttypes.h>
+#include <errno.h> /* CTD */
 
 #include <obs-module.h>
 #include <util/platform.h>
@@ -119,6 +120,26 @@ static void mp4_clear_chapters(struct mp4_output *out)
 		deque_pop_front(&out->chapters, NULL, sizeof(struct chapter));
 	}
 	out->chapter_ctr = 0;
+}
+
+/* CTD: a recording that can't be written says why, and "disk full" in its stop code, instead of a bare
+ * OBS_OUTPUT_ERROR with no text (or, for a file that can't be opened, nothing at all). error is an errno. Returns the
+ * stop code. */
+static int mp4_output_file_error(struct mp4_output *out, const char *text_key, int error)
+{
+	struct dstr msg = {0};
+	const char *reason = (error == ETIMEDOUT) ? obs_module_text("MP4Output.DiskNotAnswering") : strerror(error);
+
+	dstr_printf(&msg, obs_module_text(text_key), out->path.array, reason);
+	obs_output_set_last_error(out->output, msg.array);
+	warn("%s", msg.array);
+	dstr_free(&msg);
+
+#ifdef EDQUOT
+	if (error == EDQUOT)
+		return OBS_OUTPUT_NO_SPACE;
+#endif
+	return (error == ENOSPC) ? OBS_OUTPUT_NO_SPACE : OBS_OUTPUT_ERROR;
 }
 
 static void mp4_output_destroy(void *data)
@@ -293,6 +314,7 @@ static bool mp4_output_start(void *data)
 	out->allow_overwrite = obs_data_get_bool(settings, "allow_overwrite");
 	out->cur_size = 0;
 	out->start_time = 0;
+	out->total_bytes = 0; /* CTD: counted per recording; a second recording used to start at the first one's total */
 
 	/* Get path */
 	const char *path = obs_data_get_string(settings, "path");
@@ -315,7 +337,7 @@ static bool mp4_output_start(void *data)
 	}
 
 	if (!buffered_file_serializer_init(&out->serializer, out->path.array, out->buffer_size, out->chunk_size)) {
-		warn("Unable to open file '%s'", out->path.array);
+		mp4_output_file_error(out, "MP4Output.OpenFailed", errno); /* CTD */
 		return false;
 	}
 
@@ -436,7 +458,7 @@ static bool change_file(struct mp4_output *out, struct encoder_packet *pkt)
 	info("Changing output file to '%s'", out->path.array);
 
 	if (!buffered_file_serializer_init(&out->serializer, out->path.array, out->buffer_size, out->chunk_size)) {
-		warn("Unable to open file '%s'", out->path.array);
+		mp4_output_file_error(out, "MP4Output.OpenFailed", errno); /* CTD */
 		return false;
 	}
 
@@ -481,16 +503,22 @@ static void mp4_output_actual_stop(struct mp4_output *out, int code)
 		bpm_destroy(out->output);
 	}
 
+	info("Waiting for file writer to finish...");
+
+	/* Flush/close output file and destroy muxer */
+	/* CTD: before the stop is signalled, not after it, and with its result: when the end of the file can't be
+	 * written (disk full, disk gone, a disk that doesn't answer) the recording ends with that error instead of
+	 * looking fine. An error that already ended the recording keeps its code and text. */
+	int close_error = buffered_file_serializer_close(&out->serializer);
+	if (close_error && !code)
+		code = mp4_output_file_error(out, "MP4Output.WriteFailed", close_error);
+
 	if (code) {
 		obs_output_signal_stop(out->output, code);
 	} else {
 		obs_output_end_data_capture(out->output);
 	}
 
-	info("Waiting for file writer to finish...");
-
-	/* Flush/close output file and destroy muxer */
-	buffered_file_serializer_free(&out->serializer);
 	obs_queue_task(OBS_TASK_DESTROY, mp4_mux_destroy_task, out->muxer, false);
 	out->muxer = NULL;
 
@@ -581,8 +609,10 @@ static void mp4_output_packet(void *data, struct encoder_packet *packet)
 
 	submit_packet(out, packet);
 
+	/* CTD: with the reason, and OBS_OUTPUT_NO_SPACE for a full disk */
 	if (serializer_get_pos(&out->serializer) == -1)
-		mp4_output_actual_stop(out, OBS_OUTPUT_ERROR);
+		mp4_output_actual_stop(out, mp4_output_file_error(out, "MP4Output.WriteFailed",
+								  buffered_file_serializer_get_error(&out->serializer)));
 
 unlock:
 	pthread_mutex_unlock(&out->mutex);
