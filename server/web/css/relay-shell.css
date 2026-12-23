@@ -94,6 +94,11 @@ html.relay-shell {
   }
 }
 
+/* ---- embedded (/obs/?embed=1, js/core/embed.js): the page around the frame has the header, so ours takes no room ---- */
+html.relay-embed {
+  --pro-topbar-h: 0px;
+}
+
 /* ---- the page under Relay's header: our grid and stripe are Relay's plain ground; our bar slims down ---- */
 html.relay-shell body {
   background-image: none;

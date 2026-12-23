@@ -13,6 +13,7 @@
 import { h, svg } from '../ui/dom.js';
 import { setRelayWords, words } from '../core/words.js';
 import { setRelayOverlays } from '../core/relay-overlays.js';
+import { embedded } from '../core/embed.js';
 import { t } from '../core/i18n.js';
 
 export const SHELL_PATH = '/api/pro/shell';
@@ -118,6 +119,7 @@ export function readShell(body) {
     brand: str(body.brand, 60) || 'Relay Max',
     user: { username, role: str(body.user.role, 20) || '' },
     nav,
+    files: items(body.files, 20), // Relay Max: the tabs of its Library (overlays, templates, media, …)
     account: items(body.account, 8),
     logout: logoutOf(body.logout),
     live: liveOf(body.live),
@@ -515,12 +517,14 @@ export function header(shell, { onLogout, onLive, watch = true } = {}) {
 }
 
 // Supervised mode: ask Relay for its shell; on an answer, wear Relay's header and look (html.relay-shell).
-// Returns true when Relay's header is up, false when the page keeps its own.
+// Returns true when Relay's header is up (or, embedded, is the page's around us), false when the page keeps its own.
 export async function mountRelayShell({ ui, store }) {
   const shell = await fetchShell();
   if (!shell) return false;
   setRelayWords(shell.words, shell.brand);
-  setRelayOverlays(shell.videoOverlays, shell.nav.find((it) => it.id === 'overlays'));
+  // where overlays are made: a tab of Relay Max's Library, or its own menu item (a Relay from before the Library)
+  const overlays = (it) => it.id === 'overlays';
+  setRelayOverlays(shell.videoOverlays, shell.files.find(overlays) || shell.nav.find(overlays));
   const pro = header(shell, {
     // whether Relay says the profile on screen is live: the stop-sending confirm warns while it is
     onLive: (live, name) => store && store.set('relayLive', live ? { name } : null),
@@ -537,6 +541,12 @@ export async function mountRelayShell({ ui, store }) {
     },
   });
   document.documentElement.classList.add('relay-shell');
+  if (embedded) {
+    // the page of Relay's around us has the header, the banners and the footer; ours is made (it keeps asking whether
+    // the show is live, for the confirms) but never shown. The licence line stays in the keyboard help.
+    document.documentElement.classList.add('relay-embed');
+    return true;
+  }
   const ours = document.getElementById('topbar');
   ours.before(pro.el);
   ours.after(pro.banners);

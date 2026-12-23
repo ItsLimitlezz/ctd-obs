@@ -20,13 +20,14 @@ export const SETTINGS_KEY = 'relay_overlay_id'; // on a browser source: the over
 export const HASH_KEY = 'add-overlay'; // "#add-overlay=<id>" on the Switcher page: add this overlay to a scene
 
 let conf = null; // { path, page } once Relay announced them
-// relay-shell.js: the shell's (already checked, same-origin) videoOverlays, and its "overlays" menu item if any
-export function setRelayOverlays(overlays, navItem) {
-  conf = overlays && overlays.path ? { path: overlays.path, page: navItem && navItem.href ? navItem.href : undefined } : null;
+// relay-shell.js: the shell's (already checked, same-origin) videoOverlays, and the item that leads to its Overlays page
+// if any
+export function setRelayOverlays(overlays, pageItem) {
+  conf = overlays && overlays.path ? { path: overlays.path, page: pageItem && pageItem.href ? pageItem.href : undefined } : null;
   names.clear();
 }
 export const overlaysOn = () => !!conf;
-// where overlays are made (Relay's menu item for them), or undefined
+// where overlays are made (Relay's page for them), or undefined
 export const overlaysPage = () => (conf && conf.page) || undefined;
 export const overlayId = (v) => (typeof v === 'string' && ID.test(v) ? v : undefined);
 

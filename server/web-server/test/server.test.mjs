@@ -134,6 +134,9 @@ describe('supervised server', () => {
     assert.equal(ok.status, 200);
     assert.match(await ok.text(), /CTD OBS Web/);
     assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+    // Relay Max's own pages show this page in a frame (/obs/?embed=1); no other site may
+    assert.match(ok.headers.get('content-security-policy'), /(^|; )frame-ancestors 'self'(;|$)/);
+    assert.equal(ok.headers.get('x-frame-options'), null);
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/'))).status, 401, 'header for another path');
     assert.equal((await get(`${w.base}/obs/js/app.js`, signed('GET', '/obs/js/app.js'))).status, 200);
   });
