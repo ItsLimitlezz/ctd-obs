@@ -122,6 +122,8 @@ All of it sits in the CTD Night look, and it stays easy to use on a laptop and a
   password (wrong password refused): create a scene with a colour source, switch scenes, start and stop a recording
   (file appears in `/recordings`), take a screenshot; then Playwright runs the web page against it: sign in, scenes,
   switching, program picture, record start/stop, mixer mute, stats.
+- `server/test/vertical_later.py` (same workflow): the vertical canvas switched on after its scenes were made while it
+  was off, and a scene collection saved without its places by a version from before December 2026.
 - `server/web/test/`: Playwright against a fake obs-websocket (Node), for the page on its own: sign-in challenge,
   wrong password, scenes and Studio Mode, mixer, CTD Relay pairing flow with the new vendor requests, phone layout.
 - The plugin's vendor requests for CTD Relay get unit tests where they're pure (status → JSON).
