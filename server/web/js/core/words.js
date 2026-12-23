@@ -11,7 +11,7 @@ export const VIDEO = 'video'; // supervised (Relay Max): the engine, in messages
 export const SWITCHER = 'Switcher'; // supervised: this page, Relay's tab for it (default)
 // Relay names both: GET /api/pro/shell → words: { switcher, video } (Relay Max), so a word changed on Relay's side
 // reaches this page too. Until it answers, or if a word isn't usable, the defaults above.
-const said = { video: VIDEO, switcher: SWITCHER };
+const said = { video: VIDEO, switcher: SWITCHER, brand: '' }; // brand: Relay's product name once its shell answered
 const usable = (v) => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 40 && !/[\u0000-\u001f\u007f<>]/.test(v);
 
 let supervised = false;
@@ -19,12 +19,16 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // what the engine is called mid-sentence, or at the start of one ({ start: true })
 export const engine = ({ start = false } = {}) => (supervised ? (start ? cap(said.video) : said.video) : APP);
-// what this page is called (the document title)
+// what this page is called
 export const page = () => (supervised ? said.switcher : APP_WEB);
+// the browser tab, as Relay titles its own pages: "<page> · <product>" ("Switcher · Relay Max")
+const tab = () => (supervised && said.brand ? `${said.switcher} · ${said.brand}` : page());
 
 // every sentence that names the engine or the page; standalone, each reads exactly as it did before
 export const words = {
-  title: () => page(),
+  title: () => tab(),
+  // the engine's word as a label of its own (Relay's Video chip): "Video"
+  videoCap: () => cap(said.video),
   heading: () => (supervised ? said.switcher : APP),
   // the sign-in screen: supervised mode has no password (Relay signs people in), so it only waits for the engine
   signinHeading: () => (supervised ? t('Waiting for {video}…', { video: said.video }) : t('Sign in to {app}', { app: APP })),
@@ -66,10 +70,11 @@ function applyPageWords() {
   if (banner) banner.textContent = words.connectionBanner();
 }
 
-// Relay's words (relay-shell.js passes the shell answer's `words`): each one used only if it is a short plain word
-export function setRelayWords(raw) {
-  if (!raw || typeof raw !== 'object') return;
-  for (const k of ['video', 'switcher']) if (usable(raw[k])) said[k] = raw[k].trim();
+// Relay's words (relay-shell.js passes the shell answer's `words` and `brand`): each one used only if it is a short
+// plain word
+export function setRelayWords(raw, brand) {
+  if (usable(brand)) said.brand = brand.trim();
+  if (raw && typeof raw === 'object') for (const k of ['video', 'switcher']) if (usable(raw[k])) said[k] = raw[k].trim();
   applyPageWords();
 }
 

@@ -124,6 +124,14 @@ const char *rf_state_text_key(enum rf_state state);
 const char *rf_state_name(enum rf_state state);
 
 /*
+ * The word for this source in the "ctd" vendor's GetFeeds list (docs/api.md), in the CTD Live source's own vocabulary so
+ * one list reads the same for both: DISCONNECTED (no scene shows it, so on purpose nothing plays), STOPPED (no feed
+ * chosen), CONNECTING, LIVE, RECONNECTING, or NO SIGNAL for every reason Relay gives for not playing (rf_state_name
+ * says which).
+ */
+const char *rf_list_state(enum rf_state state, bool showing);
+
+/*
  * The feedback loop: a profile's own Landscape (or Vertical) feed is what this OBS sends to that profile, so playing
  * it inside the canvas that feeds it puts the program inside itself, a second or two late, over and over.
  * sends_profile_id is the profile this OBS sends to (empty: none chosen). canvas is "landscape" or "vertical": the

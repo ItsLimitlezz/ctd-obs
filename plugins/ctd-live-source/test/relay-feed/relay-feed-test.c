@@ -123,6 +123,27 @@ static void test_titles(void)
 	}
 }
 
+static void test_list_state(void)
+{
+	/* GetFeeds: the CTD Live source's words, so one list reads the same for both kinds */
+	CHECK(strcmp(rf_list_state(RF_STATE_LIVE, true), "LIVE") == 0);
+	CHECK(strcmp(rf_list_state(RF_STATE_CONNECTING, true), "CONNECTING") == 0);
+	CHECK(strcmp(rf_list_state(RF_STATE_RECONNECTING, true), "RECONNECTING") == 0);
+	CHECK(strcmp(rf_list_state(RF_STATE_IDLE, true), "STOPPED") == 0);
+	/* hidden wins: nothing plays while no scene shows it, whatever it showed last */
+	for (int s = 0; s < RF_STATE_COUNT; s++)
+		CHECK(strcmp(rf_list_state((enum rf_state)s, false), "DISCONNECTED") == 0);
+	/* every reason for not playing is NO SIGNAL, never LIVE */
+	const enum rf_state down[] = {
+		RF_STATE_NOT_CONNECTED, RF_STATE_NEED_VIDEO,  RF_STATE_OFFLINE,      RF_STATE_CODEC,
+		RF_STATE_FULL,          RF_STATE_WATCH_OFF,   RF_STATE_UNKNOWN_FEED, RF_STATE_PROFILE_FORBIDDEN,
+		RF_STATE_TOKEN_REFUSED, RF_STATE_UNSUPPORTED, RF_STATE_UNREACHABLE};
+	for (size_t i = 0; i < sizeof(down) / sizeof(down[0]); i++)
+		CHECK(strcmp(rf_list_state(down[i], true), "NO SIGNAL") == 0);
+	/* a value outside the table is not a crash and not LIVE */
+	CHECK(strcmp(rf_list_state((enum rf_state)99, true), "NO SIGNAL") == 0);
+}
+
 static void test_feedback(void)
 {
 	struct rf_feed land, vert, guest;
@@ -226,6 +247,7 @@ int main(void)
 	test_classify();
 	test_wait();
 	test_titles();
+	test_list_state();
 	test_feedback();
 	test_rtsp();
 	test_fit();

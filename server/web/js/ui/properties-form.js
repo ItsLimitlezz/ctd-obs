@@ -165,7 +165,9 @@ export function h(tag, attrs = {}, ...children) {
  * A live properties form for one OBS object.
  *   obs     ctx.obs (anything with vendor(type, data))
  *   target  the selector sent with every request, e.g. { target: 'input', sourceName: 'Camera' }
- *   opts    { t, scroller (element whose scroll position to keep), onError(err), onChange(schema), pickFile(opts) }
+ *   opts    { t, scroller (element whose scroll position to keep), onError(err), onChange(schema), pickFile(opts),
+ *             adapt(schema) → { hide: [names], keep: [names] } | null: properties this form never shows, and settings
+ *             the Defaults button leaves as they are (a setting someone else owns, e.g. Relay's overlay address) }
  * Returns { el, load(), settle(), resetDefaults(), revert(), destroy(), schema, dirty, deferred }.
  */
 export function createPropertiesForm(obs, target, opts = {}) {
@@ -321,9 +323,21 @@ export function createPropertiesForm(obs, target, opts = {}) {
     }
   }
 
+  // opts.adapt: what this form leaves out and leaves alone, asked again for every schema
+  let hidden = new Set();
+  let kept = new Set();
+  function adapt(next) {
+    const rule = (opts.adapt && opts.adapt(next)) || {};
+    const was = [...hidden].join('\n');
+    hidden = new Set(rule.hide || []);
+    kept = new Set(rule.keep || []);
+    return was !== [...hidden].join('\n');
+  }
+
   function apply(r) {
     const next = normalizeSchema(r);
     if (!next || destroyed) return;
+    if (adapt(next)) structureKey = ''; // what is left out changed: draw again
     const key = JSON.stringify(next.properties);
     const eff = effective(next);
     const valuesSame = Object.keys({ ...eff, ...shown }).every((k) => sameValue(eff[k], shown[k]));
@@ -358,7 +372,7 @@ export function createPropertiesForm(obs, target, opts = {}) {
     }
 
     const frag = document.createDocumentFragment();
-    const visible = schema.properties.filter((p) => p.visible !== false && PROPERTY_TYPES.includes(p.type));
+    const visible = schema.properties.filter((p) => p.visible !== false && !hidden.has(p.name) && PROPERTY_TYPES.includes(p.type));
     if (!visible.length) frag.append(h('p', { class: 'pf-empty', text: tr('No properties available') }));
     else renderList(schema.properties, frag, false, 0);
     el.replaceChildren(frag);
@@ -393,7 +407,7 @@ export function createPropertiesForm(obs, target, opts = {}) {
 
   function renderList(props, parent, parentDisabled, depth) {
     for (const p of props) {
-      if (p.visible === false) continue;
+      if (p.visible === false || hidden.has(p.name)) continue;
       if (!PROPERTY_TYPES.includes(p.type)) continue; // "invalid" and unknown types are left out, never shown broken
       parent.append(renderProp(p, parentDisabled || p.enabled === false, depth));
     }
@@ -1041,7 +1055,8 @@ export function createPropertiesForm(obs, target, opts = {}) {
       await inflight;
       fieldErrors.clear();
       const live = {};
-      for (const [k, v] of Object.entries(schema.defaults)) {
+      const defaults = Object.fromEntries(Object.entries(schema.defaults).filter(([k]) => !kept.has(k)));
+      for (const [k, v] of Object.entries(defaults)) {
         if (isSecret(k)) {
           heldSecrets[k] = v;
           if (schema.masked.has(k)) live[k] = MASK; // with replace, a secret sent back masked is kept
@@ -1050,10 +1065,12 @@ export function createPropertiesForm(obs, target, opts = {}) {
       if (schema.deferUpdate) {
         // nothing is sent until OK: show the defaults and keep them waiting
         pending = live;
-        schema.settings = { ...schema.settings, ...schema.defaults };
+        schema.settings = { ...schema.settings, ...defaults };
         previewDeferred();
         return;
       }
+      // replace clears the object's own settings first: what the form was told to leave alone goes back as it is
+      for (const k of kept) if (Object.prototype.hasOwnProperty.call(schema.settings, k) && !isSecret(k)) live[k] = schema.settings[k];
       sent = true;
       apply(await api.set(target, live, { replace: true }));
     },

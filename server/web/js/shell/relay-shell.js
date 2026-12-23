@@ -11,12 +11,18 @@
 // the page keeps its own header.
 
 import { h, svg } from '../ui/dom.js';
-import { setRelayWords } from '../core/words.js';
+import { setRelayWords, words } from '../core/words.js';
+import { setRelayOverlays } from '../core/relay-overlays.js';
+import { t } from '../core/i18n.js';
 
 export const SHELL_PATH = '/api/pro/shell';
 const HOME = '/';
 const ICON = '/favicon.svg';
 const OUR_ID = 'obs';
+// Relay Pro's repository (Relay-Pro relay/shared/shell.ts: REPO_URL): its footer links a build to its commit
+export const REPO_URL = 'https://github.com/ItsLimitlezz/Relay-Pro';
+// the engine's own licences and source, as the standalone page's footer links them (index.html)
+const SOURCE_URL = 'https://github.com/ItsLimitlezz/ctd-obs';
 
 // "/live", "/studio/#/live": a path on this origin. Not "//host", "https:…", "javascript:…", no
 // backslash (browsers read "/\host" as "//host"), no control character.
@@ -83,8 +89,23 @@ function versionOf(raw) {
   return {
     version,
     commit: typeof raw.commit === 'string' && /^[0-9a-f]{7,40}$/i.test(raw.commit) ? raw.commit : null,
+    buildDate: typeof raw.buildDate === 'string' && raw.buildDate.length <= 40 && Number.isFinite(Date.parse(raw.buildDate)) ? raw.buildDate : null,
     apiRevision: typeof raw.apiRevision === 'string' && /^[\w.-]{1,20}$/.test(raw.apiRevision) ? raw.apiRevision : '',
   };
+}
+
+// "v0.2.120" and "build d6b0c9e (Dec 10, 21:00)" (or "dev build"), as Relay's footer says them
+export function versionLabel(v) {
+  const date = v.buildDate ? new Date(v.buildDate) : null;
+  const when = date && Number.isFinite(date.getTime())
+    ? date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+  return { version: `v${v.version}`, build: v.commit ? `build ${v.commit}${when ? ` (${when})` : ''}` : 'dev build' };
+}
+
+// Relay Max's overlays for the Switcher's Add source menu: { path } or undefined (core/relay-overlays.js)
+function overlaysOf(raw) {
+  const path = raw && typeof raw === 'object' ? safePath(raw.path) : undefined;
+  return path ? { path: path.replace(/\/+$/, '') } : undefined;
 }
 
 // The checked shell, or undefined when there's nothing to draw (no user, no usable menu item).
@@ -103,6 +124,7 @@ export function readShell(body) {
     version: versionOf(body.version),
     // Relay Max's two words (Switcher, video), checked in core/words.js before they are used
     words: body.words && typeof body.words === 'object' && !Array.isArray(body.words) ? body.words : null,
+    videoOverlays: overlaysOf(body.videoOverlays),
   };
 }
 
@@ -113,7 +135,17 @@ const STATUS = {
   stopping: { label: 'Stopping', tone: 'warn', pulse: true },
 };
 
-// The checked status ({ profiles, pairings }), or undefined.
+// Relay's Video chip (Relay-Pro relay/web/src/state/server-obs.ts videoChip()): one of five words and its tone.
+// null: no chip (video is off, or a Relay that doesn't say).
+const VIDEO_LABELS = ['Running', 'Starting', 'Restarting', 'Stopped', 'Problem'];
+const VIDEO_TONES = ['success', 'warn', 'neutral', 'danger'];
+function videoOf(raw) {
+  if (!raw || typeof raw !== 'object' || !VIDEO_LABELS.includes(raw.label)) return null;
+  return { label: raw.label, tone: VIDEO_TONES.includes(raw.tone) ? raw.tone : 'neutral', pulse: raw.pulse === true, quiet: raw.quiet === true,
+    href: safePath(raw.href) };
+}
+
+// The checked status ({ profiles, pairings, video }), or undefined.
 export function readStatus(body) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.profiles)) return undefined;
   const profiles = [];
@@ -139,7 +171,7 @@ export function readStatus(body) {
     const code = str(p.code, 20);
     if (id && code) pairings.push({ id, appName: str(p.appName, 60) || '', code, expiresAt: typeof p.expiresAt === 'string' ? p.expiresAt : '' });
   }
-  return { profiles, pairings };
+  return { profiles, pairings, video: videoOf(body.video) };
 }
 
 async function getJson(path, timeoutMs) {
@@ -190,6 +222,8 @@ export async function signOut(logout) {
     throw failed;
   }
 }
+
+export const TEST_MODE_TITLE = 'Test mode is on: streams are private where the platform allows it; platforms without a test mode are skipped.';
 
 const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
@@ -345,8 +379,19 @@ export function header(shell, { onLogout, onLive, watch = true } = {}) {
         'aria-label': liveText }, dot('live', true), String(liveOnes.length), h('span', { class: 'pro-live-summary-word' }, ' live')));
     }
     if (current && current.testMode) {
-      parts.push(h('a', { class: 'pro-live-pill is-test', href: live.home, 'aria-label': 'Test mode is on',
-        title: 'Test mode is on: streams are private where the platform allows it.' }, ico('flask', 14), 'TEST'));
+      parts.push(h('a', { class: 'pro-live-pill is-test', href: live.home, 'aria-label': 'Test mode is on', title: TEST_MODE_TITLE },
+        ico('flask', 14), h('span', {}, 'TEST', h('span', { class: 'pro-test-pill-long' }, ' MODE'))));
+    }
+    // Relay Max's Video chip: its dot, the word for the engine and one of five states, exactly as Relay's own pages
+    // show it. A link only when Relay gives one (for its admins: Health and logs).
+    const video = st.reachable && st.status ? st.status.video : null;
+    if (video) {
+      const name = words.videoCap();
+      const said = `${name}: ${video.label}`;
+      parts.push(h(video.href ? 'a' : 'span', { class: ['pro-live-pill', 'pro-video-chip', video.quiet && 'is-quiet',
+        video.tone === 'danger' && 'is-danger', video.tone === 'warn' && 'is-warn'], href: video.href, role: video.href ? undefined : 'status',
+      title: said, 'aria-label': said, 'data-pro-video': '' }, dot(video.tone, video.pulse),
+      h('span', { class: 'pro-video-chip-name' }, name), h('span', { class: 'pro-video-chip-state' }, video.label)));
     }
     const onAir = st.reachable && current && current.status === 'live';
     if (onLive) onLive(!!onAir, current ? current.name : '');
@@ -403,12 +448,17 @@ export function header(shell, { onLogout, onLive, watch = true } = {}) {
     navEl);
   draw();
 
-  let footer;
+  // the footer: Relay's version line ("Relay Max v0.2.120 · build d6b0c9e (Dec 10, 21:00) · API 1.23", the build linked
+  // to its commit) and, under it, the engine's licence line (the GPL asks for it wherever the engine is offered)
+  const footer = h('footer', { class: 'pro-app-footer', 'data-pro-footer': '' });
   if (version) {
-    footer = h('footer', { class: 'pro-app-footer', 'data-pro-footer': '' },
-      `${brand} v${version.version} · `, version.commit ? `build ${version.commit.slice(0, 7)}` : 'dev build',
-      version.apiRevision ? ` · API ${version.apiRevision}` : '');
+    const label = versionLabel(version);
+    footer.append(h('div', { class: 'pro-app-footer-version', 'data-pro-version': '' }, `${brand} ${label.version} · `,
+      version.commit ? h('a', { href: `${REPO_URL}/commit/${version.commit}`, target: '_blank', rel: 'noreferrer' }, label.build) : label.build,
+      version.apiRevision ? ` · API ${version.apiRevision}` : ''));
   }
+  footer.append(h('div', { class: 'pro-app-footer-licence', 'data-pro-licence': '' }, words.licence(), ' ',
+    h('a', { href: SOURCE_URL, target: '_blank', rel: 'noopener noreferrer' }, t('Licences and source'))));
 
   // ask Relay for the live side: now, every everyMs while visible, and when the tab shows again
   let stopped = false;
@@ -469,7 +519,8 @@ export function header(shell, { onLogout, onLive, watch = true } = {}) {
 export async function mountRelayShell({ ui, store }) {
   const shell = await fetchShell();
   if (!shell) return false;
-  setRelayWords(shell.words);
+  setRelayWords(shell.words, shell.brand);
+  setRelayOverlays(shell.videoOverlays, shell.nav.find((it) => it.id === 'overlays'));
   const pro = header(shell, {
     // whether Relay says the profile on screen is live: the stop-sending confirm warns while it is
     onLive: (live, name) => store && store.set('relayLive', live ? { name } : null),
@@ -489,6 +540,10 @@ export async function mountRelayShell({ ui, store }) {
   const ours = document.getElementById('topbar');
   ours.before(pro.el);
   ours.after(pro.banners);
-  if (pro.footer) document.body.append(pro.footer);
+  // after our own (hidden) footer, before the toasts and layers
+  document.querySelector('footer.foot').after(pro.footer);
+  // one app, one icon: Relay's own (/favicon.svg at the origin's root), not the engine's
+  const icon = document.querySelector('link[rel="icon"]');
+  if (icon) icon.setAttribute('href', ICON);
   return true;
 }

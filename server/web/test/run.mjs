@@ -672,11 +672,12 @@ async function supervisedTests(browser) {
   // one (markup, too long) is ignored and the default stays
   SHELL.words = { switcher: 'Studio', video: 'engine' };
   await page.reload();
-  check(await until(async () => (await page.title()) === 'Studio', 8000) &&
+  // the tab is titled as Relay titles its own pages: "<page> · <product>"
+  check(await until(async () => (await page.title()) === 'Studio · Relay Max', 8000) &&
     (await page.textContent('#app h1.sr-only')) === 'Studio', `Relay shell: Relay's words are used (title "${await page.title()}")`);
   SHELL.words = { switcher: '<b>x</b>', video: 'v'.repeat(80) };
   await page.reload();
-  check(await until(async () => (await page.title()) === 'Switcher', 8000), `Relay shell: unusable words are ignored (title "${await page.title()}")`);
+  check(await until(async () => (await page.title()) === 'Switcher · Relay Max', 8000), `Relay shell: unusable words are ignored (title "${await page.title()}")`);
   SHELL.words = { switcher: 'Switcher', video: 'video' };
   await page.reload();
   await until(() => page.isVisible('#pro-topbar'), 8000);

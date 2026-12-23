@@ -68,9 +68,11 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 {"ok": true, "message": "Kicked the publisher of \"mob944\": the camera should reconnect."}
 ```
 
-### Feeds (CTD Live sources)
+### Feeds (CTD Live and CTD Relay Feed sources)
 
-**`GetFeeds`** — every CTD source, each as `GetFeed`'s `feed`. **`GetFeed`** `{sourceName}`:
+**`GetFeeds`** — every CTD Live, CTD Live Audio and CTD Relay Feed source, each as `GetFeed`'s `feed`. Tell them apart
+by `kind`: `video`, `audio`, or `relay` (see "Relay feeds" below, a shorter object). **`GetFeed`** `{sourceName}`,
+for a CTD Live source:
 
 ```json
 {"feed": {
@@ -94,7 +96,52 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 `state` is `CONNECTING`, `LIVE`, `STALLED`, `RECONNECTING`, `NO SIGNAL`, `DISCONNECTED` (not in an active scene, on
 purpose) or `STOPPED`.
 
-**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once.
+**`ReconnectFeed`** `{sourceName}` — drops the connection and dials again at once. For a relay feed: asks CTD Relay
+again at once instead of after its wait (nothing to do while it is `DISCONNECTED`: showing it starts it).
+
+#### Relay feeds (`kind: "relay"`)
+
+A CTD Relay Feed source (`ctd_relay_feed_source`) plays one feed of a CTD Relay profile. It is in the same list, with
+the fields a list needs and none it can't honestly fill:
+
+```json
+{"feed": {
+  "sourceName": "Stage camera (Relay)", "kind": "relay", "state": "LIVE",
+  "relayState": "live", "text": "Live.",
+  "profile": "default", "feed": "guest/k3v9x0a2bq", "feedLabel": "Stage camera",
+  "width": 1920, "height": 1080, "fps": 29.97, "nominalFps": 30, "transport": "rtsp"}}
+```
+
+- `state` uses the words above, so one list reads the same for both kinds: `CONNECTING`, `LIVE`, `RECONNECTING`,
+  `STOPPED` (no feed chosen yet), `DISCONNECTED` (no scene shows it, so on purpose nothing plays and no player is held
+  open on Relay) and `NO SIGNAL` for every reason Relay gives for not playing. Never `STALLED`.
+- `relayState` says which reason: `idle`, `not-connected`, `connecting`, `live`, `reconnecting`, `need-video`,
+  `offline`, `codec`, `viewer-cap`, `watch-off`, `unknown-feed`, `profile-forbidden`, `token-refused`, `unsupported`,
+  `unreachable`, or `hidden`. `text` is the same explanation the source's Properties show (empty while hidden).
+- `feed` is `landscape`, `vertical` or `guest/<slot>` (empty: none chosen); `feedLabel` the feed's name when it was
+  chosen; `profile` the CTD Relay profile's id.
+- `width`, `height` (the feed's own size, before "Scale to the canvas"), `fps` (measured), `nominalFps` (what the
+  stream says, 0 when it doesn't) and `transport` (`rtsp` or `hls`) are known only while it is `LIVE`: otherwise 0 and
+  empty, never the last known or a guess.
+- No `serverId`, `host`, `port`, `path`, audio repair, delay or timecode fields: an app that reads them gets
+  obs-websocket's "missing" values. `SetAudioRepair`, `ResetAudio`, `SetDelays`, `SetTimecodeInput`, `StartSyncCheck`
+  and `ApplySyncCheck` answer `{"ok": false, "error": "not for a CTD Relay Feed source"}`; `GetFeedTiming` and the
+  sync group requests work as before. An app should not offer those for `kind: "relay"`.
+- No `FeedStateChanged` event for relay feeds yet: ask `GetFeeds` (CTD OBS Web does, every 2 s).
+
+**`GetRelayFeedChoices`** `{sourceName}` — the cameras a CTD Relay Feed source can show, for a one-click chooser: the
+extra feeds of the source's profile (this OBS's own profile when the source names none), the ones sending now first.
+
+```json
+{"ok": true, "connected": true, "known": true, "profile": "default", "feed": "",
+ "choices": [{"feed": "guest/k3v9x0a2bq", "name": "Stage camera", "online": true},
+             {"feed": "guest/p0s8d7f6g5", "name": "Guest laptop", "online": false}]}
+```
+
+`known: false` means the list hasn't arrived yet (or this CTD Relay has no extra feeds). To choose one, use
+obs-websocket's own `SetInputSettings` with `{"profile": "<profile>", "feed": "<feed>", "feed_label": "<name>"}`
+(`overlay: true`). In supervised mode the plugin then shows the source and removes the "Waiting for a camera" text
+(docs/supervised.md, section 5). Any other source: `{"ok": false, "error": "no such CTD Relay Feed source"}`.
 
 **`AddFeedToScene`** `{serverId?, path, sceneName?, sourceName?}` — a CTD Live Source for `path`, added to `sceneName`
 (the current program scene by default) and fitted to the canvas.
@@ -342,6 +389,11 @@ callbacks set visibility, enabled state and list items, as in OBS's window), the
   "Defaults" button restores.
 - `deferUpdate` true: send changes on OK/Apply, not on every keystroke (OBS does the same).
 - `roots`: the folders a path picker may open (see `ListDirectory`).
+- **By kind, the exceptions**: `{"target": "input", "kind": "v4l2_input"}` answers
+  `{"ok": false, "error": "this kind's properties need a source: create it, then ask with sourceName"}`, and so do the
+  screen captures: `xshm_input`, `xshm_input_v2`, `pipewire-desktop-capture-source`, `pipewire-window-capture-source`
+  and `pipewire-screen-capture-source`. These OBS sources read their own instance when they build their properties, so
+  asking the kind alone crashed OBS (until this check). Create the input, then ask with `sourceName`.
 - **Secrets**: password text properties, and settings called `key`, `stream_key`, `password`, `passwd`, `passphrase`,
   `bearer_token`, `token` or `secret`, read as `"••••••••"` (8 × U+2022), or `""` when they are empty. They are listed
   in `maskedKeys` as `[{"name": "key"}]` (obs-websocket carries only objects inside arrays). Send the mask back unchanged
