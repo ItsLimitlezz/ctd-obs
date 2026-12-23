@@ -252,9 +252,10 @@ export const panel = {
       } }));
     const renderHint = () => {
       const live = (store.get('stream') || {}).active || (store.get('record') || {}).active;
-      hint.hidden = !(live && !store.get('studio') && !dismissed());
+      // Relay Max: the engine always sends to Relay, watched or not, so this would never go away
+      hint.hidden = !!store.get('supervised') || !(live && !store.get('studio') && !dismissed());
     };
-    for (const k of ['stream', 'record', 'studio']) store.on(k, renderHint);
+    for (const k of ['stream', 'record', 'studio', 'supervised']) store.on(k, renderHint);
     el.append(hint, scenes.el, toolbar);
 
     function render() {

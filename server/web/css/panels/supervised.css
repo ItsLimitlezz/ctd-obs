@@ -1,0 +1,112 @@
+/* Relay Max (html.supervised, js/app.js): more picture, less furniture. The page is one part of a page of Relay's, so its
+   window is low: a slim row over the picture instead of one over and one under it, lower docks, the meters first.
+   Nothing here applies to the standalone page. Phones keep their own layout. */
+@media (min-width: 721px) {
+  html.supervised {
+    --dock-h: clamp(236px, 30vh, 300px); /* a height someone dragged wins (js/shell/layout.js) */
+    --monitor-row: 32px;
+  }
+  html.supervised .center {
+    padding: var(--space-2) var(--space-3) var(--space-1);
+  }
+
+  /* one row: PROGRAM · scene · what is selected · Snap, Edit live, Edit transform (js/ui/preview-editor.js) */
+  html.supervised .monitors .monitor {
+    gap: var(--space-1);
+  }
+  html.supervised .monitors .monitor figcaption {
+    height: var(--monitor-row);
+    max-width: calc((100cqh - var(--monitor-row) - var(--space-1)) * 16 / 9);
+  }
+  html.supervised .monitors .monitor > .screen {
+    width: min(100%, calc((100cqh - var(--monitor-row) - var(--space-1)) * 16 / 9));
+  }
+  html.supervised .monitor-pill {
+    flex: none;
+  }
+  html.supervised .monitors .monitor-scene {
+    flex: 0 1 auto;
+  }
+  html.supervised figcaption > .pe-toolbar {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: min-content;
+    flex-wrap: nowrap;
+    padding: 0;
+  }
+  html.supervised figcaption > .pe-toolbar > * {
+    flex: none;
+  }
+  html.supervised figcaption > .pe-toolbar .pe-status {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+  }
+  html.supervised figcaption > .pe-toolbar .pe-status.pe-readonly {
+    clip-path: inset(50%); /* still read out; for the eye it is Edit live's tooltip */
+  }
+  html.supervised figcaption > .pe-toolbar :is(.toggle, .btn) {
+    min-height: var(--monitor-row);
+    font-size: var(--text-xs);
+  }
+  html.supervised figcaption > .pe-toolbar .toggle {
+    gap: var(--space-2);
+  }
+
+  /* mixer: a strip is two rows less high (name, level and Mute in one) once it is wide enough */
+  html.supervised #dock-mixer .dock-body {
+    container: mixer / inline-size;
+  }
+  html.supervised .mx-more {
+    margin-left: auto;
+  }
+}
+@media (min-width: 721px) and (pointer: coarse) {
+  html.supervised {
+    --monitor-row: var(--touch);
+  }
+}
+@media (min-width: 721px) and (pointer: fine) {
+  html.supervised .mx {
+    --mx-target: var(--control-h-sm);
+  }
+  html.supervised .mx-gear {
+    margin: 0;
+  }
+}
+@container mixer (min-width: 330px) {
+  html.supervised .mx[data-layout='horizontal'] .mx-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html.supervised .mx[data-layout='horizontal'] .mx-controls {
+    grid-area: 1 / 2;
+  }
+  html.supervised .mx[data-layout='horizontal'] .mx-body {
+    grid-area: 2 / 1 / auto / span 2;
+  }
+}
+
+/* a narrow monitor (Studio Mode with Relay's own dock open): the scene's name keeps its room; Edit transform is also
+   in the menu at the left (Transform) */
+@container (max-width: 520px) {
+  html.supervised .monitors figcaption > .pe-toolbar > .pe-edit {
+    display: none;
+  }
+}
+
+/* the label's own width: in Relay's font "Transition" is wider than the room it had, and ran under the list */
+html.supervised .w7-transitions .w7-field {
+  gap: 6px;
+}
+html.supervised .w7-transitions .w7-field .w7-lbl {
+  flex: none;
+  min-width: 10ch;
+}
+html.supervised .w7-transitions .w7-field :is(select, input) {
+  padding-inline: 6px;
+}

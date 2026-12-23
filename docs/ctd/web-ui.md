@@ -258,7 +258,7 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
     still adds through Relay and still creates nothing itself. The kind is that same **Overlay ▸** entry: it is never
     listed a second time, never under Browser or More. Only when the engine has the kind and Relay announces no
     `videoOverlays` does **Overlay** stand at the top of Add source by itself (its Properties list the overlays).
-  - A row of that kind reads "Overlay · <the overlay's name>" (vendor `GetOverlayState`; an engine that can't say:
+  - A row of that kind reads "Overlay", and "Overlay · <the overlay's name>" when the source's own name doesn't have it (vendor `GetOverlayState`; an engine that can't say:
     `overlay_name` from the settings). A pill says what a person has to see to, with the engine's sentence as its
     tooltip: **Deleted**, **Problem**, **No overlay chosen**. Waiting for Relay or opening the page shows no pill.
     The row follows the event `OverlayStateChanged` and `InputSettingsChanged`.
@@ -274,6 +274,21 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   confirms included. A link that leaves the page leaves in the window around the frame. The page around it shows the
   footer's licence line, which is also in the page's keyboard help. Only supervised mode: Relay Max's server for the
   page sends `frame-ancestors 'self'`, while the standalone server forbids frames and the page ignores the parameter.
+- **Room for the picture** (`css/panels/supervised.css`, supervised only): the page is one part of a page of Relay's, so
+  its window is low. At 1440×900 the Program picture is at least 760×428 (`test/suites/x-roomy.mjs` measures it).
+  - One row over the picture: the pill, the scene, and Snap, Edit live and Edit transform. Why a scene on Program is
+    read-only is Edit live's tooltip (and still read out). On a narrow monitor Edit transform is only in the menu at the
+    left. Phones keep the controls under the picture.
+  - The docks are 236 to 300 px high, by the window's height; a height someone dragged stays.
+  - The mixer's buttons (layout, Hide all, Show all, Advanced Audio Properties) are in the "…" menu in its title row, and
+    a strip has its name, level and Mute in one row when the dock is wide enough.
+  - The Scenes dock's "a click goes straight to Program" note is never shown (the engine always sends), and Quick
+    Transitions appear with Studio Mode.
+  - The Program pill says PROGRAM, not SENDING: neutral until Relay says the show is live, then magenta, as is the
+    picture's frame. It warns with RECONNECTING, or NOT SENDING when Relay gets no picture.
+  - A CTD Relay Feed source is a "Camera", and the lists leave out the "(Relay)" the engine puts after its name, unless
+    two sources would then read the same (`sourceLabels` in `js/core/words.js`). Tooltips, renaming and every request
+    have the real name.
 - **Untrusted input:** both answers are treated as untrusted.
   - A link is used only if its href starts with exactly one `/` and has no backslash or control characters.
   - Labels are set as text.

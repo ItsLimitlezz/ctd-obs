@@ -3,7 +3,8 @@
 // One requestAnimationFrame loop draws every meter; nothing is read from the layout while it runs.
 // Styles: css/panels/audio.css (linked from index.html; tokens only). Also exports the helpers advanced-audio.js shares.
 
-import { words } from '../core/words.js';
+import { words, isSupervised, sourceLabels } from '../core/words.js';
+import { RELAY_FEED_KIND } from './relay-feed-choice.js';
 
 export const DB_MIN = -100; // obs-websocket's floor: shown as -inf
 export const DB_MAX = 26;
@@ -286,11 +287,12 @@ function createStrip(mixer, name, vol, muted) {
     s.dirty = true;
     mixer.wake();
   };
+  s.setLabel = (label) => (s.title.textContent = label);
   s.rename = (next) => {
     s.name = next;
     s.el.dataset.input = next;
-    s.title.textContent = next;
     s.title.title = next;
+    s.setLabel(next);
     s.fader.input.setAttribute('aria-label', `${next} ${tr('volume')}`);
     s.paintReadout();
     s.setMuted(s.muted);
@@ -519,6 +521,27 @@ function mount(el, ctx) {
     hiddenBtn, hideAllBtn, unhideBtn, advBtn);
   const root = h('div', { id: 'mixer', class: 'mixer mx', 'data-layout': mixer.layout }, bar, list, empty, status);
   el.replaceChildren(root);
+  // Relay Max: the bar's buttons are in a "…" menu in the dock's title row, so the meters come first
+  const head = el.closest('.dock')?.querySelector('.dock-head');
+  const menuBtn = ctx.ui.iconButton({ icon: 'more', label: tr('Mixer options'), class: 'btn-sm mx-more',
+    attrs: { 'aria-haspopup': 'menu', 'data-act': 'mixer-menu' },
+    onclick: () => {
+      const r = menuBtn.getBoundingClientRect();
+      ctx.ui.openMenu([
+        ...layoutBtns.map((b) => ({ label: b.textContent, checked: mixer.layout === b.dataset.layout, onselect: () => b.click() })),
+        '-',
+        ...[hiddenBtn, hideAllBtn, unhideBtn].filter((b) => !b.hidden).map((b) => ({ label: b.textContent, onselect: () => b.click() })),
+        { label: tr('Advanced Audio Properties'), icon: 'mixer', onselect: openAdvanced },
+      ], { x: r.left, y: r.bottom + 4, back: menuBtn, label: tr('Mixer options') });
+    } });
+  const inMenu = () => !!head && isSupervised();
+  const placeBar = () => {
+    bar.hidden = inMenu();
+    if (inMenu()) head.append(menuBtn);
+    else menuBtn.remove();
+  };
+  placeBar();
+  mixer.offs.push(ctx.store?.on?.('supervised', placeBar));
 
   mixer.say = (message, bad = false) => {
     status.textContent = message;
@@ -607,6 +630,11 @@ function mount(el, ctx) {
     for (const s of mixer.strips.values()) s.layout();
     mixer.wake();
   }
+  // the names people read (core/words.js, sourceLabels); everything sent to OBS has the real ones
+  function applyLabels() {
+    const labels = sourceLabels([...mixer.strips.values()]);
+    for (const s of mixer.strips.values()) s.setLabel(labels.get(s.name));
+  }
   function applyHidden() {
     let hiddenCount = 0;
     for (const s of mixer.strips.values()) {
@@ -623,7 +651,7 @@ function mount(el, ctx) {
     empty.hidden = visible > 0;
     if (!visible) {
       empty.textContent = hiddenCount
-        ? tr('Every audio source is hidden. Use Hidden or Show all above.')
+        ? (inMenu() ? tr('Every audio source is hidden. Use Show all in the … menu above.') : tr('Every audio source is hidden. Use Hidden or Show all above.'))
         : tr('No audio sources yet. Add a CTD live feed, a media source or a browser source in Sources, and it appears here.');
     }
     mixer.wake();
@@ -697,13 +725,13 @@ function mount(el, ctx) {
       mixer.say(`${tr('Audio')}: ${err.message}`, true);
       return;
     }
-    const found = await Promise.all(inputs.map(async ({ inputName }) => {
+    const found = await Promise.all(inputs.map(async ({ inputName, inputKind }) => {
       try {
         const [vol, mute] = await Promise.all([
           obs.call('GetInputVolume', { inputName }),
           obs.call('GetInputMute', { inputName }),
         ]);
-        return { name: inputName, db: vol.inputVolumeDb, muted: mute.inputMuted };
+        return { name: inputName, relayFeed: inputKind === RELAY_FEED_KIND, db: vol.inputVolumeDb, muted: mute.inputMuted };
       } catch (err) {
         if (!isNoAudio(err)) mixer.say(`${inputName}: ${err.message}`, true);
         return null; // this input has no audio
@@ -717,10 +745,12 @@ function mount(el, ctx) {
         s.setVolume(row.db);
         s.setMuted(row.muted);
       } else s = createStrip(mixer, row.name, row.db, row.muted);
+      s.relayFeed = row.relayFeed;
       next.set(row.name, s);
     }
     for (const [name, s] of mixer.strips) if (!next.has(name)) resizeObs.unobserve(s.canvas);
     mixer.strips = next;
+    applyLabels();
     list.replaceChildren(...[...next.values()].map((s) => s.el));
     const prunedLocks = [...mixer.locked].filter((n) => next.has(n));
     if (prunedLocks.length !== mixer.locked.size && next.size) {
@@ -751,6 +781,7 @@ function mount(el, ctx) {
       // same strip, new name: rebuild the map in the list's order
       const byEl = new Map([...mixer.strips.values()].map((x) => [x.el, x]));
       mixer.strips = new Map([...list.children].map((li) => byEl.get(li)).filter(Boolean).map((x) => [x.name, x]));
+      applyLabels();
       if (mixer.locked.delete(d.oldInputName)) {
         mixer.locked.add(d.inputName);
         prefs.set('locked', [...mixer.locked]);
@@ -783,6 +814,8 @@ function mount(el, ctx) {
 
   mixer.destroy = () => {
     offs.forEach((off) => off());
+    mixer.offs.forEach((off) => off?.());
+    menuBtn.remove();
     document.removeEventListener('visibilitychange', onVisible);
     window.removeEventListener('ctd-audio-prefs', onDecay);
     cancelAnimationFrame(mixer.raf);

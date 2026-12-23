@@ -90,7 +90,7 @@ export default async function ({ browser, check, until, sleep }) {
       check(await until(() => page.isVisible(src(NAME)), 5000) && (fake.state.inputs.find((i) => i.inputName === NAME) || {}).inputKind === KIND,
         `${tag}: the source Relay made is the engine's Overlay kind, and it is in the list`);
       check(!w.asked('CreateInput').length && !w.asked('SetInputSettings').length, `${tag}: the page creates nothing and writes no settings itself`);
-      check(await kindIs(page, NAME, 'Overlay · Scoreboard'), `${tag}: its row shows the kind and the overlay's name (${await kindOf(page, NAME)})`);
+      check(await kindIs(page, NAME, 'Overlay'), `${tag}: its row shows the kind; the source's own name already has the overlay's (${await kindOf(page, NAME)})`);
       check((await pill(page, NAME)) === null && w.asked('GetOverlayState').length > 0, `${tag}: no pill while it is showing; the engine was asked how it is doing`);
       check(JSON.stringify(fake.state.inputSettings[NAME]) === '{"overlay_id":"scoreboard","overlay_name":"Scoreboard"}', `${tag}: its settings hold the id and the name, no address`);
 
@@ -98,7 +98,7 @@ export default async function ({ browser, check, until, sleep }) {
       ov.setList(LIST.filter((o) => o.id !== 'scoreboard'));
       check(await until(async () => ((await pill(page, NAME)) || {}).state === 'removed', 5000), `${tag}: deleted in Overlays: the row says so`);
       let p = await pill(page, NAME);
-      check(p && p.text === 'Deleted' && /deleted/.test(p.title) && (await kindOf(page, NAME)) === 'Overlay · Scoreboard', `${tag}: … "Deleted", with the engine's words behind it, and still by name (${JSON.stringify(p)})`);
+      check(p && p.text === 'Deleted' && /deleted/.test(p.title) && (await kindOf(page, NAME)) === 'Overlay', `${tag}: … "Deleted", with the engine's words behind it, and still by name (${JSON.stringify(p)})`);
       ov.setList([{ ...LIST[0], name: 'Scoreboard (final)' }, LIST[1]]);
       check(await until(async () => (await pill(page, NAME)) === null, 5000) && await kindIs(page, NAME, 'Overlay · Scoreboard (final)'),
         `${tag}: back and renamed: no pill, the new name (${await kindOf(page, NAME)})`);

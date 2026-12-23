@@ -46,12 +46,13 @@ export const panel = {
 
     const quickRow = h('div', { class: 'w7-buttons', 'data-role': 'quick' });
     const quickHint = h('p', { class: 'w7-dim' });
+    const quickHead = h('h3', { class: 'w7-sub' }, 'Quick Transitions');
     const tbarSlot = h('div', { class: 'w7-tbar-wrap' });
 
     el.replaceChildren(h('div', { class: 'w7 w7-transitions' },
       h('div', { class: 'w7-field-row' }, h('label', { class: 'w7-field grow' }, h('span', { class: 'w7-lbl' }, 'Transition'), select)),
       durRow, tools, formSlot,
-      h('h3', { class: 'w7-sub' }, 'Quick Transitions'), quickRow, quickHint,
+      quickHead, quickRow, quickHint,
       tbarSlot));
 
     // ---------------------------------------------------------------- loading
@@ -172,6 +173,8 @@ export const panel = {
     // ---------------------------------------------------------------- quick transitions
     // OBS keeps Quick Transitions in its own config, which obs-websocket can't reach; these live in this browser.
     function renderQuick() {
+      // Relay Max: nothing here until Studio Mode is on, instead of a note about it
+      for (const e of [quickHead, quickRow, quickHint]) e.hidden = !s.studio && !!ctx.store?.get('supervised');
       if (!s.studio) {
         quickRow.replaceChildren();
         quickHint.textContent = 'Quick Transitions run from Preview to Program. Turn on Studio Mode to use them.';

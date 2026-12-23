@@ -38,7 +38,8 @@ export function mountTopbar({ obs, store, auth, help }) {
   const renderOnair = () => {
     const s = store.get('stream') || {};
     const r = store.get('record') || {};
-    document.body.classList.toggle('on-air', !!s.active);
+    // Relay Max: on air is Relay's word; the engine sends to it all the time
+    document.body.classList.toggle('on-air', store.get('supervised') ? !!store.get('relayLive') : !!s.active);
     // connection lost: what we last knew may be stale, so say "unknown" instead of counting on
     if (store.get('connection') !== 'connected' && store.get('signedIn')) {
       onair.replaceChildren(...[
@@ -61,6 +62,7 @@ export function mountTopbar({ obs, store, auth, help }) {
   };
   store.on('stream', renderStream);
   store.on('supervised', renderStream, { now: false });
+  store.on('relayLive', renderOnair, { now: false });
   store.on('record', (r) => {
     record.set(r.active ? t('Stop recording') : t('Start recording'), r.active);
     renderOnair();

@@ -31,11 +31,23 @@ export const panel = {
     const wrap = h('section', { class: 'monitors', 'aria-label': t('Monitors') }, preview, middle, program);
     el.append(wrap);
 
+    // Relay Max: the engine sends to Relay all the time, so that isn't "on air". The pill says PROGRAM, calm until
+    // Relay says the show is live, and only speaks up when Relay isn't getting the picture.
+    const supervisedPill = () => {
+      const s = store.get('stream');
+      if (s && s.active && s.reconnecting) return ui.statusPill('warn', t('RECONNECTING'));
+      if (s && s.active === false) return ui.statusPill('warn', t('NOT SENDING'));
+      return ui.statusPill(store.get('relayLive') ? 'live' : 'program', t('PROGRAM'));
+    };
     const renderProgramPill = () => {
+      if (store.get('supervised')) {
+        programPill.replaceChildren(supervisedPill());
+        return;
+      }
       const live = (store.get('stream') || {}).active;
       programPill.replaceChildren(live ? ui.statusPill('live', streamWords(store, t).chip) : ui.statusPill('program', t('PROGRAM')));
     };
-    store.on('stream', renderProgramPill);
+    for (const k of ['stream', 'supervised', 'relayLive']) store.on(k, renderProgramPill);
     store.on('program', (name) => (programName.textContent = name || ''));
     store.on('preview', (name) => (previewName.textContent = name || ''));
     store.on('studio', (on) => {
