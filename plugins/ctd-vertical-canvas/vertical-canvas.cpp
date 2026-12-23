@@ -27,6 +27,7 @@
 #include "audio-wrapper-source.h"
 #include "config-dialog.hpp"
 #include "display-helpers.hpp"
+#include "dock-pages.hpp"
 #include "media-io/video-frame.h"
 #include "multi-canvas-source.h"
 #include "name-dialog.hpp"
@@ -82,7 +83,13 @@ void clear_canvas_docks()
 	while (!canvas_docks.empty()) {
 		auto it = canvas_docks.front();
 		canvas_docks.pop_front();
-		obs_frontend_remove_dock(it->parentWidget()->objectName().toUtf8().constData());
+		/* CTD: OBS deletes the dock, and with it the canvas and its pages. A canvas OBS gave no dock (a second one:
+		 * the dock id was taken) is still a hidden child of the main window, and is deleted here. */
+		if (const auto dock = qobject_cast<QDockWidget *>(it->parentWidget())) {
+			obs_frontend_remove_dock(dock->objectName().toUtf8().constData());
+		} else {
+			delete it;
+		}
 	}
 }
 
@@ -1705,7 +1712,7 @@ void CanvasDock::CreateScenesRow()
 CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	: QFrame(parent),
 	  action(nullptr),
-	  mainLayout(new QVBoxLayout(this)),
+	  mainLayout(new QVBoxLayout),
 	  preview(new OBSQTDisplay(this)),
 	  eventFilter(BuildEventFilter())
 {
@@ -1849,11 +1856,29 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 
 	setObjectName(QStringLiteral("contextContainer"));
 	setContentsMargins(0, 0, 0, 0);
-	setLayout(mainLayout);
+	/* CTD: one dock. The preview and its buttons are the upper half (mainLayout, as before), the Scenes / Sources /
+	 * Transitions pages the lower one, and the user drags the bar between them (dock-pages.hpp). The preview takes
+	 * what the pages leave, so a taller dock means a bigger picture. */
+	ctdPreviewPane = new CanvasDockPreviewPane(this);
+	ctdPreviewPane->setLayout(mainLayout);
+	ctdPages = new CanvasDockPages(this);
+	const auto splitter = new CanvasDockSplitter(this);
+	splitter->onResized = [this] {
+		CtdPlaceSplit();
+	};
+	ctdSplitter = splitter;
+	ctdSplitter->addWidget(ctdPreviewPane);
+	ctdSplitter->addWidget(ctdPages);
+	ctdSplitter->setStretchFactor(0, 1);
+	ctdSplitter->setStretchFactor(1, 0);
+	const auto dockLayout = new QVBoxLayout;
+	dockLayout->setContentsMargins(0, 0, 0, 0);
+	dockLayout->setSpacing(0);
+	dockLayout->addWidget(ctdSplitter);
+	setLayout(dockLayout);
 
+	// `title` names the hotkeys and the Backtrack output; the dock's own title is DockTitle (obs_module_post_load)
 	const QString title = QString::fromUtf8(obs_module_text("Vertical"));
-	// Display title for the docks only; `title` still names the Backtrack output
-	const QString dockTitle = QString::fromUtf8(obs_module_text("DockTitle"));
 
 	const QString replayName = title + " " + QString::fromUtf8(obs_module_text("Backtrack"));
 	auto hotkeyData = obs_data_get_obj(settings, "backtrack_hotkeys");
@@ -1865,22 +1890,30 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	if (obs_data_get_bool(settings, "scenes_row")) {
 		CreateScenesRow();
 	}
-	scenesDock = new CanvasScenesDock(this, parent);
+	/* CTD: pages of this dock. Until December 2026 they were the docks VerticalCanvasDockScenes,
+	 * VerticalCanvasDockSources and VerticalCanvasDockTransitions; those ids are not registered any more. Scenes is
+	 * the first page, so picking a scene is still one click. */
+	scenesDock = new CanvasScenesDock(this, ctdPages);
 	scenesDock->SetGridMode(obs_data_get_bool(settings, "grid_mode"));
-
-	const auto scenesName = "VerticalCanvasDockScenes";
-	const auto scenesTitle = dockTitle + " " + QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.Scenes"));
-	obs_frontend_add_dock_by_id(scenesName, scenesTitle.toUtf8().constData(), scenesDock);
-	sourcesDock = new CanvasSourcesDock(this, parent);
-	const auto sourcesName = "VerticalCanvasDockSources";
-	const auto sourcesTitle = dockTitle + " " + QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.Sources"));
-	obs_frontend_add_dock_by_id(sourcesName, sourcesTitle.toUtf8().constData(), sourcesDock);
-	transitionsDock = new CanvasTransitionsDock(this, parent);
-	const auto transitionsName = "VerticalCanvasDockTransitions";
-	const auto transitionsTitle = dockTitle + " " + QString::fromUtf8(obs_frontend_get_locale_string("Basic.SceneTransitions"));
-	obs_frontend_add_dock_by_id(transitionsName, transitionsTitle.toUtf8().constData(), transitionsDock);
+	sourcesDock = new CanvasSourcesDock(this, ctdPages);
+	transitionsDock = new CanvasTransitionsDock(this, ctdPages);
+	/* the tabs carry OBS's own words for its Scenes, Sources and Scene Transitions docks, in the user's language */
+	ctdPages->add(QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.Scenes")), scenesDock);
+	ctdPages->add(QString::fromUtf8(obs_frontend_get_locale_string("Basic.Main.Sources")), sourcesDock);
+	ctdPages->add(QString::fromUtf8(obs_frontend_get_locale_string("Basic.SceneTransitions")), transitionsDock, true);
+	if (obs_data_has_user_value(settings, "dock_pages_height")) {
+		ctdPages->setPreferredHeight((int)obs_data_get_int(settings, "dock_pages_height"));
+	}
+	/* only a drag of the bar counts: a resize of the dock or a hidden preview is not the user's choice of height */
+	connect(ctdSplitter, &QSplitter::splitterMoved, this, [this] {
+		if (ctdPages && !ctdPreviewPane->compact()) {
+			ctdPages->setPreferredHeight(ctdPages->height());
+			CtdPlaceSplit(); /* the bar stops where the picture would lose its room */
+		}
+	});
 	preview->setObjectName(QStringLiteral("preview"));
-	preview->setMinimumSize(QSize(24, 24));
+	/* CTD: tall enough that the 9:16 picture stays a picture when the pages are dragged all the way up */
+	preview->setMinimumSize(QSize(24, 120));
 	QSizePolicy sizePolicy1(QSizePolicy::Expanding, QSizePolicy::Expanding);
 	sizePolicy1.setHorizontalStretch(0);
 	sizePolicy1.setVerticalStretch(0);
@@ -2169,7 +2202,8 @@ CanvasDock::CanvasDock(obs_data_t *settings, QWidget *parent)
 	connect(configButton, SIGNAL(clicked()), this, SLOT(ConfigButtonClicked()));
 	buttonRow->addWidget(configButton);
 
-	setStyleSheet(QString::fromUtf8("QPushButton{padding-left: 4px; padding-right: 4px;}"));
+	/* CTD: on the upper half only: the pages' buttons look as they did in their own docks */
+	ctdPreviewPane->setStyleSheet(QString::fromUtf8("QPushButton{padding-left: 4px; padding-right: 4px;}"));
 
 	mainLayout->addLayout(buttonRow);
 	CtdApplyEnabledUi(); /* CTD: the output buttons and the preview follow the on/off switch */
@@ -2353,9 +2387,15 @@ CanvasDock::~CanvasDock()
 	}
 	obs_source_release(transitionAudioWrapper);
 	transitionAudioWrapper = nullptr;
+	/* CTD: the pages are this dock's own children now. Left to Qt they would be destroyed last, after this dock's
+	 * members (the transitions, the scene, the mutex the source list locks) are gone; they go here instead, while
+	 * everything they point at is still alive. The pointers are cleared first: nothing below reaches a page. */
+	const auto pages = ctdPages;
+	ctdPages = nullptr;
 	sourcesDock = nullptr;
 	scenesDock = nullptr;
 	transitionsDock = nullptr;
+	delete pages;
 	DisconnectSceneRenames();
 	auto sh = obs_get_signal_handler();
 	signal_handler_disconnect(sh, "source_rename", source_rename, this);
@@ -7773,6 +7813,43 @@ void CanvasDock::CtdApplyPreview()
 	if (ctdOffLabel) {
 		ctdOffLabel->setVisible(!on);
 	}
+	CtdApplySplit();
+}
+
+/* CTD: with no picture to show (the preview hidden, or the vertical canvas off) the upper half is only as tall as what
+ * is left in it, and the pages get the rest of the dock. When the picture is back, so is the height the user gave the
+ * pages. UI thread. */
+void CanvasDock::CtdApplySplit()
+{
+	if (!ctdPreviewPane || !ctdSplitter || !ctdPages) {
+		return;
+	}
+	const bool picture = CtdEnabled() && !preview_disabled;
+	if (picture != ctdPreviewPane->compact()) {
+		return;
+	}
+	ctdPreviewPane->setCompact(!picture);
+	CtdPlaceSplit();
+}
+
+/* CTD: puts the bar between the preview and the pages where it belongs for the dock's height: the pages get the height
+ * the user gave them, and in a dock too short for that they give way before the picture does (down to their smallest
+ * height; after that the picture shrinks to its own). Nothing to place while there is no picture: the upper half is
+ * then as tall as its buttons. UI thread. */
+void CanvasDock::CtdPlaceSplit()
+{
+	if (!ctdPreviewPane || !ctdSplitter || !ctdPages || ctdPreviewPane->compact()) {
+		return;
+	}
+	const int total = ctdSplitter->height() - ctdSplitter->handleWidth();
+	if (total <= 0) { /* not laid out yet: this runs again when it is */
+		return;
+	}
+	const int room = total - ctdPreviewPane->minimumSizeHint().height() - CanvasDockPreviewPane::kPictureRoom;
+	const int pages = qMin(ctdPages->preferredHeight(), qMax(static_cast<int>(CanvasDockPages::kMinHeight), room));
+	if (ctdPages->height() != pages) {
+		ctdSplitter->setSizes({total - pages, pages});
+	}
 }
 
 /* CTD: the "On" box, the output buttons (disabled while off) and the preview follow the switch. UI thread. */
@@ -8068,6 +8145,9 @@ obs_data_t *CanvasDock::SaveSettings()
 	}
 	if (scenesDock) {
 		obs_data_set_bool(save_data, "grid_mode", scenesDock->IsGridMode());
+	}
+	if (ctdPages) { /* CTD: where the user left the bar between the preview and the pages */
+		obs_data_set_int(save_data, "dock_pages_height", ctdPages->preferredHeight());
 	}
 
 	obs_data_set_int(save_data, "width", canvas_width);
@@ -8774,83 +8854,17 @@ void CanvasDock::FinishLoading()
 	if (action && !action->isChecked()) {
 		action->trigger();
 	}
-	auto canvasDock = (QDockWidget *)this->parentWidget();
+	/* CTD: the first run puts the one dock on the right. Its Scenes, Sources and Transitions are pages inside it,
+	 * so there is nothing else to place (they were three more docks, put under OBS's own). */
+	const auto canvasDock = qobject_cast<QDockWidget *>(parentWidget());
 	if (!canvasDock) {
 		return;
 	}
-	auto main = ((QMainWindow *)canvasDock->parentWidget());
-	if (main) {
+	if (const auto main = qobject_cast<QMainWindow *>(canvasDock->parentWidget())) {
 		main->addDockWidget(Qt::RightDockWidgetArea, canvasDock);
 	}
 	canvasDock->setFloating(false);
 	canvasDock->show();
-
-	if (scenesDockAction && !scenesDockAction->isChecked()) {
-		scenesDockAction->trigger();
-	}
-	auto dock = (QDockWidget *)(scenesDock->parentWidget());
-	if (!dock || !main) {
-		return;
-	}
-	auto sd = main->findChild<QDockWidget *>(QStringLiteral("scenesDock"));
-	if (sd) {
-		auto area = main->dockWidgetArea(sd);
-
-		if (area == Qt::NoDockWidgetArea) {
-			main->addDockWidget(Qt::RightDockWidgetArea, dock);
-			main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-		} else {
-			main->addDockWidget(area, dock);
-			main->splitDockWidget(sd, dock, Qt::Vertical);
-		}
-	} else {
-		main->addDockWidget(Qt::RightDockWidgetArea, dock);
-		main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-	}
-	dock->setFloating(false);
-	dock->show();
-
-	dock = (QDockWidget *)(sourcesDock->parentWidget());
-	if (sourcesDockAction && !sourcesDockAction->isChecked()) {
-		sourcesDockAction->trigger();
-	}
-	sd = main->findChild<QDockWidget *>(QStringLiteral("sourcesDock"));
-	if (sd) {
-		auto area = main->dockWidgetArea(sd);
-		if (area == Qt::NoDockWidgetArea) {
-			main->addDockWidget(Qt::RightDockWidgetArea, dock);
-			main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-		} else {
-			main->addDockWidget(area, dock);
-			main->splitDockWidget(sd, dock, Qt::Vertical);
-		}
-	} else {
-		main->addDockWidget(Qt::RightDockWidgetArea, dock);
-		main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-	}
-	dock->setFloating(false);
-	dock->show();
-
-	dock = (QDockWidget *)(transitionsDock->parentWidget());
-	if (transitionsDockAction && !transitionsDockAction->isChecked()) {
-		transitionsDockAction->trigger();
-	}
-	sd = main->findChild<QDockWidget *>(QStringLiteral("transitionsDock"));
-	if (sd) {
-		auto area = main->dockWidgetArea(sd);
-		if (area == Qt::NoDockWidgetArea) {
-			main->addDockWidget(Qt::RightDockWidgetArea, dock);
-			main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-		} else {
-			main->addDockWidget(area, dock);
-			main->splitDockWidget(sd, dock, Qt::Vertical);
-		}
-	} else {
-		main->addDockWidget(Qt::RightDockWidgetArea, dock);
-		main->splitDockWidget(canvasDock, dock, Qt::Horizontal);
-	}
-	dock->setFloating(false);
-	dock->show();
 	save_canvas();
 }
 

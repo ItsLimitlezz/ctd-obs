@@ -60,10 +60,10 @@
 #include "../overlay-scenes.h"
 #include "../relay-encoder.h"
 #include "../show/show.h"
+#include "ctd-ui/page-tabs.hpp"
 #include "chat-emotes.hpp"
 #include "icons.hpp"
 #include "overlay-sources.hpp"
-#include "page-tabs.hpp"
 #include "relay-pages.h"
 #include "show-section.hpp"
 

@@ -1,18 +1,23 @@
 /*
- * The page tabs of a CTD dock (the CTD Relay dock's Stream / Show profile / Overlays / Feeds / Chat): short words in a
- * row, the page in view underlined in cyan. They go on a second row when the dock is too narrow for one, so a dock
- * with five pages still fits a side dock area. A tab can carry a small dot: something on that page wants a look.
+ * The page tabs of a CTD dock (the CTD Relay dock's Stream / Show profile / Overlays / Feeds / Chat, the CTD Vertical
+ * dock's Scenes / Sources / Transitions): short words in a row, the page in view underlined in cyan. They go on a
+ * second row when the dock is too narrow for one, so a dock with five pages still fits a side dock area. A tab can carry
+ * a small dot: something on that page wants a look.
  *
- * Painted here in the brand's colours (brand.hpp), like the stripe and the Producer dock's chips, so it needs no
- * rule in the theme.
+ * Painted here in the brand's colours (palette.hpp), like the CTD plugin's stripe and the Producer dock's chips, so it
+ * needs no rule in the theme. The colours are the Night theme's, made for a dark dock: a dock that follows OBS's theme
+ * (the vertical canvas) puts a ctd::PageTabsBand behind them.
+ *
+ * Header only, shared by the CTD plugin and the vertical canvas: link OBS::ctd-ui, include "ctd-ui/page-tabs.hpp".
  */
 
 #pragma once
 
-#include "brand.hpp"
+#include "palette.hpp"
 
 #include <QAbstractButton>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QVector>
@@ -36,8 +41,9 @@ public:
 
 	void setAttention(bool on)
 	{
-		if (attention_ == on)
+		if (attention_ == on) {
 			return;
+		}
 		attention_ = on;
 		update();
 	}
@@ -59,8 +65,9 @@ protected:
 		p.setPen(on ? ink() : underMouse() ? cyan() : inkMuted());
 		const QRect area = rect().adjusted(0, 0, 0, -kUnderline);
 		p.drawText(area, Qt::AlignCenter, text());
-		if (on)
+		if (on) {
 			p.fillRect(QRect(0, height() - kUnderline, width(), kUnderline), cyan());
+		}
 		if (attention_) {
 			p.setPen(Qt::NoPen);
 			p.setBrush(magenta());
@@ -84,7 +91,8 @@ class PageTabs : public QWidget {
 public:
 	explicit PageTabs(QWidget *parent) : QWidget(parent)
 	{
-		setObjectName("ctdBody"); /* transparent in the theme and in brand.hpp: the dock shows through */
+		/* transparent in the theme and in the CTD plugin's brand.hpp: the dock shows through */
+		setObjectName("ctdBody");
 		setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
 	}
 
@@ -105,45 +113,55 @@ public:
 
 	void select(int index)
 	{
-		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden())
+		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden()) {
 			return;
-		for (int i = 0; i < tabs_.size(); i++)
+		}
+		for (int i = 0; i < tabs_.size(); i++) {
 			tabs_[i]->setChecked(i == index);
-		if (index == current_)
+		}
+		if (index == current_) {
 			return;
+		}
 		current_ = index;
-		if (onSelected)
+		if (onSelected) {
 			onSelected(index);
+		}
 	}
 
 	/* A page that isn't there (Show profile on stock OBS). When it was the one in view, the first one is. */
 	void setTabVisible(int index, bool visible)
 	{
-		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden() == !visible)
+		if (index < 0 || index >= tabs_.size() || tabs_[index]->isHidden() == !visible) {
 			return;
+		}
 		tabs_[index]->setVisible(visible);
 		place(width());
-		if (!visible && index == current_)
-			for (int i = 0; i < tabs_.size(); i++)
+		if (!visible && index == current_) {
+			for (int i = 0; i < tabs_.size(); i++) {
 				if (!tabs_[i]->isHidden()) {
 					select(i);
 					break;
 				}
+			}
+		}
 	}
 
 	void setAttention(int index, bool on)
 	{
-		if (index >= 0 && index < tabs_.size())
+		if (index >= 0 && index < tabs_.size()) {
 			tabs_[index]->setAttention(on);
+		}
 	}
 
 	QSize sizeHint() const override { return QSize(rowWidth(), rowsHeight(1)); }
 	QSize minimumSizeHint() const override
 	{
 		int widest = 0;
-		for (const PageTab *tab : tabs_)
-			if (!tab->isHidden())
+		for (const PageTab *tab : tabs_) {
+			if (!tab->isHidden()) {
 				widest = qMax(widest, tab->sizeHint().width());
+			}
+		}
 		return QSize(widest, rowsHeight(1));
 	}
 
@@ -158,8 +176,9 @@ protected:
 	{
 		/* a hairline under each row, which the page in view's underline sits on */
 		QPainter p(this);
-		for (int row = 1; row <= rows_; row++)
+		for (int row = 1; row <= rows_; row++) {
 			p.fillRect(QRect(0, rowsHeight(row) - 1, width(), 1), line());
+		}
 	}
 
 private:
@@ -168,9 +187,11 @@ private:
 	int rowWidth() const
 	{
 		int width = 0;
-		for (const PageTab *tab : tabs_)
-			if (!tab->isHidden())
+		for (const PageTab *tab : tabs_) {
+			if (!tab->isHidden()) {
 				width += tab->sizeHint().width() + kGap;
+			}
+		}
 		return width > 0 ? width - kGap : 0;
 	}
 
@@ -179,8 +200,9 @@ private:
 	{
 		int x = 0, row = 1;
 		for (PageTab *tab : tabs_) {
-			if (tab->isHidden())
+			if (tab->isHidden()) {
 				continue;
+			}
 			const QSize size = tab->sizeHint();
 			if (x > 0 && x + size.width() > width) {
 				x = 0;
@@ -191,8 +213,9 @@ private:
 		}
 		rows_ = row;
 		const int height = rowsHeight(row);
-		if (minimumHeight() != height || maximumHeight() != height)
+		if (minimumHeight() != height || maximumHeight() != height) {
 			setFixedHeight(height);
+		}
 		update();
 	}
 
@@ -201,6 +224,37 @@ private:
 	QVector<PageTab *> tabs_;
 	int current_ = -1;
 	int rows_ = 1;
+};
+
+/* The tabs on the brand's own dark background, edge to edge, for a dock that takes its colours from OBS's theme: on
+ * a light theme the tabs' light words would not show. In the CTD Relay dock the whole dock is that colour already. */
+class PageTabsBand : public QWidget {
+public:
+	explicit PageTabsBand(QWidget *parent) : QWidget(parent)
+	{
+		setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+		auto *layout = new QHBoxLayout(this);
+		layout->setContentsMargins(kPadX, kPadTop, kPadX, 0);
+		layout->setSpacing(0);
+		tabs_ = new PageTabs(this);
+		layout->addWidget(tabs_);
+	}
+
+	PageTabs *tabs() const { return tabs_; }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.fillRect(rect(), voidColor());
+		/* the tabs' hairline, carried on to both edges */
+		p.fillRect(QRect(0, height() - 1, width(), 1), line());
+	}
+
+private:
+	static constexpr int kPadX = 6;
+	static constexpr int kPadTop = 2;
+	PageTabs *tabs_;
 };
 
 } // namespace ctd

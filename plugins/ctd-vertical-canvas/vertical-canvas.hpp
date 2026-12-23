@@ -102,6 +102,10 @@ public:
 	bool ctd_started = false;
 };
 
+class CanvasDockPages;
+class CanvasDockPreviewPane;
+class QSplitter;
+
 class CanvasDock : public QFrame {
 	Q_OBJECT
 	friend class CanvasScenesDock;
@@ -196,12 +200,15 @@ private:
 	QIcon virtualCamInactiveIcon = QIcon(":/aitum/media/virtual_cam_off.svg");
 	QComboBox *scenesCombo = nullptr;
 	QCheckBox *linkedButton = nullptr;
+	/* CTD: one dock. The preview and its buttons are the upper half (ctdPreviewPane, laid out by mainLayout); the
+	 * three below are its pages (ctdPages, dock-pages.hpp), no longer docks of their own, with a bar between the
+	 * halves that the user drags (ctdSplitter). They are children of this dock: ~CanvasDock deletes ctdPages first. */
+	CanvasDockPreviewPane *ctdPreviewPane = nullptr;
+	CanvasDockPages *ctdPages = nullptr;
+	QSplitter *ctdSplitter = nullptr;
 	CanvasScenesDock *scenesDock = nullptr;
-	QAction *scenesDockAction = nullptr;
 	CanvasSourcesDock *sourcesDock = nullptr;
-	QAction *sourcesDockAction = nullptr;
 	CanvasTransitionsDock *transitionsDock = nullptr;
-	QAction *transitionsDockAction = nullptr;
 	OBSBasicSettings *configDialog = nullptr;
 
 	obs_hotkey_pair_id stream_hotkey = OBS_INVALID_HOTKEY_PAIR_ID;
@@ -350,6 +357,8 @@ private:
 	// CTD: the on/off switch (see ctd_enabled)
 	bool CtdRefuseStart(const std::string &what) const;
 	void CtdApplyPreview();
+	void CtdApplySplit();
+	void CtdPlaceSplit();
 	void CtdApplyEnabledUi();
 	void CtdStopOutputsAndWait();
 	void CtdEnabledClicked(bool on);

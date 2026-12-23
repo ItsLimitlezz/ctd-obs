@@ -5,13 +5,16 @@
  *
  * ctd::applyTheme() styles one widget and everything inside it (a dock, the servers window); nothing else in OBS is
  * touched. When the active OBS theme already styles #ctdRoot (CTD OBS's CTD Night theme does, with the same rules as
- * styleSheet() below in theme variables), the widget takes its colours from the theme instead, so it follows it. The fonts ship in data/fonts (SIL Open Font License) and load once; without them the system's mono and sans
- * stand in.
+ * styleSheet() below in theme variables), the widget takes its colours from the theme instead, so it follows it.
+ *
+ * The colours and the fonts themselves are in shared/ctd-ui/palette.hpp, which the vertical canvas uses too.
  */
 
 #pragma once
 
 #include <obs-module.h>
+
+#include "ctd-ui/palette.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -35,112 +38,6 @@
 #include <cmath>
 
 namespace ctd {
-
-/* Night theme tokens */
-inline QColor voidColor()
-{
-	return QColor(0x04, 0x07, 0x0c);
-}
-inline QColor surface()
-{
-	return QColor(0x08, 0x11, 0x1a);
-}
-inline QColor surfaceRaised()
-{
-	return QColor(0x0b, 0x18, 0x21);
-}
-inline QColor line()
-{
-	return QColor(0x1a, 0x21, 0x27);
-}
-inline QColor lineStrong()
-{
-	return QColor(0x22, 0x2b, 0x34);
-}
-inline QColor ink()
-{
-	return QColor(0xf2, 0xfb, 0xff);
-}
-inline QColor inkBody()
-{
-	return QColor(0xb9, 0xc6, 0xce);
-}
-inline QColor inkMuted()
-{
-	return QColor(0x8b, 0xa3, 0xaf);
-}
-inline QColor cyan()
-{
-	return QColor(0x39, 0xe7, 0xff);
-}
-inline QColor cyanDeep()
-{
-	return QColor(0x0d, 0x2b, 0x33);
-}
-inline QColor magenta()
-{
-	return QColor(0xff, 0x00, 0xb8);
-}
-inline QColor onAccent()
-{
-	return QColor(0x04, 0x07, 0x0c);
-}
-/* tally red: only ever beside a word that says what it means (DOWN, PGM, NOT ON SERVER) */
-inline QColor tallyRed()
-{
-	return QColor(0xff, 0x00, 0x00);
-}
-
-enum class Face { Mono, Heading, Display };
-
-inline QString family(Face face)
-{
-	static bool loaded = false;
-	/* the system's own faces, if the bundled ones can't be loaded */
-#ifdef __APPLE__
-	static QString mono = "Menlo", heading = "Helvetica Neue", display = "Helvetica Neue";
-#else
-	static QString mono = "Consolas", heading = "Segoe UI", display = "Segoe UI";
-#endif
-	if (!loaded) {
-		loaded = true;
-		const char *files[] = {"fonts/SpaceMono-Regular.ttf",    "fonts/SpaceMono-Bold.ttf",
-				       "fonts/SpaceGrotesk-Medium.ttf",  "fonts/SpaceGrotesk-Bold.ttf",
-				       "fonts/ChakraPetch-SemiBold.ttf", "fonts/ChakraPetch-Bold.ttf"};
-		for (const char *file : files) {
-			char *path = obs_module_file(file);
-			if (!path)
-				continue;
-			const int id = QFontDatabase::addApplicationFont(QString::fromUtf8(path));
-			bfree(path);
-			const QStringList families = id >= 0 ? QFontDatabase::applicationFontFamilies(id)
-							     : QStringList();
-			if (families.isEmpty())
-				continue;
-			if (families.first().contains("Mono"))
-				mono = families.first();
-			else if (families.first().contains("Grotesk"))
-				heading = families.first();
-			else if (families.first().contains("Chakra"))
-				display = families.first();
-		}
-	}
-	return face == Face::Mono ? mono : face == Face::Heading ? heading : display;
-}
-
-/* A brand font at a pixel size. upper: set in capitals; spacing: extra pixels between letters. */
-inline QFont font(Face face, int px, int weight = QFont::Normal, bool upper = false, qreal spacing = 0)
-{
-	QFont f(family(face));
-	f.setPixelSize(px);
-	f.setWeight(static_cast<QFont::Weight>(weight));
-	if (upper)
-		f.setCapitalization(QFont::AllUppercase);
-	if (spacing > 0)
-		f.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
-	f.setStyleHint(face == Face::Mono ? QFont::Monospace : QFont::SansSerif);
-	return f;
-}
 
 /* The stylesheet: colours, borders and shapes only (fonts are set in code, so capitals and letter spacing hold) */
 inline QString styleSheet()
