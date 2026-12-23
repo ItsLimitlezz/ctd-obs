@@ -5952,8 +5952,11 @@ bool CanvasDock::StartVideo()
 
 	bool started_video = false;
 	/* CTD: while the vertical canvas is off it gets no video mix (libobs would render it every frame); the canvas and
-	 * its scenes are still there to edit */
-	if (!obs_canvas_has_video(canvas) && CtdEnabled()) {
+	 * its scenes are still there to edit, so it does get its size: libobs keeps what is placed in a scene relative to it,
+	 * and without one everything placed while the canvas is off is lost */
+	if (!obs_canvas_has_video(canvas) && !CtdEnabled()) {
+		obs_canvas_disable_video(canvas, canvas_width, canvas_height);
+	} else if (!obs_canvas_has_video(canvas)) {
 		obs_video_info ovi;
 		obs_get_video_info(&ovi);
 		ovi.base_width = canvas_width;
@@ -7773,16 +7776,14 @@ void CanvasDock::DestroyVideo()
 	}
 
 	/* CTD: while the vertical canvas is off, its video mix goes too, so libobs stops rendering the canvas every frame
-	 * (above, only the encoders let go of it; the mix itself stayed). libobs has no call that only drops a mix: a reset
-	 * with an empty video info drops it and makes none (libobs then logs "Invalid video parameters specified"). The
-	 * empty video info also keeps obs_reset_video (a profile or video settings change) from making it again. */
+	 * (above, only the encoders let go of it; the mix itself stayed). The canvas keeps its size (StartVideo), and
+	 * obs_reset_video (a profile or video settings change) doesn't make the mix again. */
 	if (!CtdEnabled()) {
 		blog(LOG_INFO, "[CTD] vertical: the vertical canvas is off: removing its video");
 		/* CTD: NDI's vertical sender would keep the video (libobs refuses while an output uses it), and the canvas
 		 * would go on being rendered while it is off: it stops first, and waits for the canvas to be on again */
 		ctd_ndi_release_video(canvas);
-		obs_video_info none = {};
-		obs_canvas_reset_video(canvas, &none);
+		obs_canvas_disable_video(canvas, canvas_width, canvas_height);
 		if (obs_canvas_has_video(canvas)) {
 			const std::string users = CtdVideoUsers();
 			blog(LOG_WARNING, "[CTD] vertical: the canvas video is still in use%s%s, it stays",

@@ -4142,3 +4142,87 @@ void obs_scene_prune_sources(obs_scene_t *scene)
 
 	da_free(remove_items);
 }
+
+/*** CTD: items that were placed while their canvas had no size ***/
+
+/* Positions, sizes and scales are stored relative to the canvas size. Items that were added or moved while their canvas
+ * had none (a canvas that never had video) divided by zero: what a person or a plugin asked for is lost, in memory and
+ * in the scene collection saved since, and they were drawn at a size of nothing. A scale reference of 0 marks them,
+ * nothing else makes one. */
+struct unplaced {
+	float cx, cy;
+	size_t cells, cell;
+};
+
+static inline bool item_unplaced(const obs_sceneitem_t *item)
+{
+	return !item->absolute_coordinates && !(item->scale_ref.y > 0.0f);
+}
+
+static bool count_unplaced_cb(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	struct unplaced *u = param;
+	if (item_unplaced(item) && item->bounds_type == OBS_BOUNDS_SCALE_INNER)
+		u->cells++;
+	return true;
+}
+
+static bool place_unplaced_cb(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	struct unplaced *u = param;
+	if (!item_unplaced(item))
+		return true;
+
+	struct vec2 pos, size;
+	vec2_zero(&pos);
+	vec2_set(&size, u->cx, u->cy);
+
+	/* Several pictures fitted in the same scene share the canvas, stacked on a tall one and side by side on a wide
+	 * one; everything else gets all of it. */
+	if (u->cells > 1 && item->bounds_type == OBS_BOUNDS_SCALE_INNER) {
+		if (u->cy > u->cx) {
+			size.y = floorf(u->cy / (float)u->cells);
+			pos.y = size.y * (float)u->cell;
+		} else {
+			size.x = floorf(u->cx / (float)u->cells);
+			pos.x = size.x * (float)u->cell;
+		}
+		u->cell++;
+	}
+
+	if (item->align & OBS_ALIGN_RIGHT)
+		pos.x += size.x;
+	else if (!(item->align & OBS_ALIGN_LEFT))
+		pos.x += size.x / 2.0f;
+	if (item->align & OBS_ALIGN_BOTTOM)
+		pos.y += size.y;
+	else if (!(item->align & OBS_ALIGN_TOP))
+		pos.y += size.y / 2.0f;
+
+	vec2_set(&item->scale_ref, u->cx, u->cy);
+	if (!isfinite(item->scale.x) || item->scale.x == 0.0f || !isfinite(item->scale.y) || item->scale.y == 0.0f)
+		vec2_set(&item->scale, 1.0f, 1.0f);
+	pos_from_absolute(&item->pos, &pos, item);
+	if (item->bounds_type != OBS_BOUNDS_NONE)
+		size_from_absolute(&item->bounds, &size, item);
+	else
+		vec2_zero(&item->bounds);
+
+	os_atomic_set_bool(&item->update_transform, true);
+	blog(LOG_INFO, "[CTD] '%s' in scene '%s' had been placed while its canvas had no size: placed again",
+	     obs_source_get_name(item->source), obs_source_get_name(item->parent->source));
+	return true;
+}
+
+/* The canvas of this scene (or group) just got its first size. */
+void obs_scene_place_unplaced_items(obs_scene_t *scene, uint32_t width, uint32_t height)
+{
+	if (!scene || !width || !height)
+		return;
+
+	struct unplaced u = {(float)width, (float)height, 0, 0};
+	obs_scene_enum_items(scene, count_unplaced_cb, &u);
+	obs_scene_enum_items(scene, place_unplaced_cb, &u);
+}

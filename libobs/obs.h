@@ -2718,6 +2718,12 @@ EXPORT obs_scene_t *obs_canvas_get_scene_by_name(obs_canvas_t *canvas, const cha
 /* Canvas video */
 /** Reset a canvas's video mix */
 EXPORT bool obs_canvas_reset_video(obs_canvas_t *canvas, struct obs_video_info *ovi);
+/**
+ * CTD: Drops a canvas's video mix and keeps its size, so its scenes can still be edited while it isn't rendered
+ * (positions are stored relative to the canvas size). obs_reset_video leaves it without video;
+ * obs_canvas_reset_video gives it video again. Returns false while its video is in use.
+ */
+EXPORT bool obs_canvas_disable_video(obs_canvas_t *canvas, uint32_t width, uint32_t height);
 /** Returns true if the canvas video is configured */
 EXPORT bool obs_canvas_has_video(obs_canvas_t *canvas);
 /** Get canvas video output */

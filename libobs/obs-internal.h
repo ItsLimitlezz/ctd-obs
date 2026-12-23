@@ -750,6 +750,7 @@ extern void obs_canvas_clear_mix(obs_canvas_t *canvas);
 extern void obs_free_canvas_mixes(void);
 extern bool obs_canvas_has_valid_video_info(obs_canvas_t *canvas);
 extern bool obs_canvas_reset_video_internal(obs_canvas_t *canvas, struct obs_video_info *ovi);
+extern void obs_scene_place_unplaced_items(obs_scene_t *scene, uint32_t width, uint32_t height); /* obs-scene.c */
 extern void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source);
 extern void obs_canvas_remove_source(obs_source_t *source);
 extern void obs_canvas_rename_source(obs_source_t *source, const char *name);

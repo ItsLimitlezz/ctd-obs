@@ -405,6 +405,13 @@ static void collection_run(struct ui_job *base)
 	}
 	if (canvas) {
 		obs_canvas_enum_scenes(canvas, collect_vertical, &vscenes);
+		/* the size it has while it is off, when the vertical canvas plugin gave it one */
+		const uint32_t scene_w = vscenes.first ? obs_source_get_width(vscenes.first) : 0;
+		const uint32_t scene_h = vscenes.first ? obs_source_get_height(vscenes.first) : 0;
+		if (scene_w && scene_h) {
+			vovi.base_width = scene_w;
+			vovi.base_height = scene_h;
+		}
 		vertical = sv_vertical_is_fresh(vscenes.count, vscenes.first ? scene_items(vscenes.first) : 0);
 		if (!vertical)
 			blog(LOG_INFO, "[CTD] supervised: the vertical canvas has scenes of its own: left as it is");

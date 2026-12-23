@@ -305,11 +305,27 @@ bool obs_canvas_has_valid_video_info(obs_canvas_t *canvas)
 	       ovi->output_format != VIDEO_FORMAT_NONE;
 }
 
+/* CTD: the scenes of a canvas that gets its first size: see obs_scene_place_unplaced_items */
+static bool place_unplaced_cb(void *param, obs_source_t *scene_source)
+{
+	const struct obs_video_info *ovi = param;
+	obs_scene_place_unplaced_items(obs_group_or_scene_from_source(scene_source), ovi->base_width, ovi->base_height);
+	return true;
+}
+
+static void canvas_set_ovi(obs_canvas_t *canvas, const struct obs_video_info *ovi)
+{
+	const bool had_size = canvas->ovi.base_width && canvas->ovi.base_height;
+	canvas->ovi = *ovi;
+	if (!had_size && ovi->base_width && ovi->base_height && !(canvas->flags & MAIN))
+		obs_canvas_enum_scenes(canvas, place_unplaced_cb, &canvas->ovi);
+}
+
 bool obs_canvas_reset_video_internal(obs_canvas_t *canvas, struct obs_video_info *ovi)
 {
 	obs_canvas_clear_mix(canvas);
 
-	canvas->ovi = *ovi;
+	canvas_set_ovi(canvas, ovi);
 	canvas->mix = obs_create_video_mix(&canvas->ovi);
 	if (canvas->mix) {
 		canvas->mix->view = &canvas->view;
@@ -411,6 +427,24 @@ bool obs_canvas_reset_video(obs_canvas_t *canvas, struct obs_video_info *ovi)
 		return false;
 
 	return obs_canvas_reset_video_internal(canvas, ovi);
+}
+
+bool obs_canvas_disable_video(obs_canvas_t *canvas, uint32_t width, uint32_t height)
+{
+	if (!width || !height || canvas->flags & MAIN || obs_canvas_video_active(canvas))
+		return false;
+
+	obs_canvas_clear_mix(canvas);
+
+	/* Only the base size: without an output size the info isn't valid for video (obs_canvas_has_valid_video_info), so
+	 * obs_reset_video doesn't give the canvas a mix again. */
+	struct obs_video_info ovi = {0};
+	ovi.base_width = width;
+	ovi.base_height = height;
+	canvas_set_ovi(canvas, &ovi);
+
+	canvas_dosignal(canvas, "canvas_video_reset", "video_reset");
+	return true;
 }
 
 video_t *obs_canvas_get_video(const obs_canvas_t *canvas)

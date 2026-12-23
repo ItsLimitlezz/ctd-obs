@@ -195,6 +195,13 @@ jobs:
       - name: Supervised mode (Relay Max)
         run: PYTHON="$RUNNER_TEMP/venv/bin/python" server/test/supervised-test.sh "$IMAGE"
 
+      - name: The vertical canvas is switched on later (server/test/vertical_later.py)
+        run: |
+          docker start "$CONTAINER"
+          "$RUNNER_TEMP/venv/bin/python" server/test/vertical_later.py \
+            --url ws://127.0.0.1:8080/ws --container "$CONTAINER"
+          docker stop -t 60 "$CONTAINER"
+
       # The bundle (stage ctd-obs, server/bundle.sh) on Relay Max's runtime base, node:24-bookworm-slim (Debian 12,
       # glibc 2.36), unchanged: supervised mode as uid 568, /healthz 200, obs-websocket, a rendered landscape frame
       - name: Build the bundle on bookworm (stage bookworm-test)

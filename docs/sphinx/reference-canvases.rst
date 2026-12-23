@@ -277,6 +277,16 @@ Canvas Video Functions
 
 ---------------------
 
+.. function:: bool obs_canvas_disable_video(obs_canvas_t *canvas, uint32_t width, uint32_t height)
+
+   Drops a canvas's video mix and keeps its size (CTD OBS only). The canvas isn't rendered anymore, and
+   :c:func:`obs_reset_video()` doesn't give it video again; its scenes can still be edited, as the positions of their
+   items are stored relative to the canvas size. Use :c:func:`obs_canvas_reset_video()` to give it video again.
+
+   Returns false while the canvas's video is in use.
+
+---------------------
+
 .. function:: bool obs_canvas_has_video(obs_canvas_t *canvas)
 
    Returns true if the canvas video is configured.
