@@ -281,16 +281,18 @@ async def run(args: argparse.Namespace) -> None:
         step(f"a CTD Relay Feed source is in GetFeeds (kind relay, {row.get('state')}); its cameras can be asked "
              f"({len(choices['choices'])} now); CTD Live-only requests refuse it")
 
-        # 4c. Properties by kind for a V4L2 device are refused, not asked of libobs: that ended CTD OBS
+        # 4c. Properties by kind for a V4L2 device or an X screen capture are refused, not asked of libobs: that ended
+        # CTD OBS
         kinds = (await obs.request("GetInputKindList", {"unversioned": False})).get("inputKinds") or []
-        if "v4l2_input" in kinds:
-            schema = await ctd("GetPropertiesSchema", {"target": "input", "kind": "v4l2_input"})
+        for kind in ("v4l2_input", "xshm_input", "xshm_input_v2"):
+            if kind not in kinds:
+                step(f"no {kind} in this build: its Properties-by-kind check is skipped")
+                continue
+            schema = await ctd("GetPropertiesSchema", {"target": "input", "kind": kind})
             check(schema.get("ok") is False and "need a source" in str(schema.get("error")),
-                  f"GetPropertiesSchema by kind for v4l2_input wasn't refused: {str(schema)[:200]}")
+                  f"GetPropertiesSchema by kind for {kind} wasn't refused: {str(schema)[:200]}")
             await obs.request("GetVersion")
-            step("GetPropertiesSchema by kind for v4l2_input is refused, and CTD OBS still answers")
-        else:
-            step("no v4l2_input in this build: its Properties-by-kind check is skipped")
+            step(f"GetPropertiesSchema by kind for {kind} is refused, and CTD OBS still answers")
 
         # 5. a scene with a colour source, on program
         scene = f"CTD e2e {int(time.time())}"

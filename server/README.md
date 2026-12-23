@@ -271,9 +271,9 @@ its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: 
 
 `server/test/e2e.py` (Python 3 and `pip install websockets`) runs against a running server, through `/ws` as the page
 does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd` (a CTD Relay
-Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input`); a scene with a
-colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the log
-(headless on, CTD plugin loaded, no dialog left waiting).
+Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input` and `xshm_input`); a
+scene with a colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the
+log (headless on, CTD plugin loaded, no dialog left waiting).
 
 ```sh
 CTD_OBS_PASSWORD=<password> python3 server/test/e2e.py --url http://127.0.0.1:8080 \

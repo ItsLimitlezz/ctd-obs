@@ -425,6 +425,11 @@ static void test_kind_needs_source(void)
 {
 	/* a schema by kind would crash OBS for these: refused before libobs is asked */
 	CHECK(pj_kind_needs_source("v4l2_input"));
+	CHECK(pj_kind_needs_source("xshm_input"));
+	CHECK(pj_kind_needs_source("xshm_input_v2"));
+	CHECK(pj_kind_needs_source("pipewire-desktop-capture-source"));
+	CHECK(pj_kind_needs_source("pipewire-window-capture-source"));
+	CHECK(pj_kind_needs_source("pipewire-screen-capture-source"));
 	CHECK(!pj_kind_needs_source("v4l2_input_v2")); /* exact ids only: nothing is guessed */
 	CHECK(!pj_kind_needs_source("ffmpeg_source"));
 	CHECK(!pj_kind_needs_source("browser_source"));

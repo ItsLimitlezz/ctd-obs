@@ -144,7 +144,8 @@ bool pj_is_secret_name(const char *name);
 /* Input kinds whose Properties can only be asked of a source, never of the kind alone: their callback reads its
  * instance without looking (OBS's own windows always have one), so libobs's obs_get_source_properties(kind), which
  * hands it NULL, crashes OBS. Found on a server CTD OBS: GetPropertiesSchema {"target": "input", "kind": "v4l2_input"}
- * ended the process (linux-v4l2 v4l2_properties: obs_source_get_settings(data->source), data NULL). */
+ * ended the process (linux-v4l2 v4l2_properties: obs_source_get_settings(data->source), data NULL). The screen captures
+ * do the same (linux-capture xshm_properties, linux-pipewire screencast_portal_capture_get_properties). */
 bool pj_kind_needs_source(const char *kind);
 
 /* ------------------------------------------------------- path sandbox -- */
