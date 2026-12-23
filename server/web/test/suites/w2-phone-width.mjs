@@ -127,6 +127,9 @@ export default async function ({ browser, check, until, sleep }) {
           }
           await p.click('#more-nav [data-nav="stats"]');
           await until(async () => (await p.$$('.w7-statspanel [data-output]')).length === 2, 8000);
+          // the drawer slides in from the right: measured on the way, everything sits a few px past the edge
+          await until(() => p.evaluate(() => !document.getAnimations()
+            .some((a) => a.animationName === 'slide-in' && a.playState !== 'finished')));
           // on a phone each output stacks: its name, then Bitrate and Dropped, each with its label
           const table = await p.evaluate(() => {
             const t = document.querySelector('.w7-outtable');

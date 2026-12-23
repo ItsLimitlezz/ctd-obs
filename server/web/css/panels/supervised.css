@@ -1,0 +1,206 @@
+/* Relay Max (html.supervised, js/app.js): more picture, less furniture. The page is one part of a page of Relay's, so its
+   window is low: a slim row over the picture instead of one over and one under it, lower docks, the meters first.
+   Nothing here applies to the standalone page. Phones keep their own layout. */
+@media (min-width: 721px) {
+  html.supervised {
+    --dock-h: clamp(236px, 30vh, 300px); /* a height someone dragged wins (js/shell/layout.js) */
+    --monitor-row: 32px;
+  }
+  html.supervised .center {
+    padding: var(--space-2) var(--space-3) var(--space-1);
+  }
+
+  /* one row: PROGRAM · scene · what is selected · Snap, Edit live, Edit transform (js/ui/preview-editor.js) */
+  html.supervised .monitors .monitor {
+    gap: var(--space-1);
+  }
+  html.supervised .monitors .monitor figcaption {
+    container: row / inline-size; /* as wide as the picture, which the monitor often isn't */
+    height: var(--monitor-row);
+    max-width: calc((100cqh - var(--monitor-row) - var(--space-1)) * 16 / 9);
+  }
+  html.supervised .monitors .monitor > .screen {
+    width: min(100%, calc((100cqh - var(--monitor-row) - var(--space-1)) * 16 / 9));
+  }
+  html.supervised .monitor-pill {
+    flex: none;
+  }
+  html.supervised .monitors .monitor-scene {
+    flex: 0 1 auto;
+  }
+  html.supervised figcaption > .pe-toolbar {
+    flex: 1 0 auto; /* the scene's name gives way first, then see below */
+    width: auto;
+    flex-wrap: nowrap;
+    padding: 0;
+  }
+  html.supervised figcaption > .pe-toolbar > * {
+    flex: none;
+  }
+  html.supervised figcaption > .pe-toolbar .pe-status {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+  }
+  html.supervised figcaption > .pe-toolbar .pe-status.pe-readonly {
+    clip-path: inset(50%); /* still read out; for the eye it is Edit live's tooltip */
+  }
+  html.supervised figcaption > .pe-toolbar :is(.toggle, .btn) {
+    min-height: var(--monitor-row);
+    font-size: var(--text-xs);
+  }
+  html.supervised figcaption > .pe-toolbar .toggle {
+    gap: var(--space-2);
+  }
+
+  /* lists: the names of cameras are the longest thing down here */
+  html.supervised #dock-sources {
+    flex-grow: 1.35;
+  }
+  html.supervised #dock-mixer {
+    min-width: 236px; /* a strip's own width */
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-body {
+    container: list / inline-size;
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .drag-handle {
+    width: 20px;
+  }
+
+  /* mixer: a strip is two rows less high (name, level and Mute in one) once it is wide enough */
+  html.supervised #dock-mixer .dock-body {
+    container: mixer / inline-size;
+  }
+  html.supervised .mx-more {
+    margin-left: auto;
+  }
+}
+@media (min-width: 721px) and (pointer: coarse) {
+  html.supervised {
+    --monitor-row: var(--touch);
+  }
+}
+@media (min-width: 721px) and (pointer: fine) {
+  html.supervised .mx {
+    --mx-target: var(--control-h-sm);
+  }
+  html.supervised .mx-gear {
+    margin: 0;
+  }
+}
+/* a narrow list: the pills keep their sign and colour beside the name (the words are still read out) instead of a line of
+   their own under it; "Hidden" is also the crossed-out eye and name */
+@media (min-width: 721px) {
+  @container list (max-width: 320px) {
+    html.supervised #scenes:not(.scenes-grid) .list-row {
+      flex-wrap: nowrap;
+    }
+    html.supervised #scenes:not(.scenes-grid) .list-row .name {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    html.supervised #scenes:not(.scenes-grid) .pill-text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    html.supervised #sources .hidden-item .sub > .pill-idle {
+      display: none;
+    }
+  }
+}
+/* their buttons stay in one row (a finger's are too wide for that and may take two) */
+@media (min-width: 721px) and (pointer: fine) {
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-toolbar {
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-toolbar > .btn {
+    flex: 0 1 var(--control-h);
+    width: auto;
+    min-width: 24px;
+  }
+}
+@container mixer (min-width: 330px) {
+  html.supervised .mx[data-layout='horizontal'] .mx-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  html.supervised .mx[data-layout='horizontal'] .mx-controls {
+    grid-area: 1 / 2;
+  }
+  html.supervised .mx[data-layout='horizontal'] .mx-body {
+    grid-area: 2 / 1 / auto / span 2;
+  }
+}
+
+/* What gives way when the row gets short (inside a group: "↑ <group>"; editing live: its chip; Studio Mode: half the
+   width), so that no control is ever pushed past the picture. Edit transform is also in the menu at the left
+   (Transform); the way out of a group keeps its arrow, its tooltip and Escape; editing live also has the magenta frame
+   and switch. A warning (NOT SENDING) keeps its words. */
+@media (min-width: 721px) {
+  html.supervised figcaption > .pe-toolbar .pe-out {
+    display: block;
+    max-width: 8em;
+    padding: 0 var(--space-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html.supervised figcaption > .pe-toolbar .pe-out[hidden] {
+    display: none;
+  }
+  @container row (max-width: 860px) {
+    html.supervised .monitors .pe-toolbar:has(> .pe-live-chip:not([hidden])):has(> .pe-out:not([hidden])) > .pe-edit {
+      display: none;
+    }
+  }
+  @container row (max-width: 640px) {
+    html.supervised .monitors figcaption > .pe-toolbar > .pe-edit,
+    html.supervised .monitors .pe-live-chip .pill-text,
+    html.supervised .monitors figcaption:has(:is(.pe-live-chip, .pe-out):not([hidden])) > .monitor-pill .pill:not(.pill-warn) .pill-text {
+      display: none;
+    }
+    html.supervised figcaption > .pe-toolbar .pe-out {
+      max-width: var(--touch);
+    }
+    html.supervised .monitors figcaption > .pe-toolbar {
+      column-gap: var(--space-2);
+    }
+  }
+  @container row (max-width: 480px) {
+    html.supervised .monitors .pe-toolbar:has(> .pe-live-chip:not([hidden])):has(> .pe-out:not([hidden])) > .pe-snap {
+      display: none;
+    }
+  }
+  @container row (max-width: 400px) {
+    html.supervised .monitors figcaption:has(> .pe-toolbar) > .monitor-pill .pill:not(.pill-warn) .pill-text,
+    html.supervised .monitors .pe-toolbar > .pe-snap {
+      display: none;
+    }
+  }
+  @container row (max-width: 340px) {
+    html.supervised .monitors .pe-toolbar > .pe-live-chip,
+    html.supervised .monitors .monitor:has(.pe-toolbar) .monitor-pill {
+      display: none;
+    }
+  }
+}
+
+/* the label's own width: in Relay's font "Transition" is wider than the room it had, and ran under the list */
+html.supervised .w7-transitions .w7-field {
+  gap: 6px;
+}
+html.supervised .w7-transitions .w7-field .w7-lbl {
+  flex: none;
+  min-width: 10ch;
+}
+html.supervised .w7-transitions .w7-field :is(select, input) {
+  padding-inline: 6px;
+}

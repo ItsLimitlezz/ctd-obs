@@ -63,7 +63,18 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
   outBtn.setAttribute('aria-keyshortcuts', 'Escape');
   outBtn.hidden = true;
   toolbar.append(liveChip, outBtn, status, snapBox.label, liveBox.label, editBtn);
-  (img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host).after(toolbar);
+  const screen = img.closest('.screen') && host.parentElement === img.closest('.screen') ? host.parentElement : host;
+  // Under the picture; in Relay Max on a wide window in the caption's row over it, so the picture gets that room.
+  const caption = screen.parentElement?.querySelector(':scope > figcaption');
+  const wide = matchMedia('(min-width: 721px)');
+  const oneRow = () => !!(caption && wide.matches && storeOf(ctx).get('supervised'));
+  const placeToolbar = () => {
+    if (oneRow()) caption.append(toolbar);
+    else screen.after(toolbar);
+  };
+  placeToolbar();
+  wide.addEventListener('change', placeToolbar);
+  const unsubPlace = storeOf(ctx).subscribe('supervised', placeToolbar);
   function labelled(text, cls) {
     // W0's switch where there is one (44 px target); a plain checkbox otherwise
     if (ctx.ui && typeof ctx.ui.toggle === 'function') {
@@ -398,6 +409,11 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       outBtn.setAttribute('aria-label', `${T('Leave the group')}: ${grpOpen.sourceName}`);
     }
     status.classList.toggle('pe-warn', isLive);
+    // in one row the sentence is for screen readers; everyone else has it on the switch it is about
+    const readOnly = isLive && !st.editLive;
+    status.classList.toggle('pe-readonly', readOnly);
+    if (readOnly) liveBox.label.title = T('On Program: read-only. Turn on Edit live to change the show.');
+    else liveBox.label.removeAttribute('title');
     overlay.dataset.editable = String(canEdit);
     overlay.dataset.selected = sel.map((i) => i.sceneItemId).join(',');
     overlay.dataset.selectedScene = sel.length ? sel[0].scene : '';
@@ -709,6 +725,8 @@ export function createPreviewEditor(ctx, img, { sceneName = '', rate = 15 } = {}
       setter.flush();
       offs.forEach((off) => off());
       unsubSel();
+      unsubPlace();
+      wide.removeEventListener('change', placeToolbar);
       live.stop();
       ro?.disconnect();
       cancelAnimationFrame(raf);

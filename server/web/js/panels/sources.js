@@ -8,6 +8,7 @@ import { promptName, subMenu, uniqueName, capabilities, vendorCall, optionalModu
 import { overlayMenuItem, watchAddOverlay } from './overlay-sources.js';
 import { chooseCamera, RELAY_FEED_KIND } from './relay-feed-choice.js';
 import { overlaysOn as overlaysShown, OVERLAY_KIND } from '../core/relay-overlays.js';
+import { isSupervised, sourceLabels } from '../core/words.js';
 
 // source types that mean nothing on a headless server (no desktop, no speakers): shown greyed out, never created
 const NOT_ON_SERVER = /^(xshm_input|xcomposite_input|pipewire-.*capture|monitor_capture|window_capture|game_capture|display_capture|screen_capture|.*output_capture|sck_audio_capture|wasapi_process_output_capture|virtualcam)/;
@@ -41,6 +42,7 @@ const baseKind = (kind) => kind.replace(/_v\d+$/, '');
 const isDeviceKind = (kind) => Object.prototype.hasOwnProperty.call(DEVICE_KINDS, baseKind(kind));
 export function kindName(kind) {
   if (!kind) return 'Source';
+  if (kind === RELAY_FEED_KIND && isSupervised()) return 'Camera'; // Relay Max calls its feeds cameras
   return KIND_NAMES[kind] || kind.replace(/_v\d+$/, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 const BLEND_MODES = [
@@ -612,10 +614,12 @@ export const panel = {
     const needsCamera = new Set(); // source names
     // Overlay sources (the engine's own kind): the overlay each one shows and what it is doing. Filled in by load().
     const overlayRows = new Map(); // source name → { name, state, text }
+    let labels = new Map(); // source name → what its row says (core/words.js, sourceLabels). Filled in by paint().
     const words = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : '');
     const kindLabel = (i) => {
       const shows = i.inputKind === OVERLAY_KIND ? overlayRows.get(i.sourceName) : null;
-      return shows && shows.name ? `${t(kindName(i.inputKind))} · ${shows.name}` : t(kindName(i.inputKind));
+      // the overlay's name only where the source's own name doesn't say it already
+      return shows && shows.name && !i.sourceName.includes(shows.name) ? `${t(kindName(i.inputKind))} · ${shows.name}` : t(kindName(i.inputKind));
     };
     // only what a person has to see to: a deleted overlay, one with a problem, a source with no overlay chosen
     const OVERLAY_PILLS = { removed: 'Deleted', problem: 'Problem', 'not-chosen': 'No overlay chosen' };
@@ -671,7 +675,7 @@ export const panel = {
           } }) : null,
         // the "Hidden" pill sits under the name, next to the type, so a narrow dock never squeezes the name away
         tagBar(i),
-        h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, i.sourceName),
+        h('span', { class: 'name-wrap' }, h('span', { class: 'name' }, labels.get(i.sourceName) || i.sourceName),
           h('span', { class: 'sub' }, h('span', { class: 'kind' }, i.isGroup ? t('Group') : isScene(i) ? t('Scene') : kindLabel(i)),
             i.sceneItemEnabled ? null : ui.statusPill('idle', t('Hidden')), overlayPill(i)),
           // a relay feed source with no camera yet: the one thing to do with it, on its own line under the name
@@ -748,6 +752,7 @@ export const panel = {
     el.append(list.el, toolbar);
 
     function paint() {
+      labels = sourceLabels(list.items.map((i) => ({ name: i.sourceName, relayFeed: i.inputKind === RELAY_FEED_KIND })));
       list.update(list.items);
       const cur = current();
       const sib = cur ? siblings(cur) : [];

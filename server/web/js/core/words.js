@@ -85,3 +85,19 @@ export function bindWords(store) {
   });
 }
 export const isSupervised = () => supervised;
+
+// What a source is called in a list. The engine names Relay Max's cameras "<name> (Relay)"; there every camera is
+// Relay's, so the lists leave that out, unless two rows would then read the same. Only the text shown: every request,
+// tooltip and rename has the real name.
+export function sourceLabels(sources) {
+  const labels = new Map(sources.map((s) => [s.name, s.name]));
+  if (!supervised) return labels;
+  const short = (s) => (s.relayFeed && s.name.endsWith(' (Relay)') ? s.name.slice(0, -' (Relay)'.length).trim() || s.name : s.name);
+  const uses = new Map();
+  for (const name of labels.keys()) {
+    const s = sources.find((x) => x.name === name);
+    uses.set(short(s), (uses.get(short(s)) || 0) + 1);
+  }
+  for (const s of sources) if (uses.get(short(s)) === 1) labels.set(s.name, short(s));
+  return labels;
+}

@@ -232,7 +232,7 @@ export default async function ({ browser, check, until, sleep }) {
       // -------- Add source: the overlays first, capture devices behind "More"
       let items = await openAdd(page);
       check(items[0] === 'Overlay ▸' && items[1] === '-', `${tag}: Add source starts with "Overlay ▸" (${items.slice(0, 3).join(' | ')})`);
-      check(['CTD Relay Feed', 'CTD Live Source', 'CTD Live Audio', 'Browser', 'Image'].every((l) => items.includes(l)) && !items.some((l) => /^Ctd /.test(l)),
+      check(['Camera', 'CTD Live Source', 'CTD Live Audio', 'Browser', 'Image'].every((l) => items.includes(l)) && !items.some((l) => /^Ctd /.test(l)),
         `${tag}: the CTD sources by their names (${items.filter((l) => /ctd/i.test(l)).join(', ')})`);
       const DEVICES = ['Audio Input Capture (ALSA)', 'Audio Input Capture (PulseAudio)', 'Video Capture Device (V4L2)', 'JACK Input Client', 'Blackmagic Device'];
       check(DEVICES.every((l) => !items.includes(l)) && !items.some((l) => l.includes('not on a server')) && items[items.length - 1] === 'More ▸',
@@ -330,7 +330,7 @@ export default async function ({ browser, check, until, sleep }) {
       const choose = `${src(FEED)} [data-choose-camera]`;
       check(await until(() => page.isVisible(choose), 6000) && (await page.textContent(choose)).trim() === 'Choose camera'
         && (await page.getAttribute(choose, 'aria-label')) === `Choose camera for ${FEED}`, `${tag}: a relay feed with no camera has a "Choose camera" button on its row`);
-      check((await page.textContent(`${src(FEED)} .kind`)) === 'CTD Relay Feed', `${tag}: its row says "CTD Relay Feed"`);
+      check((await page.textContent(`${src(FEED)} .kind`)) === 'Camera', `${tag}: its row says "Camera"`);
       await page.focus(choose);
       await page.keyboard.press('Enter');
       await page.waitForSelector('.menu');
