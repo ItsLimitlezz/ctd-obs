@@ -445,7 +445,7 @@ touched by any of this.
 - The list's text is wiped after it is read; the plugin never logs an address.
 - The browser source logs a page's JavaScript errors with the page's address
   (`[obs-browser: '…'] Error: … (http://127.0.0.1:…/o/…?key=…:12)`). In supervised mode the plugin therefore puts a
-  filter in front of OBS's log handler: every line has `key=<value>` and every key it has seen in Relay's lists
+  filter in front of OBS's log handler: every line has `key=<value>` and the key of every page it opened since the start
   replaced with `[redacted]` before OBS writes it to the log file, standard output, `GetCurrentLog` or the Logs
   panel. The rest of the address (loopback host, port, overlay id) stays in such a line.
 - CTD OBS Web's own masking (`server/web/js/core/redact.js`) replaces every `http://…` address in what a person

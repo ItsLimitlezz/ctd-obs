@@ -544,6 +544,9 @@ static void test_stays_on_air(void)
 	CHECK(!list.full);
 	ov_decide(OV_LINK_OK, &list, "scoreboard", "landscape", true, &a, &d);
 	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_DRAWING);
+	CHECK(d.same_page); /* the source remembers the canvas's name for the page from now on */
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "vertical", true, &a, &d);
+	CHECK(!d.same_page && d.action == OV_ACT_REPOINT);
 	ov_decide(OV_LINK_UNAVAILABLE, &list, "scoreboard", "landscape", true, &a, &d);
 	CHECK(d.action == OV_ACT_NONE && d.why == OV_WHY_RESTARTING_KEPT);
 	ov_decide(OV_LINK_NOT_CONNECTED, &list, "scoreboard", "landscape", true, &a, &d);
@@ -577,6 +580,9 @@ static void test_stays_on_air(void)
 		    &list));
 	ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &a, &d);
 	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_PROBLEM && d.problem && d.width == 0);
+	const struct ov_applied by_name = opened("scoreboard", "landscape", URL_A, 1920, 1080);
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "landscape", true, &by_name, &d);
+	CHECK(d.action == OV_ACT_NONE && d.same_page);
 	ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &none, &d);
 	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_PROBLEM);
 	const struct ov_applied other = opened("lower-3rd", "", URL_A2, 1920, 1080);

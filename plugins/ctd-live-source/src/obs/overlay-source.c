@@ -46,42 +46,38 @@ static struct {
 
 /* ---------------------------------------------------------------- the log -- */
 
-/* The keys of the last lists' addresses, so a key that a page prints on its own is taken out of the log too. The
- * oldest go first; the "?key=" form is masked whether the key is known or not. */
-#define MASK_KEYS 64
-#define MASK_KEY_MAX 192
+/* The key of every page an Overlay source opened since the start, so a key that a page prints on its own is taken out
+ * of the log too. Only an open page can print its key, and none is ever forgotten: a page may run on with a key that
+ * Relay has replaced. They are few (one per overlay shown, and one more when Relay makes a new key). The "?key=" form
+ * is masked whether the key is known or not. */
+#define MASK_KEY_MAX OV_URL_MAX
 #define LOG_LINE_MAX 8192 /* what the frontend's own log handler keeps of a line */
 
 static struct {
 	pthread_mutex_t mutex;
-	char keys[MASK_KEYS][MASK_KEY_MAX];
-	size_t count, next;
+	char **keys;
+	size_t count;
 	log_handler_t previous;
 	void *previous_param;
 	bool installed;
 } mask;
 
-static void mask_learn(const struct ov_list *list)
+/* The key of a page about to be opened. */
+static void mask_learn(const char *url)
 {
-	for (size_t i = 0; i < list->count; i++) {
-		for (size_t c = 0; c < list->items[i].canvas_count; c++) {
-			char key[MASK_KEY_MAX];
-			if (!ov_url_key(list->items[i].canvases[c].url, key, sizeof(key)) || strlen(key) < 8)
-				continue;
-			pthread_mutex_lock(&mask.mutex);
-			bool known = false;
-			for (size_t k = 0; k < mask.count && !known; k++)
-				known = strcmp(mask.keys[k], key) == 0;
-			if (!known) {
-				snprintf(mask.keys[mask.next], MASK_KEY_MAX, "%s", key);
-				mask.next = (mask.next + 1) % MASK_KEYS;
-				if (mask.count < MASK_KEYS)
-					mask.count++;
-			}
-			pthread_mutex_unlock(&mask.mutex);
-			memset(key, 0, sizeof(key));
-		}
+	char key[MASK_KEY_MAX];
+	if (!ov_url_key(url, key, sizeof(key)) || strlen(key) < 8)
+		return;
+	pthread_mutex_lock(&mask.mutex);
+	bool known = false;
+	for (size_t k = 0; k < mask.count && !known; k++)
+		known = strcmp(mask.keys[k], key) == 0;
+	if (!known) {
+		mask.keys = brealloc(mask.keys, (mask.count + 1) * sizeof(*mask.keys));
+		mask.keys[mask.count++] = bstrdup(key);
 	}
+	pthread_mutex_unlock(&mask.mutex);
+	memset(key, 0, sizeof(key));
 }
 
 static void mask_pass(int level, const char *format, ...)
@@ -108,11 +104,8 @@ static void mask_log(int level, const char *format, va_list args, void *param)
 	const int length = vsnprintf(line, LOG_LINE_MAX, format, copy);
 	va_end(copy);
 
-	const char *keys[MASK_KEYS];
 	pthread_mutex_lock(&mask.mutex);
-	for (size_t i = 0; i < mask.count; i++)
-		keys[i] = mask.keys[i];
-	const bool masked = ov_mask_line(line, keys, mask.count, out, LOG_LINE_MAX);
+	const bool masked = ov_mask_line(line, (const char *const *)mask.keys, mask.count, out, LOG_LINE_MAX);
 	pthread_mutex_unlock(&mask.mutex);
 
 	/* a line too long to be read whole goes on cut where the reading stopped */
@@ -169,7 +162,6 @@ void overlay_source_set_list(struct ov_list *list)
 		ov_list_free(list);
 		return;
 	}
-	mask_learn(list); /* before any source can open a page with a new key */
 	struct ov_list old = {0};
 	pthread_mutex_lock(&registry.mutex);
 	const bool was_ok = registry.link == OV_LINK_OK && registry.has_list;
@@ -346,6 +338,7 @@ static obs_data_t *page_settings(const char *url, int width, int height)
 
 static bool open_page(struct overlay_source *ctx, const char *url, int width, int height)
 {
+	mask_learn(url); /* before the page can write anything */
 	obs_data_t *settings = page_settings(url, width, height);
 	obs_data_set_bool(settings, "reroute_audio", true);
 	/* the name is what the browser source writes in the log beside a page's errors; private: in no list */
@@ -425,6 +418,7 @@ static void look_again(struct overlay_source *ctx)
 				has_browser = false; /* said as "can't show web pages" */
 		} else if (action == OV_ACT_REPOINT && v.url && ctx->inner) {
 			/* the same page object: the browser source opens the new address in place, or only resizes */
+			mask_learn(v.url);
 			obs_data_t *settings = page_settings(v.url, v.decision.width, v.decision.height);
 			obs_source_update(ctx->inner, settings);
 			obs_data_release(settings);
@@ -433,6 +427,12 @@ static void look_again(struct overlay_source *ctx)
 		wipe_free(&v.url);
 		if (action == OV_ACT_NONE)
 			break; /* v says what it is doing now */
+	}
+	if (ctx->inner && v.decision.same_page) {
+		/* the settings may name the open page in another way now (its canvas by name instead of the automatic
+		 * one): remembered, so it is still known as theirs when the list can't tell */
+		snprintf(ctx->applied_id, sizeof(ctx->applied_id), "%s", id);
+		snprintf(ctx->applied_canvas, sizeof(ctx->applied_canvas), "%s", canvas);
 	}
 
 	if (v.decision.width > 0 && v.decision.height > 0) {
@@ -950,8 +950,11 @@ void overlay_source_shutdown(void)
 	pthread_mutex_unlock(&registry.mutex);
 	ov_list_free(&old);
 	pthread_mutex_lock(&mask.mutex);
-	memset(mask.keys, 0, sizeof(mask.keys));
-	mask.count = mask.next = 0;
+	for (size_t i = 0; i < mask.count; i++)
+		wipe_free(&mask.keys[i]);
+	bfree(mask.keys);
+	mask.keys = NULL;
+	mask.count = 0;
 	pthread_mutex_unlock(&mask.mutex);
 	/* the mutexes stay: a source freed after the module's unload still finds them */
 }

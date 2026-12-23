@@ -184,6 +184,7 @@ struct ov_decision {
 	enum ov_action action;
 	const char *url;     /* OV_ACT_CREATE / OV_ACT_REPOINT: points into the list */
 	int width, height;   /* the size the source has from now on; 0 x 0: keep the size it had */
+	bool same_page;      /* the open page is the one the settings name */
 	bool sized;          /* that size is Relay's own, not the stand-in for a size it didn't give */
 	const char *name;    /* the overlay's name in the list, or NULL when it isn't listed */
 	const char *problem; /* OV_WHY_OVERLAY_PROBLEM: Relay's words (points into the list) */

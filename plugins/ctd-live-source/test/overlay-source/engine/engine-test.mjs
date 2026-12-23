@@ -80,7 +80,7 @@ const relay = {
   eventId: 0,
 };
 relay.keys.add(relay.key);
-const address = (o, c) => `http://127.0.0.1:${relay.port}/o/${o.id}?c=${c.id}&key=${relay.key}`;
+const address = (o, c) => `http://127.0.0.1:${relay.port}/o/${o.id}?c=${c.id}&key=${c.key || relay.key}`;
 const listBody = () => ({
   overlays: relay.overlays.map((o) => ({ id: o.id, name: o.name, problem: o.problem,
     canvases: o.canvases.map((c) => ({ id: c.id, width: c.width, height: c.height, url: address(o, c) })) })),
@@ -493,6 +493,13 @@ async function main() {
   relay.key = newKey();
   relay.keys.add(relay.key);
   relay.overlays[0].color = [0, 200, 200];
+  // and a long list from here on, each overlay with a key of its own: the key of a page that runs is still taken out
+  // of the log when the page prints it (the search at the end)
+  for (let i = 0; i < 90; i++) {
+    const key = newKey();
+    relay.keys.add(key);
+    relay.overlays.push({ id: `other-${i}`, name: `Other ${i}`, problem: null, color: [9, 9, 9], canvases: [{ id: 'main', width: 640, height: 360, key }] });
+  }
   announce();
   check(await until(() => relay.loads.scoreboard === 2, 20000), `a new key: the page is opened again at the new address, once (${relay.loads.scoreboard})`);
   look = await draws(obs, 'Overlay A', [0, 200, 200]);
@@ -592,11 +599,28 @@ async function main() {
   const canvas = (tallProps.properties || []).find((p) => p.name === 'canvas') || {};
   const oneCanvas = ((await obs.vendor('GetPropertiesSchema', { target: 'input', sourceName: 'Overlay A' })).properties || []).find((p) => p.name === 'canvas') || {};
   check(canvas.visible === true && (canvas.items || []).length === 3 && oneCanvas.visible === false, `Properties offer the canvases only where there are two (${(canvas.items || []).map((i) => i.name).join(' | ')})`);
+
+  // ---- the canvas that is drawn already, now chosen by name; then the overlay gets a problem and comes without a page
+  const tallOverlay = relay.overlays.find((o) => o.id === 'tall');
+  const autoLoads = relay.loads.tall;
+  await obs.call('SetInputSettings', { inputName: 'Overlay Tall', inputSettings: { canvas: 'landscape' }, overlay: true });
+  await sleep(1500);
+  const tallCanvases = tallOverlay.canvases;
+  tallOverlay.problem = 'Its template is missing.';
+  tallOverlay.canvases = [];
+  announce();
+  check(await stateIs(obs, 'Overlay Tall', 'problem'), 'an overlay with a problem and no page says so');
+  await sleep(1500);
+  look = await draws(obs, 'Overlay Tall', [0, 255, 0], 5000);
+  check(look.ok && relay.loads.tall === autoLoads && (await size()) === '1280x720', `… and the page that runs stays on screen, also with its canvas chosen by name since (${look.last}, ${relay.loads.tall - autoLoads} reloads)`);
+  tallOverlay.problem = null;
+  tallOverlay.canvases = tallCanvases;
+  announce();
+  check(await stateIs(obs, 'Overlay Tall', 'drawing') && relay.loads.tall === autoLoads, 'the problem gone: drawing, without a reload');
   await obs.call('SetInputSettings', { inputName: 'Overlay Tall', inputSettings: { canvas: 'vertical' }, overlay: true });
   check(await until(async () => (await size()) === '1080x1920', 10000), `canvas "vertical": ${await size()}`);
 
   // ---- an overlay that gets a problem and comes without a size: what runs keeps its size and its page
-  const tallOverlay = relay.overlays.find((o) => o.id === 'tall');
   const tallSizes = tallOverlay.canvases.map((c) => [c.width, c.height]);
   const tallLoads = relay.loads.tall;
   tallOverlay.problem = 'Its template is missing.';

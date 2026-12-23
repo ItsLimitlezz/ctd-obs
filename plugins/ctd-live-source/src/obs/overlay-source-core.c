@@ -468,6 +468,7 @@ void ov_decide(enum ov_link link, const struct ov_list *list, const char *overla
 	const bool same_page = has &&
 			       ((same_text(applied->overlay_id, overlay_id) && same_text(applied->canvas, canvas)) ||
 				(pick && pick->url && same_text(applied->url, pick->url)));
+	out->same_page = same_page;
 	/* a canvas without a size: an open page of this overlay and canvas stays as large as it is */
 	const bool keep_size = pick && !pick->sized && same_page && applied->width > 0 && applied->height > 0;
 	const int width = keep_size ? applied->width : pick ? pick->width : 0;
