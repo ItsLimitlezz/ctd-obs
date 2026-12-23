@@ -5,8 +5,9 @@
 
 Starts the packaged app in headless mode (no window waits for anybody) with obs-websocket on a port of its own, once
 with browser sources drawn on the graphics card (the default) and once without, and runs e2e.py's checks of a browser
-source. For a machine nobody uses: on Windows the settings go into the folder (--portable), on macOS into the user's
-own. Needs `websockets`.
+source. Where CTD OBS never ran, the first of these is the very first start (CEF makes its profile then and opens no
+page until it is ready). For a machine nobody uses: on Windows the settings go into the folder (--portable), on macOS
+into the user's own. Needs `websockets`.
 """
 
 from __future__ import annotations
@@ -77,19 +78,8 @@ async def pages(process: subprocess.Popen, settings: Path, way: str) -> None:
     await draws_page(obs, scene, f"{scene} page")
     await no_flash(obs, scene, f"{scene} see-through")
     await obs.close()
-
-
-async def warm_up(process: subprocess.Popen) -> None:
-    obs = await connect(process)
-    await asyncio.sleep(5)  # as in pages
-    scene = f"warm-up {int(time.time())}"
-    await obs.request("CreateScene", {"sceneName": scene})
-    await obs.request("SetCurrentProgramScene", {"sceneName": scene})
-    await obs.request("CreateInput", {"sceneName": scene, "inputName": f"{scene} page", "inputKind": "browser_source",
-                                      "inputSettings": {"url": "about:blank"}, "sceneItemEnabled": True})
-    await asyncio.sleep(10)
-    await obs.request("RemoveInput", {"inputName": f"{scene} page"})
-    await obs.close()
+    log = sorted((settings / "logs").glob("*.txt"))[-1].read_text(encoding="utf-8", errors="replace")
+    step(f"{way}: the browser wasn't ready for a page {log.count('ready to open a page yet')} times")
 
 
 def stop(process: subprocess.Popen) -> None:
@@ -105,19 +95,10 @@ def stop(process: subprocess.Popen) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", required=True, type=Path)
-    parser.add_argument("--warm-up", action="store_true",
-                        help="start once before the checks and open a page without judging it: on a Mac where CTD OBS "
-                             "never ran, the first page of the first start isn't drawn (a known fault)")
     parser.add_argument("--ways", nargs="+", choices=["card", "metal", "processor"], default=["card", "processor"],
                         help="how browser sources are drawn; metal: on the card, with CTD OBS's Metal renderer (macOS)")
     args = parser.parse_args()
     failed = False
-    if args.warm_up:
-        process, settings = start(args.app.resolve(), args.ways[0])
-        try:
-            asyncio.run(asyncio.wait_for(warm_up(process), 150))
-        finally:
-            stop(process)
     for way in args.ways:
         process, settings = start(args.app.resolve(), way)
         try:
