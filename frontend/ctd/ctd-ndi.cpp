@@ -110,6 +110,32 @@ void CtdNdiSetConfigDefaults()
 	config_set_default_uint(config, kCtdNdiSection, kCtdNdiKeyWatchdogLimit, 6144);
 }
 
+/* How many functions that switch the profile or the scene collection are running, one inside the other (a switch can
+ * start from inside another's dialog). UI thread only, like every switch. */
+static int ctdSwitchScopes = 0;
+
+OBSBasic::CtdSwitchScope::CtdSwitchScope()
+{
+	ctdSwitchScopes++;
+}
+
+OBSBasic::CtdSwitchScope::~CtdSwitchScope()
+{
+	if (--ctdSwitchScopes > 0) {
+		return; /* the switch this one runs inside of is still going */
+	}
+	/* When the old scene data couldn't be cleared, CTD OBS is on its way out (LoadData closes the main window):
+	 * nothing starts again. */
+	OBSBasic *main = OBSBasic::Get();
+	if (!main || main->clearingFailed) {
+		return;
+	}
+	/* The module does nothing unless a switch was left without its CHANGED event; no NDI module: no such proc */
+	calldata_t cd = {};
+	proc_handler_call(obs_get_proc_handler(), "ctd_ndi_switch_over", &cd);
+	calldata_free(&cd);
+}
+
 static void CtdNdiLaunchDisabledProc(void *, calldata_t *cd)
 {
 	calldata_set_bool(cd, "disabled", ctd_opt_no_ndi);

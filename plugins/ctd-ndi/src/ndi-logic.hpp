@@ -345,6 +345,81 @@ enum class SenderState { Off, Paused, Disabled, Inactive, NoSize, BadName, NameT
 SenderState DecideSender(const SenderInputs &in);
 const char *SenderStateText(SenderState state);
 
+/* The name a per-source sender publishes under: its own name from the filter's settings, or, when that is blank (or
+ * cleans to nothing), the name of the source the filter is on. Cleaned either way; empty when neither is usable. */
+std::string SenderNameFor(const std::string &requestedName, const std::string &sourceName);
+
+/* Everything a per-source sender's decision depends on that can change without the filter being told. video_tick
+ * compares SenderSignature() of these with the one last decided on, every frame, so it holds only numbers: no strings
+ * are read or hashed there. */
+struct SenderSignatureInputs {
+	bool ndiOn = false;
+	bool paused = false;
+	uint64_t runGeneration = 0;
+	uint64_t settingsGeneration = 0;
+	/* counts renames of the source the filter is on (its "rename" signal): a sender with a blank name of its own
+	 * uses the source's name, so it has to be decided again after one */
+	uint64_t sourceNameGeneration = 0;
+	bool filterEnabled = false;
+	uint64_t sourceId = 0; /* which source the filter is on (its address), 0 for none */
+	bool sourceActive = false;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	bool hasVideo = false;
+};
+
+/* Never 0: 0 means "nothing decided yet" */
+uint64_t SenderSignature(const SenderSignatureInputs &in);
+
+/* -------------------------------------------------------------------------
+ * When senders may start: not while OBS is still loading, not during a profile
+ * or scene collection switch, not from exit on
+ * ---------------------------------------------------------------------- */
+
+/* OBS says when a switch starts (PROFILE_CHANGING / SCENE_COLLECTION_CHANGING) and when it has worked (the CHANGED
+ * events), but not when it fails partway: then no CHANGED ever comes. The CTD OBS app therefore also says when its
+ * switch code has returned, however it ended (SwitchOver; proc ctd_ndi_switch_over). UI thread only. */
+class SwitchGate {
+public:
+	enum class Event {
+		FinishedLoading, /* OBS_FRONTEND_EVENT_FINISHED_LOADING */
+		Changing,        /* a profile or scene collection switch starts: every sender stops */
+		Changed,         /* it worked */
+		SwitchOver,      /* the app's switch code has returned, however it ended; no other switch runs */
+		Exit,            /* OBS_FRONTEND_EVENT_EXIT, or the module unloads: final */
+	};
+
+	/* Returns true when the senders should be checked now: they were held back and may start again */
+	bool On(Event event);
+
+	/* A switch is under way (also before the first collection has loaded, and from exit on): no sender starts */
+	bool Switching() const { return switching; }
+	/* OBS has finished loading and isn't exiting: the program and vertical senders may exist */
+	bool Loaded() const { return loaded; }
+	bool Exited() const { return exited; }
+
+private:
+	bool switching = true;
+	bool loaded = false;
+	bool exited = false;
+};
+
+/* -------------------------------------------------------------------------
+ * The program and vertical senders
+ * ---------------------------------------------------------------------- */
+
+enum class CanvasSendAction {
+	None,    /* leave it as it is */
+	Stop,    /* stop it */
+	Start,   /* start it */
+	Restart, /* stop it, then start it on the video that exists now */
+};
+
+/* wanted: it should be sending. active: its output runs. sameVideo: the output runs on the video its canvas has now.
+ * A canvas whose video was remade (a new size) or removed has freed the old one, so an output still on the old one
+ * must never be left running: it is stopped, and started again if there is a video to send. */
+CanvasSendAction DecideCanvasSend(bool wanted, bool active, bool sameVideo, bool videoExists);
+
 /* The size a sender's canvas gets for a source of width x height: even, at least 2, at most 4096 per side, aspect kept
  * when it has to shrink. 0 x 0 for a source with no size. */
 void SenderCanvasSize(uint32_t width, uint32_t height, uint32_t &outWidth, uint32_t &outHeight);
