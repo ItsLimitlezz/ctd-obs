@@ -97,7 +97,7 @@ source uses the profile) starts, and its first look is waited for (up to 4 s).
 ```
 
 **`KickPublisher`** `{serverId?, path}` — drops the camera publishing to `path` so it reconnects. Only on a profile with
-"Allow CTD Relay · Feeds to change this MediaMTX".
+"Allow CTD OBS to change this MediaMTX".
 
 ```json
 {"ok": true, "message": "Kicked the publisher of \"mob944\": the camera should reconnect."}

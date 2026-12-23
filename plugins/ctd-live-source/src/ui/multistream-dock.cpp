@@ -1,7 +1,16 @@
 /*
- * The CTD Relay dock (SPEC section 5.5): connect by pairing, pick this OBS's profile, see its destinations,
- * alerts and chat live, send OBS's stream to the profile, pull its overlays in as browser sources on the right canvas,
- * ask CTD Overlay for new ones, and read the hub's shared timecode.
+ * The CTD Relay dock (SPEC section 5.5), the main CTD dock: everything that is set up, on a few pages (relay-pages.h).
+ *
+ * - Stream: connect by pairing, pick this OBS's profile, see its destinations and alerts live, send OBS's stream to
+ *   the profile, and read the hub's shared timecode.
+ * - Show profile: the show profile in use and the others (show-section.cpp; CTD OBS only).
+ * - Overlays: CTD Overlay's overlays (overlays-dock.cpp, once a dock of its own), and behind "More overlay tools" this
+ *   dock's older overlay box: one source per scene, switching sources to this profile, asking CTD Overlay for one.
+ * - Feeds: the incoming camera feeds, their issues and the sync groups (feeds-dock.cpp, once a dock of its own).
+ * - Chat: every platform's chat.
+ *
+ * A page that isn't in view is hidden, so whatever it does only while shown (the Feeds page's polling, the Overlays
+ * page's scan of the scene collection) stops, as it did when that page was a dock.
  *
  * All network work happens on the client's threads (multistream.c); this widget only reads its snapshot twice a second
  * and does the OBS-side changes, on the UI thread where the frontend API wants them.
@@ -31,6 +40,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QStackedWidget>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -53,6 +63,8 @@
 #include "chat-emotes.hpp"
 #include "icons.hpp"
 #include "overlay-sources.hpp"
+#include "page-tabs.hpp"
+#include "relay-pages.h"
 #include "show-section.hpp"
 
 namespace {
@@ -692,10 +704,29 @@ public:
 	explicit MultiStreamDock(QWidget *parent) : QWidget(parent)
 	{
 		ctd::applyTheme(this);
-		/* scrolls instead of squashing, so the dock fits (and docks into) any area */
-		auto *layout = new QVBoxLayout(ctd::scrollBody(this));
-		layout->setSpacing(10);
-		layout->addLayout(ctdHeader(this, "relay-64.png", uiText("Relay.Title")));
+		/* the name and the page tabs stay put; the page under them scrolls */
+		auto *root = new QVBoxLayout(this);
+		root->setContentsMargins(0, 0, 0, 0);
+		root->setSpacing(0);
+		auto *head = new QVBoxLayout();
+		head->setContentsMargins(9, 9, 9, 0);
+		head->setSpacing(8);
+		head->addLayout(ctdHeader(this, "relay-64.png", uiText("Relay.Title")));
+		tabs_ = new ctd::PageTabs(this);
+		head->addWidget(tabs_);
+		root->addLayout(head);
+		stack_ = new QStackedWidget(this);
+		/* transparent in the theme and in brand.hpp: the dock shows through */
+		stack_->setObjectName("ctdBody");
+		root->addWidget(stack_, 1);
+		static const char *const pageNames[CTD_RELAY_PAGE_COUNT] = {"Relay.Page.Stream", "Relay.Page.Show",
+									    "Relay.Page.Overlays", "Relay.Page.Feeds",
+									    "Relay.Page.Chat"};
+		for (const char *name : pageNames)
+			tabs_->add(uiText(name));
+
+		/* ---- Stream: the connection, this computer's profile, where the stream goes ---- */
+		auto *layout = scrollPage(stack_);
 
 		/* connection (H18) */
 		auto *connection = new QHBoxLayout();
@@ -763,22 +794,6 @@ public:
 		clock_->hide();
 		layout->addWidget(clock_);
 
-		/* incoming feeds: the Feeds dock (feeds, issues, sync groups) and its servers belong to CTD Relay */
-		auto *feedsRow = new QHBoxLayout();
-		auto *openFeeds = ctd::button(new QPushButton(uiText("Relay.OpenFeeds"), this));
-		openFeeds->setToolTip(uiText("Relay.OpenFeeds.Tooltip"));
-		auto *feedServers = ctd::button(new QPushButton(uiText("Relay.FeedServers"), this));
-		feedServers->setToolTip(uiText("Relay.FeedServers.Tooltip"));
-		feedsRow->addWidget(openFeeds, 1);
-		feedsRow->addWidget(feedServers, 1);
-		layout->addLayout(feedsRow);
-		connect(openFeeds, &QPushButton::clicked, this, [] { ctd_feeds_dock_show(); });
-		connect(feedServers, &QPushButton::clicked, this, [] { ctd_servers_dialog_open(); });
-
-		/* show profiles (T12): hidden on stock OBS */
-		showProfiles_ = new ShowProfilesSection(this);
-		layout->addWidget(showProfiles_);
-
 		/* destinations and alerts (H20, H23, H25) */
 		auto *destinationsBox = new QGroupBox(uiText("Relay.Destinations"), this);
 		auto *destinationsLayout = new QVBoxLayout(destinationsBox);
@@ -805,8 +820,41 @@ public:
 		ctd::eyebrowTitle(destinationsBox);
 		layout->addWidget(destinationsBox, 1);
 
+		/* ---- Show profile (T12): its tab is hidden on stock OBS ---- */
+		auto *showLayout = scrollPage(stack_);
+		showProfiles_ = new ShowProfilesSection(this);
+		showLayout->addWidget(showProfiles_);
+		showLayout->addStretch(1);
+
+		/* ---- Overlays: CTD Overlay's overlays (overlays-dock.cpp); this dock's older tools behind a button ---- */
+		overlayPages_ = new QStackedWidget(stack_);
+		overlayPages_->setObjectName("ctdBody");
+		stack_->addWidget(overlayPages_);
+		/* in a scrolling body like the other pages: the overlays need some height, and a page that can't
+		 * shrink would stop the whole dock from fitting a small area */
+		auto *overlaysScroll = new ctd::ScrollBody(overlayPages_, 120);
+		auto *overlaysMain = new QWidget(overlaysScroll);
+		overlaysMain->setObjectName("ctdBody");
+		overlaysScroll->setWidget(overlaysMain);
+		auto *overlaysMainLayout = new QVBoxLayout(overlaysMain);
+		overlaysMainLayout->setContentsMargins(0, 0, 0, 0);
+		overlaysMainLayout->setSpacing(0);
+		overlaysMainLayout->addWidget(ctd_overlays_page_create(overlaysMain), 1);
+		auto *moreTools = ctd::button(new QPushButton(uiText("Relay.Overlays.More"), overlaysMain));
+		moreTools->setToolTip(uiText("Relay.Overlays.More.Tooltip"));
+		auto *moreToolsRow = new QHBoxLayout();
+		moreToolsRow->setContentsMargins(10, 0, 10, 10);
+		moreToolsRow->addWidget(moreTools);
+		overlaysMainLayout->addLayout(moreToolsRow);
+		overlayPages_->addWidget(overlaysScroll);
+		layout = scrollPage(overlayPages_);
+		auto *lessTools = ctd::button(new QPushButton(uiText("Relay.Overlays.Back"), this));
+		layout->addWidget(lessTools, 0, Qt::AlignLeft);
+		QObject::connect(moreTools, &QPushButton::clicked, this, [this] { overlayPages_->setCurrentIndex(1); });
+		QObject::connect(lessTools, &QPushButton::clicked, this, [this] { overlayPages_->setCurrentIndex(0); });
+
 		/* overlays (H21, H22) */
-		auto *overlaysBox = new QGroupBox(uiText("Relay.Overlays"), this);
+		auto *overlaysBox = new QGroupBox(uiText("Relay.Overlays.Tools"), this);
 		auto *overlaysLayout = new QVBoxLayout(overlaysBox);
 		overlaysLayout->setSpacing(8);
 		overlays_ = new QListWidget(overlaysBox);
@@ -856,15 +904,21 @@ public:
 		overlaysLayout->addWidget(askStatus_);
 		ctd::eyebrowTitle(overlaysBox);
 		layout->addWidget(overlaysBox);
+		layout->addStretch(1);
 
-		/* chat (H24) */
-		auto *chatBox = new QGroupBox(uiText("Relay.Chat"), this);
+		/* ---- Feeds: the incoming camera feeds, their issues, the sync groups (feeds-dock.cpp) ---- */
+		stack_->addWidget(ctd_feeds_page_create(stack_));
+
+		/* ---- Chat (H24): the list fills the page ---- */
+		auto *chatBox = new QWidget(stack_);
+		chatBox->setObjectName("ctdBody");
+		stack_->addWidget(chatBox);
 		auto *chatLayout = new QVBoxLayout(chatBox);
 		chatLayout->setSpacing(8);
 		chat_ = new ctd::emotes::HtmlView(chatBox);
 		chat_->setOpenExternalLinks(true);
 		chat_->setMinimumHeight(100);
-		chatLayout->addWidget(chat_);
+		chatLayout->addWidget(chat_, 1);
 		/* the CTD Producer dock has the chat with viewers per platform, filters and a list that holds still */
 		auto *producer = ctd::button(new QPushButton(uiText("Relay.OpenProducer"), chatBox));
 		producer->setToolTip(uiText("Relay.OpenProducer.Tooltip"));
@@ -874,8 +928,13 @@ public:
 			proc_handler_call(obs_get_proc_handler(), "ctd_producer_show", &cd);
 			calldata_free(&cd);
 		});
-		ctd::eyebrowTitle(chatBox);
-		layout->addWidget(chatBox, 1);
+
+		tabs_->onSelected = [this](int index) {
+			stack_->setCurrentIndex(index);
+			if (index == CTD_RELAY_PAGE_OVERLAYS)
+				overlayPages_->setCurrentIndex(0); /* the overlays themselves first, each time */
+		};
+		tabs_->select(CTD_RELAY_PAGE_STREAM);
 
 		QObject::connect(connect_, &QPushButton::clicked, this, [this] { connectClicked(); });
 		QObject::connect(server_, &QLineEdit::editingFinished, this,
@@ -968,8 +1027,9 @@ public:
 		clockTimer_->stop();
 	}
 
-	/* ctd_relay_show_pairing (CTD OBS's first-run step): the dock in view, ready for CTD Relay's address */
-	void showPairing()
+	/* ctd_relay_dock_show_page: the dock in view, on that page (the first one when that page isn't there: Show
+	 * profile on stock OBS) */
+	void showPage(enum ctd_relay_page page)
 	{
 		for (QWidget *w = parentWidget(); w; w = w->parentWidget()) {
 			if (auto *dock = qobject_cast<QDockWidget *>(w)) {
@@ -979,6 +1039,13 @@ public:
 				break;
 			}
 		}
+		tabs_->select(ctd_relay_page_shown(page, showProfiles_->available()));
+	}
+
+	/* ctd_relay_show_pairing (CTD OBS's first-run step): the dock in view, ready for CTD Relay's address */
+	void showPairing()
+	{
+		showPage(CTD_RELAY_PAGE_STREAM);
 		struct ms_snapshot s;
 		ms_snapshot_get(&s);
 		const bool linked = s.link != MS_DISCONNECTED;
@@ -990,6 +1057,20 @@ public:
 	}
 
 private:
+	/* A page that scrolls instead of squashing, so the dock fits (and docks into) any area. Returns the layout its
+	 * content goes in. */
+	static QVBoxLayout *scrollPage(QStackedWidget *stack)
+	{
+		auto *scroll = new ctd::ScrollBody(stack, 120);
+		auto *body = new QWidget(scroll);
+		body->setObjectName("ctdBody");
+		scroll->setWidget(body);
+		stack->addWidget(scroll);
+		auto *layout = new QVBoxLayout(body);
+		layout->setSpacing(10);
+		return layout;
+	}
+
 	void connectClicked()
 	{
 		struct ms_snapshot s;
@@ -1075,8 +1156,15 @@ private:
 		multitrackWarning_->setVisible(connected_ && obsMultitrackEnabled());
 		checkRelayStream(false);
 		showProfiles_->refresh();
+		/* no show profiles on stock OBS: no page for them */
+		tabs_->setTabVisible(CTD_RELAY_PAGE_SHOW, showProfiles_->available());
+		tabs_->setAttention(CTD_RELAY_PAGE_SHOW, showProfiles_->asks());
 		struct ms_snapshot s;
 		ms_snapshot_get(&s);
+		/* the Stream page has something to do: approve the pairing, a connection that broke, or the stream's
+		 * encoder to fix (not "never connected": CTD OBS works without CTD Relay too) */
+		tabs_->setAttention(CTD_RELAY_PAGE_STREAM,
+				    s.link == MS_PAIRING || s.link == MS_ERROR || !preflight_->isHidden());
 		address_->setContext(QString::fromUtf8(s.profile_id), s.overlays);
 		if (s.seq != lastSeq_) {
 			lastSeq_ = s.seq;
@@ -2082,6 +2170,9 @@ private:
 	}
 	QLabel *shareStatus_;
 	QComboBox *profile_;
+	ctd::PageTabs *tabs_;
+	QStackedWidget *stack_;        /* one page per enum ctd_relay_page, in its order */
+	QStackedWidget *overlayPages_; /* the Overlays page: the overlays, or the older tools */
 	ShowProfilesSection *showProfiles_;
 	QLabel *session_;
 	QLabel *clock_;
@@ -2143,6 +2234,18 @@ static void procShowPairing(void *, calldata_t *)
 		relayDock->showPairing();
 }
 
+extern "C" void ctd_relay_dock_show_page(const char *page)
+{
+	if (relayDock)
+		relayDock->showPage(ctd_relay_page_from(page, CTD_RELAY_PAGE_STREAM));
+}
+
+/* void ctd_relay_show_page(in string page): UI thread only. "stream", "show", "overlays", "feeds" or "chat" */
+static void procShowPage(void *, calldata_t *data)
+{
+	ctd_relay_dock_show_page(calldata_string(data, "page"));
+}
+
 extern "C" void ctd_multistream_dock_register(void)
 {
 	auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
@@ -2153,4 +2256,5 @@ extern "C" void ctd_multistream_dock_register(void)
 	}
 	relayDock = dock;
 	proc_handler_add(obs_get_proc_handler(), "void ctd_relay_show_pairing()", procShowPairing, nullptr);
+	proc_handler_add(obs_get_proc_handler(), "void ctd_relay_show_page(in string page)", procShowPage, nullptr);
 }

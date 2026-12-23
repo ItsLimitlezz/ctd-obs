@@ -640,6 +640,9 @@ static void test_flows(void)
 	show_bundle_free(&pulled);
 	meta = show_store_meta(ID);
 	CHECK(!cj_get_bool(meta, "dirty", true) && cj_get_int(meta, "baseRevision", 0) == 2);
+	/* the head came from CTD Relay and nothing has loaded it: the dock asks before an Update goes on top of it */
+	CHECK(cj_get_int(meta, "pulledSeq", 0) == cj_get_int(meta, "headSeq", -1));
+	CHECK(cj_get_int(meta, "appliedSeq", 0) != cj_get_int(meta, "headSeq", 0));
 	cj_free(meta);
 	/* pulling it again: already here */
 	CHECK(show_flow_pull(&ops, RELAY_PROFILE, 0, NULL, scratch, &out));
@@ -672,6 +675,9 @@ static void test_flows(void)
 
 	/* conflict: this machine saves (dirty) while Mac Studio saves revision 3 */
 	local_save(ID, "Mine A");
+	meta = show_store_meta(ID);
+	CHECK(cj_get_int(meta, "pulledSeq", 0) < cj_get_int(meta, "headSeq", 0)); /* a save here is the head now */
+	cj_free(meta);
 	other_machine_saves(&f, "Theirs 3");
 	CHECK(!show_flow_save_up(&ops, ID, NULL, -1, scratch, NULL, &out));
 	CHECK(out.conflict && out.head == 3 && f.head == 3);

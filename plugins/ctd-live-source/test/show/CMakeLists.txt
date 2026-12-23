@@ -26,6 +26,7 @@ target_sources(
   PRIVATE
     unit-main.c
     assets-test.c
+    card-test.c
     devices-test.c
     export-test.c
     ini-test.c
@@ -36,6 +37,7 @@ target_sources(
     sync-test.c
     "${_ctd_show_src}/assets.c"
     "${_ctd_show_src}/bundle.c"
+    "${_ctd_show_src}/card.c"
     "${_ctd_show_src}/devices-identity.c"
     "${_ctd_show_src}/devices.c"
     "${_ctd_show_src}/export.c"

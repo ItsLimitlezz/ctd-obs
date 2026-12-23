@@ -2,7 +2,7 @@
     CTD OBS: the top-level CTD menu (integration gaps 3 and 19).
 
       CTD
-        CTD Relay / CTD Relay · Feeds / Vertical
+        CTD Relay / CTD Producer / Vertical
                                           the docks' own show/hide actions
         Feed Servers…                     the CTD plugin's feed servers window
                                           (incoming feeds are part of CTD Relay;
@@ -57,11 +57,9 @@
 #include <QMenuBar>
 
 /* Dock ids of CTD OBS's built-in modules, in menu order. These are the modules' saved dock ids; never rename them
- * ("ctd-hub" is the CTD Relay · Feeds dock: the id is from before it was renamed, so saved layouts keep working;
- * "ctd_producer" is the CTD Producer dock: viewers per platform and the merged chat; "ctd-overlays" is the CTD Overlays
- * dock: CTD Overlay's overlays, template updates and the template kit, through CTD Relay). */
-static const char *const kCtdMenuDocks[] = {"ctd-multistream", "ctd_producer", "ctd-overlays", "ctd-hub",
-					    "VerticalCanvasDock"};
+ * ("ctd-multistream" is the CTD Relay dock, the main one: its pages hold what the CTD Overlays and CTD Relay · Feeds
+ * docks did until December 2026; "ctd_producer" is the CTD Producer dock: viewers and the merged chat). */
+static const char *const kCtdMenuDocks[] = {"ctd-multistream", "ctd_producer", "VerticalCanvasDock"};
 
 /* The CTD plugin's module (plugins/ctd-live-source) */
 static const char *const kCtdPluginModule = "ctd-live-source";

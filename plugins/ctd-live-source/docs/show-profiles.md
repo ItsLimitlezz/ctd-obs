@@ -19,7 +19,8 @@ M3 (sync client, T11) and M4 (fix-mapping dialog, T13) build on.
 | `store.c/h` | T7 local store: versioned bundles, checksums, asset cache, pruning, device maps | no |
 | `apply.c` | T7 guard, staged apply → swap → verify → rollback | yes |
 | `show.c/h` | The API for the dock, M3 and M4; state, worker, hooks | yes |
-| `src/ui/show-section.cpp` | T12 dock section in CTD Relay (+ M3: Save to CTD Relay, downloads, conflict, progress) | Qt |
+| `card.c/h` | The Show profile card's decisions: where an Update goes, the card's state, the one list | no |
+| `src/ui/show-section.cpp` | The Show profile card, on the CTD Relay dock's Show profile page: words and widgets for `card.c` | Qt |
 | `tar.c/h` | M3: the bundle as Relay stores it: a deterministic ustar of collection.json + profile files | no |
 | `sync-core.c/h` | M3: sync status, request bodies, conflict plans, the offline queue (`show-sync.json`) | no |
 | `sync-flow.c/h` | M3: save up / pull / Keep mine · Take theirs · Save as new, against a table of Relay operations | no |
@@ -77,7 +78,7 @@ the plugin's verify step.
   false to abort the switch; OBS stays as it was.
 - Secrets from Relay (`GET …/secrets`, `show:secrets`): write them into the profile's `local.json` `secrets` with the
   same `"<uuid>|<pointer>"` keys as `manifest.secrets[]` (`show_store_save` merges `bundle.local`).
-- State shown in the dock comes from `meta.json` (`dirty`, `baseRevision`, `relayProfileId`).
+- State shown in the dock comes from `meta.json` (`dirty`, `baseRevision`, `relayProfileId`, `checkedAt`, `pulledSeq`).
 
 ## For M4 (fix-mapping dialog, T13)
 
@@ -88,6 +89,43 @@ the plugin's verify step.
   dialog when a slot scored below 70. Save confirmed choices with `show_store_write_device_map(id, machine, map)`;
   `show_machine_name()` gives `machine`. Changing a device is not a switch and is allowed while live.
 
+## The Show profile card (what the user sees)
+
+The card is the **Show profile** page of the CTD Relay dock (the page's name gets a small dot while the card asks something). `card.c` decides, `show-section.cpp` shows; nothing else calls the dock API.
+
+- **On top: the show profile in use**, one sentence, one button.
+  - **Update** (no question): the setup loaded now is saved here as a new revision and sent to CTD Relay, as one job
+    (`show_sync_update`). The sentence afterwards comes from the state, so it reads the same after a restart:
+    "Updated just now. Saved here and on CTD Relay." With nothing changed it says "Up to date, checked just now" (the
+    time is `meta.checkedAt`, written by every save that worked, changed or not) and the revision still goes up when
+    CTD Relay doesn't have it.
+  - **Save this setup…** when no show profile is in use: asks the name, then the same save and send
+    (`show_sync_save_new`), and switches to the new show profile so it is the one in use (not while live).
+- **Where an Update goes** (`show_send_plan`, tested in `card-test.c`):
+
+  | Situation | What happens | The card says |
+  | --- | --- | --- |
+  | CTD Relay connected and allowed | uploaded now; a first upload links it to the CTD Relay profile chosen in the dock | Saved here and on CTD Relay |
+  | CTD Relay paired but out of reach | saved here, put in the retry queue (`show-sync.json`) | goes to CTD Relay by itself when connected again |
+  | No CTD Relay at all | saved here | Connect CTD Relay to keep a copy there too |
+  | Connected without `show:read` / `show:write` | saved here | not allowed yet, with the Allow button (`ms_request_scopes`) |
+  | Never sent, no CTD Relay profile chosen | saved here | choose a CTD Relay profile |
+  | Never sent, the chosen CTD Relay profile holds another show profile of this computer | saved here, **not** sent (it would put two show profiles on one CTD Relay profile) | choose a different CTD Relay profile |
+  | CTD Relay has a version this computer doesn't (409) | saved here; the card asks which one to keep | the question below |
+
+- **The question** is asked in the card, never in a window: "Use this computer's" (*Keep mine*), "Use the one on CTD
+  Relay" (*Take theirs*; for the show profile in use it is loaded too, unless an output runs), and, quieter, "Keep both"
+  (*Save as new profile*) and "Decide later". The same question is asked before an Update would go on top of a newer
+  version that was downloaded but never loaded (`meta.pulledSeq` = the head and `appliedSeq` isn't: `show_entry.
+  relay_unloaded`); `show_sync_update` refuses that Update unless the user chose it.
+- **A newer version on CTD Relay** with nothing new here: "CTD Relay has a newer version" and **Load it** (off while
+  live).
+- **Below: one list** of every other show profile, this computer's and CTD Relay's together (`show_card_rows`), each
+  with one short line and **Switch**. Switch asks once, downloads first when CTD Relay has it newer or it isn't here
+  yet, and is off while live.
+- **More**: Save as new…, Go back to the last saved version…, Devices…, Delete.
+- No revision numbers in the card; CTD Relay's number for a show profile is in the row's tooltip.
+
 ## M3: sync with CTD Relay (T11)
 
 Relay API v1.9 (ctd-relay `docs/API.md` section 14). The flows are pure C (`sync-flow.c`) and run in `ctd-show-unit`
@@ -95,28 +133,30 @@ against an in-memory Relay; `sync.c` plugs in HTTP.
 
 - **Pairing** asks for `show:read`, `show:write` and `show:secrets` too. A machine paired before this needs to pair
   again (scopes can't be added to a token); until then a sync says so in the dock.
-- **Save to CTD Relay** (never automatic). For the active profile the current setup is saved locally first (Update).
-  Then the newest local revision: tar it (`tar.c`, deterministic, so the same revision has the same `bundleSha256`),
+- **Sending to CTD Relay** (the second half of Update, or the retry queue; never without a press of Update).
+  The newest local revision: tar it (`tar.c`, deterministic, so the same revision has the same `bundleSha256`),
   `POST /blobs/check` (bundle + every `manifest.assets[]`), `PUT /blobs/{sha}?kind=` for what's missing (S2
   `http_put_file`), `POST /profiles/{id}/show/revisions` with `parentRevision = baseRevision` and the values of
   `manifest.secrets[]` from `local.json` in `secrets[]`. A profile not linked yet is linked to the Relay profile chosen
   in the dock (`show_store_set_relay_link`).
 - **Conflict.** FFmpeg's HTTP doesn't return the body of a 4xx, so a refused save asks `GET /profiles/{id}/show`: a head
-  other than the parent is a conflict (409), otherwise a limit (413). The dock asks:
-  - *Keep mine*: saved again with `parentRevision = head`, so theirs stays in Relay's history.
-  - *Take theirs*: Relay's head is downloaded into this profile; yours stays as an older local revision.
-  - *Save as new profile*: yours is copied into a new local-only profile "<name> (mine)", then this one takes theirs.
-  - *Decide later*: nothing changes; it stays "Not backed up".
-- **Offline** (unreachable, 5xx, 429): local-first, nothing changes; the save-up is queued in `show-sync.json` and
-  retried with back-off (15 s, 30 s … 10 min) while the dock is connected.
-- **Pull.** Relay profiles with a show profile that isn't on this machine are listed under "On CTD Relay": Download, or
-  Download and switch. Every 2 s the client compares `GET /profiles` items' `show.headRevision` (refetched on
+  other than the parent is a conflict (409), otherwise a limit (413). The card asks (see above):
+  - *Keep mine* ("Use this computer's"): saved again with `parentRevision = head`, so theirs stays in Relay's history.
+  - *Take theirs* ("Use the one on CTD Relay"): Relay's head is downloaded into this profile; yours stays as an older
+    local revision. For the show profile in use it is then loaded, unless an output is running.
+  - *Save as new profile* ("Keep both"): yours is copied into a new local-only profile "<name> (mine)", then this one
+    takes theirs.
+  - *Decide later*: nothing changes; the card says "Changed here and on CTD Relay" and the next Update asks again.
+- **Offline** (unreachable, 5xx, 429, or not connected when Update is pressed): local-first, nothing changes; the
+  upload is queued in `show-sync.json` and retried with back-off (15 s, 30 s … 10 min) while the dock is connected.
+- **Pull.** Relay profiles with a show profile that isn't on this machine are in the card's one list: Switch downloads
+  one, then switches to it. Every 2 s the client compares `GET /profiles` items' `show.headRevision` (refetched on
   `show.changed`, now in the event types) with each local copy. A copy that is behind and has nothing unsaved is
   downloaded automatically (bundle, its sha256 checked, then the blobs it lacks, then `…/secrets` when the token has
-  `show:secrets`) and saved with `SHOW_SAVE_RELAY`. Nothing is applied to OBS: the active profile shows "Update ready"
-  and "Update now" switches to it (refused while live). A copy that is behind *and* has unsaved changes shows "Changed on
-  Relay" and goes through the conflict choice on the next save.
-- **Progress**: step + bytes in the dock while a transfer runs.
+  `show:secrets`) and saved with `SHOW_SAVE_RELAY`. Nothing is applied to OBS: the card says "CTD Relay has a newer
+  version" and "Load it" switches to it (refused while live). A copy that is behind *and* has unsaved changes shows
+  "Changed here and on CTD Relay" and goes through the question on the next Update.
+- **Progress**: one line in the card ("Sending to CTD Relay… 5 of 12") while a transfer runs.
 
 ## M4: device mapping (T11 scoring + T13 dialog)
 

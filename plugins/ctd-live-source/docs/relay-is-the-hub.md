@@ -19,16 +19,23 @@ that to go away.
 Nothing was removed: the stream list, Add all live streams and the grids, auto-add, Create path, kick and remove,
 the issues panel with its fixes, the sync groups and the sync clip all work as before.
 
-It is a second dock rather than more sections inside the CTD Relay dock because that dock already holds the
+It was a second dock rather than more sections inside the CTD Relay dock because that dock already held the
 connection, the profile, Show Profiles, destinations, overlays and chat; adding a stream table, an issues list and a
-sync tree would make it too tall to dock beside the preview. Both docks belong to CTD Relay and are named so.
+sync tree would have made it too tall to dock beside the preview.
+
+**December 2026: a page, not a dock.** Four CTD docks were too many. The CTD Relay dock now has pages (Stream, Show
+profile, Overlays, Feeds, Chat), which solves the height problem another way: only one page shows at a time. The
+Feeds dock is the **Feeds** page, with the same sections and controls; **Incoming feeds…** is gone from the dock (the
+page's name is always in view) and **Feed servers…** is on the Feeds page. The checkbox on a server profile reads
+"Allow CTD OBS to change this MediaMTX". Where this document says "the Feeds dock", read "the Feeds page".
 
 ### What stays the same under the surface
 
 Kept on purpose, so nobody's set-up breaks:
 
-- **Dock id `ctd-hub`.** OBS saves window layouts by dock id, so the Feeds dock comes back where the old dock was.
-  CTD OBS's CTD menu also finds the dock by this id. Users never see it.
+- **Dock id `ctd-hub`.** While the feeds had a dock, it kept this id so saved window layouts put it back where the
+  old dock was. Since December 2026 no dock has it: a layout that names it loads as before, without that dock, and
+  `ctd_relay_page_from("ctd-hub")` (src/ui/relay-pages.c) still answers "the Feeds page" to whoever asks by the old id.
 - **`servers.json`** (the feed server profiles) and **`sync-groups.json`**: unchanged.
 - **`hub.json` → `feeds.json`** (auto-add per profile). The first time the Feeds dock reads its settings it copies
   `hub.json` to `feeds.json` and logs it. `hub.json` is left in place, so going back to an older plugin still works.

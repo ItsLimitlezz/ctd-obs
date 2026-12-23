@@ -83,6 +83,7 @@ target_sources(
     src/show/apply.c
     src/show/assets.c
     src/show/bundle.c
+    src/show/card.c
     src/show/device-map.c
     src/show/devices-identity.c
     src/show/devices.c
@@ -110,6 +111,7 @@ target_sources(
     src/ui/overlays-dock.cpp
     src/ui/producer-core.c
     src/ui/producer-dock.cpp
+    src/ui/relay-pages.c
     src/ui/servers-dialog.cpp
     src/ui/settings-section.cpp
     src/ui/show-section.cpp

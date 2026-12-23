@@ -64,6 +64,30 @@ bool producer_total_viewers(const struct producer_dest *dests, size_t count, lon
 /* 214 -> "214", 1234 -> "1,234", 15300 -> "15.3K", 2400000 -> "2.4M". Negative -> "—". */
 void producer_format_count(long long n, char *out, size_t size);
 
+/* ------------------------------------------------------------- how it is going --- */
+
+/* The one line under the viewers: whether the show is fine, or the one thing that is wrong. */
+enum producer_health {
+	PRODUCER_HEALTH_NONE,  /* nothing to say: not connected (the dock says that itself), or nothing switched on */
+	PRODUCER_HEALTH_READY, /* not live, nothing wrong */
+	PRODUCER_HEALTH_STARTING,   /* on its way to live */
+	PRODUCER_HEALTH_GOOD,       /* live on every destination that is switched on */
+	PRODUCER_HEALTH_RECOVERING, /* `count` of `total` dropped and CTD Relay is bringing them back */
+	PRODUCER_HEALTH_WAITING,    /* CTD Relay is waiting for this computer's stream */
+	PRODUCER_HEALTH_DOWN,       /* `count` of `total` failed and CTD Relay isn't retrying */
+};
+
+struct producer_health_out {
+	enum producer_health health;
+	size_t count; /* how many destinations the line is about (live ones for GOOD) */
+	size_t total; /* destinations that are switched on */
+	bool problem; /* something to fix: the dock links to where (the CTD Relay dock's Stream page) */
+};
+
+/* connected: CTD Relay answers and its status is known. states: one per destination that is switched on. The worst
+ * thing wins: down, then waiting for the stream, then recovering, then starting. */
+void producer_health(bool connected, const enum producer_state *states, size_t count, struct producer_health_out *out);
+
 /* ------------------------------------------------------------- chat --- */
 
 #define PRODUCER_CHAT_KEEP 500

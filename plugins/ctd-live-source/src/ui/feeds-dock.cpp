@@ -1,8 +1,8 @@
 /*
- * The "CTD Relay · Feeds" dock (SPEC 5.3, H9 to H12, H14): the incoming feeds on a feed server profile (MediaMTX), live,
- * with what each is and how its link is doing, and one click to put them in OBS; below them the issues and the sync
- * groups. It belongs to CTD Relay (there is no separate "CTD Hub"): the CTD Relay dock and CTD OBS's CTD menu open it.
- * Its dock id is still "ctd-hub", so saved window layouts keep restoring it.
+ * The Feeds page of the CTD Relay dock (SPEC 5.3, H9 to H12, H14; until December 2026 a dock of its own, "CTD Relay ·
+ * Feeds", id "ctd-hub"): the incoming feeds on a feed server profile (MediaMTX), live, with what each is and how its
+ * link is doing, and one click to put them in OBS; below them the issues and the sync groups. The CTD Relay dock
+ * (multistream-dock.cpp) makes it with ctd_feeds_page_create and holds it.
  *
  * It reads the profile's shared poller (src/api/poller.h) once a second and never calls the API itself. Every OBS
  * change (sources, scene items) happens here on the UI thread, where the frontend API wants it.
@@ -38,7 +38,6 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QDesktopServices>
-#include <QDockWidget>
 #include <QUrl>
 #include <QHeaderView>
 #include <QVBoxLayout>
@@ -60,7 +59,8 @@
 #include "../obs/sync-groups.h"
 #include "../sync/sync-plan.h"
 #include "../obs/servers.h"
-#include "icons.hpp"
+#include "brand.hpp"
+#include "relay-pages.h"
 #include "ui-workers.hpp"
 #include "../obs/ctd-settings.h"
 
@@ -206,7 +206,7 @@ public:
 		/* scrolls instead of squashing, so the dock fits (and docks into) any area */
 		auto *layout = new QVBoxLayout(ctd::scrollBody(this));
 		layout->setSpacing(10);
-		layout->addLayout(ctdHeader(this, "obs-plugin-64.png", uiText("Feeds.Title")));
+		/* no title of its own: the CTD Relay dock's tab says "Feeds" */
 
 		/* H9: the profile and its status */
 		auto *top = new QHBoxLayout();
@@ -228,7 +228,6 @@ public:
 		ctd::button(clip);
 		top->addWidget(profile_, 1);
 		top->addWidget(manage);
-		top->addWidget(clip);
 		layout->addLayout(top);
 		status_ = new QLabel(this);
 		status_->setWordWrap(true);
@@ -236,7 +235,12 @@ public:
 		layout->addWidget(status_);
 
 		/* H12 */
-		layout->addWidget(ctd::eyebrow(uiText("Feeds.Incoming"), this));
+		/* the sync clip sits beside the heading, not in the row above: as a page of the CTD Relay dock no row
+		 * may need more width than that dock's other pages */
+		auto *incomingRow = new QHBoxLayout();
+		incomingRow->addWidget(ctd::eyebrow(uiText("Feeds.Incoming"), this), 1, Qt::AlignVCenter);
+		incomingRow->addWidget(clip);
+		layout->addLayout(incomingRow);
 		auto *addAllRow = new QHBoxLayout();
 		addAll_ = new QPushButton(uiText("Feeds.AddAllLive"), this);
 		grid_ = new QComboBox(this);
@@ -291,12 +295,13 @@ public:
 		relayNote_->setOpenExternalLinks(true);
 		relayNote_->setTextInteractionFlags(Qt::TextBrowserInteraction);
 		layout->addWidget(relayNote_);
-		auto *relayTop = new QHBoxLayout();
+		/* one above the other: side by side they need more width than the CTD Relay dock's other pages */
+		auto *relayTop = new QVBoxLayout();
 		relayProfile_ = new QComboBox(this);
 		relayProfile_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		relayProfile_->setMinimumContentsLength(10);
 		relayAllow_ = ctd::button(new QPushButton(uiText("RelayFeed.Allow.Button"), this));
-		relayTop->addWidget(relayProfile_, 1);
+		relayTop->addWidget(relayProfile_);
 		relayTop->addWidget(relayAllow_);
 		layout->addLayout(relayTop);
 		relayFeeds_ = new QTreeWidget(this);
@@ -380,8 +385,13 @@ public:
 
 		/* F6 (docs/timecode-sync.md): the selected group's Auto-sync and Sync all, local members, nudges */
 		syncControls_ = new QWidget(this);
-		auto *controls = new QHBoxLayout(syncControls_);
-		controls->setContentsMargins(0, 0, 0, 0);
+		/* two rows, so the page stays as narrow as the rest of the CTD Relay dock */
+		auto *controlRows = new QVBoxLayout(syncControls_);
+		controlRows->setContentsMargins(0, 0, 0, 0);
+		auto *controls = new QHBoxLayout();
+		auto *members = new QHBoxLayout();
+		controlRows->addLayout(controls);
+		controlRows->addLayout(members);
 		autoSync_ = new QCheckBox(uiText("Feeds.Sync.AutoSync"), syncControls_);
 		autoSync_->setToolTip(uiText("Feeds.Sync.AutoSync.Tooltip"));
 		syncAll_ = new QPushButton(uiText("Feeds.Sync.SyncAll"), syncControls_);
@@ -399,11 +409,12 @@ public:
 		controls->addWidget(autoSync_);
 		controls->addWidget(syncAll_);
 		controls->addStretch(1);
-		controls->addWidget(addLocal_);
-		controls->addWidget(removeLocal_);
-		controls->addWidget(nudgeMinus_);
-		controls->addWidget(nudgeLabel_);
-		controls->addWidget(nudgePlus_);
+		members->addWidget(addLocal_);
+		members->addWidget(removeLocal_);
+		members->addStretch(1);
+		members->addWidget(nudgeMinus_);
+		members->addWidget(nudgeLabel_);
+		members->addWidget(nudgePlus_);
 		layout->addWidget(syncControls_);
 		syncControls_->hide();
 		connect(autoSync_, &QCheckBox::clicked, this, [this](bool on) {
@@ -2088,20 +2099,10 @@ private:
 
 } // namespace
 
-static QPointer<FeedsDock> feedsDock;
-
-/* Brings the dock into view (the CTD Relay dock's "Incoming feeds…"). UI thread only. */
+/* Brings the feeds into view: the CTD Relay dock, on its Feeds page. UI thread only. */
 extern "C" void ctd_feeds_dock_show(void)
 {
-	if (!feedsDock)
-		return;
-	for (QWidget *w = feedsDock->parentWidget(); w; w = w->parentWidget()) {
-		if (auto *dock = qobject_cast<QDockWidget *>(w)) {
-			dock->setVisible(true);
-			dock->raise();
-			break;
-		}
-	}
+	ctd_relay_dock_show_page(ctd_relay_page_name(CTD_RELAY_PAGE_FEEDS));
 }
 
 /* Module unload, first: the docks' and dialogs' network workers (ui-workers.hpp) stop and are waited for, before the
@@ -2116,14 +2117,7 @@ extern "C" void ctd_ui_workers_shutdown(void)
 		blog(LOG_WARNING, "[CTD] %d network call(s) of the docks didn't stop in time", p.running);
 }
 
-extern "C" void ctd_feeds_dock_register(void)
+QWidget *ctd_feeds_page_create(QWidget *parent)
 {
-	auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
-	auto *dock = new FeedsDock(main);
-	/* the id from when this was the "CTD Hub" dock: saved layouts (and CTD OBS's CTD menu) find it by this */
-	if (!obs_frontend_add_dock_by_id("ctd-hub", obs_module_text("Feeds.Title"), dock)) {
-		delete dock;
-		return;
-	}
-	feedsDock = dock;
+	return new FeedsDock(parent);
 }

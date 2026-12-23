@@ -1,4 +1,5 @@
-# CTD Producer dock logic tests (viewer totals, destination states, the merged chat ring): C only, no libobs, no Qt.
+# CTD Producer dock logic tests (viewer totals, destination states, the merged chat ring) and the names of the CTD
+# Relay dock's pages: C only, no libobs, no Qt.
 # Built from the plugin's CMakeLists (target ctd-producer-tests, not part of "all") or on its own:
 #   cmake -S test/producer -B build-producer-tests && cmake --build build-producer-tests && ctest --test-dir
 #   build-producer-tests
@@ -15,7 +16,8 @@ endif()
 set(_ctd_producer_src "${CMAKE_CURRENT_SOURCE_DIR}/../../src/ui")
 
 add_executable(ctd-producer-tests ${_ctd_producer_exclude})
-target_sources(ctd-producer-tests PRIVATE producer-test.c "${_ctd_producer_src}/producer-core.c")
+target_sources(
+  ctd-producer-tests PRIVATE producer-test.c "${_ctd_producer_src}/producer-core.c" "${_ctd_producer_src}/relay-pages.c")
 target_include_directories(ctd-producer-tests PRIVATE "${_ctd_producer_src}")
 if(MSVC)
   target_compile_definitions(ctd-producer-tests PRIVATE _CRT_SECURE_NO_WARNINGS)

@@ -70,8 +70,8 @@ void ctd_servers_dialog_open(void);
 struct obs_source;
 void ctd_servers_dialog_open_later(struct obs_source *source);
 
-/* src/ui/feeds-dock.cpp: the "CTD Relay · Feeds" dock (incoming feeds, issues, sync groups). UI thread only. */
-void ctd_feeds_dock_register(void);
+/* src/ui/feeds-dock.cpp: the incoming feeds, issues and sync groups, which are the CTD Relay dock's Feeds page: shows
+ * that dock on that page. UI thread only. */
 void ctd_feeds_dock_show(void);
 
 #ifdef __cplusplus

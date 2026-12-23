@@ -132,6 +132,39 @@ enum producer_state producer_dest_state(const char *phase, bool live, bool down)
 	return down ? PRODUCER_DOWN : PRODUCER_OFFLINE;
 }
 
+void producer_health(bool connected, const enum producer_state *states, size_t count, struct producer_health_out *out)
+{
+	size_t n[PRODUCER_DOWN + 1] = {0};
+	memset(out, 0, sizeof(*out));
+	if (!connected || !states || count == 0)
+		return;
+	for (size_t i = 0; i < count; i++)
+		if ((int)states[i] >= 0 && states[i] <= PRODUCER_DOWN)
+			n[states[i]]++;
+	out->total = count;
+	if (n[PRODUCER_DOWN]) {
+		out->health = PRODUCER_HEALTH_DOWN;
+		out->count = n[PRODUCER_DOWN];
+	} else if (n[PRODUCER_WAITING]) {
+		out->health = PRODUCER_HEALTH_WAITING;
+		out->count = n[PRODUCER_WAITING];
+	} else if (n[PRODUCER_RECOVERING]) {
+		out->health = PRODUCER_HEALTH_RECOVERING;
+		out->count = n[PRODUCER_RECOVERING];
+	} else if (n[PRODUCER_STARTING]) {
+		out->health = PRODUCER_HEALTH_STARTING;
+		out->count = n[PRODUCER_STARTING];
+	} else if (n[PRODUCER_LIVE]) {
+		/* the rest, if any, is idle (ended, or skipped by test mode): fine, and the line says how many are live */
+		out->health = PRODUCER_HEALTH_GOOD;
+		out->count = n[PRODUCER_LIVE];
+	} else {
+		out->health = PRODUCER_HEALTH_READY;
+	}
+	out->problem = out->health == PRODUCER_HEALTH_DOWN || out->health == PRODUCER_HEALTH_WAITING ||
+		       out->health == PRODUCER_HEALTH_RECOVERING;
+}
+
 long long producer_dest_viewers(const struct producer_dest *dest)
 {
 	if (!dest || !dest->live || !dest->has_viewers)

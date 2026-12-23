@@ -32,9 +32,8 @@ extern struct obs_source_info ctd_live_source_info;
 extern struct obs_source_info ctd_live_audio_source_info;
 extern struct obs_source_info ctd_relay_feed_source_info;
 
-/* src/ui/multistream-dock.cpp, src/ui/feeds-dock.cpp */
+/* src/ui/multistream-dock.cpp: the CTD Relay dock, with its pages (Stream, Show profile, Overlays, Feeds, Chat) */
 void ctd_multistream_dock_register(void);
-void ctd_feeds_dock_register(void);
 /* src/ui/feeds-dock.cpp: stops and waits for the docks' and dialogs' network workers (src/ui/ui-workers.hpp) */
 void ctd_ui_workers_shutdown(void);
 /* src/ui/failover-dialog.cpp: Tools ▸ CTD failover */
@@ -45,7 +44,8 @@ void ctd_nextcloud_ui_register(void);
 void ctd_nextcloud_ui_shutdown(void);
 /* src/ui/producer-dock.cpp: the CTD Producer dock (viewers per platform and the merged chat) */
 void ctd_producer_dock_register(void);
-/* src/ui/overlays-dock.cpp: the CTD Overlays dock (CTD Overlay's overlays, updates and the template kit) */
+/* src/ui/overlays-dock.cpp: the CTD Relay dock's Overlays page (CTD Overlay's overlays, updates and the template kit);
+ * registers the proc that shows it */
 void ctd_overlays_dock_register(void);
 void ctd_overlays_dock_shutdown(void);
 
@@ -82,8 +82,7 @@ bool obs_module_load(void)
 	ctd_multistream_dock_register();
 	ctd_servers_dialog_register();
 	ctd_producer_dock_register(); /* after the CTD Relay dock, whose connection it shows */
-	ctd_overlays_dock_register(); /* the same */
-	ctd_feeds_dock_register();
+	ctd_overlays_dock_register(); /* the proc that shows the CTD Relay dock's Overlays page */
 	keep_live_start(); /* B1: CTD apps' multiview scenes; reads its setting before Settings ▸ CTD shows it */
 	failover_start();  /* F2: before the scene collection loads (its settings travel in it) and before the issues */
 	ctd_failover_dialog_register();

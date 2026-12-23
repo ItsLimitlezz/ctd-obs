@@ -53,7 +53,7 @@ what is happening upstream, and to keep feeds aligned with each other.
 | Piece | What it is |
 |---|---|
 | **CTD Live Source** | The OBS source. One per feed. Add as many as you want to any scene. Only its display name changed (it was "CTD Live Source (SRT)"); its source type id stays as in v1 so existing scenes keep working. |
-| **CTD Relay · Feeds** | An OBS dock (Docks menu), the incoming-feeds side of CTD Relay (first shipped as "CTD Hub"; there is no separate CTD Hub, CTD Relay is the hub: [docs/relay-is-the-hub.md](docs/relay-is-the-hub.md)). Lists the server's streams, adds them to scenes, shows issues and sync groups. |
+| **CTD Relay · Feeds** | The **Feeds** page of the CTD Relay dock (a dock of its own until December 2026; where this document says "the Feeds dock", that page is meant), the incoming-feeds side of CTD Relay (first shipped as "CTD Hub"; there is no separate CTD Hub, CTD Relay is the hub: [docs/relay-is-the-hub.md](docs/relay-is-the-hub.md)). Lists the server's streams, adds them to scenes, shows issues and sync groups. |
 | **Server profiles** | Saved MediaMTX connections (address, ports, API, credentials). Sources point at a profile + path, never a raw URL. |
 | **Engine** | The connect/demux/decode/clock/audio/timecode core, with no libobs dependency (section 10). |
 | **ctd-live-probe** | A command-line tool built from the engine, used by CI and for debugging without OBS. |
@@ -174,7 +174,7 @@ the earlier v2 spec so existing notes stay valid.
   supported version in the README.
 - **H7.** The API being down, slow or unauthorised never affects playback. It shows as a profile status
   ("API unreachable", "API login failed") in the Feeds dock.
-- **H8.** **Optional config writes**, off unless "Allow CTD Relay · Feeds to change this MediaMTX" is ticked on the profile:
+- **H8.** **Optional config writes**, off unless "Allow CTD OBS to change this MediaMTX" is ticked on the profile:
   create a path, remove a path, and **kick a publisher** (`POST /v3/<protocol>conns/kick/<id>`) to force a stuck
   camera to reconnect. Every write asks for confirmation in the UI and is logged.
 

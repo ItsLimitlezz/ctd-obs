@@ -57,9 +57,13 @@ struct show_entry {
 	bool dirty;             /* "Not backed up": saved here, not on Relay yet */
 	bool active;            /* its collection is the one loaded in OBS now */
 	char *saved_at;         /* ISO 8601, "" when never */
+	char *checked_at;       /* ISO 8601: when a save last looked at the setup, changed or not ("" never) */
 	char *last_applied_at;  /* ISO 8601, "" when never switched to on this machine */
 	char *relay_profile_id; /* "" when local only */
 	int needs_reentry;      /* secrets from another machine that have no value here (last switch) */
+	/* Its newest revision came from CTD Relay and isn't the one loaded in OBS (only ever true for the active
+	 * profile; kept in meta.json, so it survives a restart): saving the loaded setup now would go on top of it. */
+	bool relay_unloaded;
 };
 
 struct show_state {

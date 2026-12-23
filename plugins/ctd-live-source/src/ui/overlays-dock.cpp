@@ -1,6 +1,7 @@
 /*
- * The CTD Overlays dock: everything about CTD Overlay from inside OBS, through CTD Relay (the hub; this dock never
- * talks to CTD Overlay itself). Three pages:
+ * The Overlays page of the CTD Relay dock (until December 2026 a dock of its own, "CTD Overlays"): everything about
+ * CTD Overlay from inside OBS, through CTD Relay (the hub; this page never talks to CTD Overlay itself). The CTD Relay
+ * dock (multistream-dock.cpp) makes it with ctd_overlays_page_create and holds it. Three pages of its own:
  *
  * - Overlays: every overlay the connected CTD Overlay server registered for this OBS's CTD Relay profile, with its
  *   template and version, its scenes, whether the server is online and whether this scene collection already shows it.
@@ -32,7 +33,6 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
-#include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -80,13 +80,12 @@ extern "C" {
 #include "../overlays-core.h"
 #include "brand.hpp"
 #include "overlay-sources.hpp"
+#include "relay-pages.h"
 
 namespace {
 
 namespace ov = ctd::overlays;
 
-constexpr const char *kOverlaysDockId = "ctd-overlays";
-constexpr const char *kRelayDockId = "ctd-multistream";
 constexpr int kRefreshMs = 500;
 constexpr int kCollectionScanMs = 3000;
 
@@ -146,18 +145,6 @@ QString taken(char *s)
 	QString out = s ? QString::fromUtf8(s) : QString();
 	free(s);
 	return out;
-}
-
-/* Shows one of OBS's docks by its id and brings it to the front (OBS names a dock's QDockWidget after its id). */
-void showDock(const char *id)
-{
-	auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
-	auto *dock = main ? main->findChild<QDockWidget *>(QString::fromLatin1(id)) : nullptr;
-	if (!dock)
-		return;
-	dock->setVisible(true);
-	dock->raise();
-	dock->activateWindow();
 }
 
 struct DataRef {
@@ -323,11 +310,7 @@ public:
 		layout->setContentsMargins(10, 10, 10, 10);
 		layout->setSpacing(8);
 
-		auto *head = new QHBoxLayout();
-		head->setSpacing(8);
-		head->addWidget(new ctd::Stripe(this), 0, Qt::AlignVCenter);
-		head->addWidget(ctd::eyebrow(uiText("Overlays.Title"), this), 1, Qt::AlignVCenter);
-		layout->addLayout(head);
+		/* no title of its own: the CTD Relay dock's tab says "Overlays" */
 		status_ = wrapped(QString(), this, "muted");
 		layout->addWidget(status_);
 
@@ -363,8 +346,6 @@ public:
 		*alive_ = false; /* downloads still running report to nobody */
 	}
 
-	void showDockWindow() { showDock(kOverlaysDockId); }
-
 protected:
 	void showEvent(QShowEvent *event) override
 	{
@@ -395,7 +376,8 @@ private:
 		emptyText_->setOpenExternalLinks(true);
 		emptyButton_ =
 			ctd::button(new QPushButton(uiText("Overlays.Empty.OpenRelay"), empty_), ctd::Role::Primary);
-		QObject::connect(emptyButton_, &QPushButton::clicked, this, [] { showDock(kRelayDockId); });
+		QObject::connect(emptyButton_, &QPushButton::clicked, this,
+				 [] { ctd_relay_dock_show_page(ctd_relay_page_name(CTD_RELAY_PAGE_STREAM)); });
 		emptyLayout->addWidget(emptyTitle_);
 		emptyLayout->addWidget(emptyText_);
 		emptyLayout->addWidget(emptyButton_, 0, Qt::AlignLeft);
@@ -1497,13 +1479,11 @@ private:
 	std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
-QPointer<OverlaysDock> overlaysDock;
-
-/* void ctd_overlays_show(): UI thread only. Shows the CTD Overlays dock. */
+/* void ctd_overlays_show(): UI thread only. Shows the overlays: the CTD Relay dock, on its Overlays page (the proc is
+ * from when they had a dock of their own, and keeps its name for whoever calls it). */
 void procShow(void *, calldata_t *)
 {
-	if (overlaysDock)
-		overlaysDock->showDockWindow();
+	ctd_relay_dock_show_page(ctd_relay_page_name(CTD_RELAY_PAGE_OVERLAYS));
 }
 
 } // namespace
@@ -1519,15 +1499,12 @@ extern "C" void ctd_overlays_dock_shutdown(void)
 		blog(LOG_WARNING, "[CTD] overlays: a template kit download didn't stop in time");
 }
 
+QWidget *ctd_overlays_page_create(QWidget *parent)
+{
+	return new OverlaysDock(parent);
+}
+
 extern "C" void ctd_overlays_dock_register(void)
 {
-	auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
-	auto *dock = new OverlaysDock(main);
-	if (!obs_frontend_add_dock_by_id(kOverlaysDockId, obs_module_text("Overlays.Title"), dock)) {
-		delete dock;
-		return;
-	}
-	overlaysDock = dock;
 	proc_handler_add(obs_get_proc_handler(), "void ctd_overlays_show()", procShow, nullptr);
-	blog(LOG_INFO, "[CTD] overlays: dock ready");
 }

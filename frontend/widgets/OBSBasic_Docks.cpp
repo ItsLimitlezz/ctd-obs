@@ -48,11 +48,12 @@ void setupDockAction(QDockWidget *dock)
 }
 
 /* CTD OBS: dock ids of CTD OBS's built-in modules (CTD plugin, vertical canvas). They're part of the app: Reset UI
- * doesn't warn about them and docks them like OBS's own. These are the modules' saved dock ids; never rename them. */
+ * doesn't warn about them and docks them like OBS's own. These are the modules' saved dock ids; never rename them.
+ * The CTD plugin has two docks: CTD Relay (everything that is set up, on pages) and CTD Producer (the simple one for
+ * the show). "ctd-hub" (CTD Relay · Feeds) and "ctd-overlays" (CTD Overlays) were docks until December 2026 and are
+ * pages of CTD Relay now; a saved layout that names them just has nothing to put there. */
 static const char *const kCtdRelayDock = "ctd-multistream";
-static const char *const kCtdFeedsDock = "ctd-hub";
 static const char *const kCtdProducerDock = "ctd_producer";
-static const char *const kCtdOverlaysDock = "ctd-overlays";
 static const char *const kCtdVerticalDock = "VerticalCanvasDock";
 static const char *const kCtdVerticalScenesDock = "VerticalCanvasDockScenes";
 static const char *const kCtdVerticalSourcesDock = "VerticalCanvasDockSources";
@@ -60,8 +61,8 @@ static const char *const kCtdVerticalTransitionsDock = "VerticalCanvasDockTransi
 
 bool OBSBasic::IsCtdBuiltInDock(const QString &name)
 {
-	for (const char *id : {kCtdRelayDock, kCtdFeedsDock, kCtdProducerDock, kCtdOverlaysDock, kCtdVerticalDock,
-			       kCtdVerticalScenesDock, kCtdVerticalSourcesDock, kCtdVerticalTransitionsDock}) {
+	for (const char *id : {kCtdRelayDock, kCtdProducerDock, kCtdVerticalDock, kCtdVerticalScenesDock,
+			       kCtdVerticalSourcesDock, kCtdVerticalTransitionsDock}) {
 		if (name == QLatin1String(id)) {
 			return true;
 		}
@@ -80,17 +81,16 @@ QDockWidget *OBSBasic::FindExtraDock(const char *name) const
 }
 
 /* CTD OBS: the vertical canvas on the right with its Scenes / Sources / Transitions docks under OBS's own (where the
- * vertical canvas puts them on its first run), CTD Relay docked right of it and visible, CTD Relay · Feeds tabbed behind Relay
- * (the Relay docks only while paired with CTD Relay) */
+ * vertical canvas puts them on its first run), CTD Relay docked right of it and visible, CTD Producer tabbed behind
+ * Relay (the two Relay docks only while paired with CTD Relay) */
 void OBSBasic::ResetCtdDocks()
 {
-	/* Without a CTD Relay pairing the Relay docks (CTD Relay, Feeds, Producer, Overlays) are put in their places but
+	/* Without a CTD Relay pairing the two Relay docks (CTD Relay, CTD Producer) are put in their places but
 	 * hidden: a standalone CTD OBS shows OBS's own docks and the vertical canvas only. The CTD menu shows them, and
 	 * pairing (the welcome step, CTD ▸ CTD Relay) brings the CTD Relay dock up (Juan, 2026-11-28). */
 	const bool relayUsed = CtdRelayPaired();
 	QDockWidget *vertical = FindExtraDock(kCtdVerticalDock);
 	QDockWidget *relay = FindExtraDock(kCtdRelayDock);
-	QDockWidget *hub = FindExtraDock(kCtdFeedsDock);
 
 	if (vertical) {
 		vertical->setFloating(false);
@@ -129,15 +129,6 @@ void OBSBasic::ResetCtdDocks()
 		relay->setVisible(relayUsed);
 	}
 
-	if (hub) {
-		hub->setFloating(false);
-		addDockWidget(Qt::RightDockWidgetArea, hub);
-		if (relay) {
-			tabifyDockWidget(relay, hub);
-		}
-		hub->setVisible(relayUsed);
-	}
-
 	/* CTD Producer (viewers per platform, merged chat): a tab beside CTD Relay, which stays the one in front */
 	if (QDockWidget *producer = FindExtraDock(kCtdProducerDock)) {
 		producer->setFloating(false);
@@ -146,16 +137,6 @@ void OBSBasic::ResetCtdDocks()
 			tabifyDockWidget(relay, producer);
 		}
 		producer->setVisible(relayUsed);
-	}
-
-	/* CTD Overlays (CTD Overlay's overlays, updates, the template kit): a tab beside CTD Relay too */
-	if (QDockWidget *overlays = FindExtraDock(kCtdOverlaysDock)) {
-		overlays->setFloating(false);
-		addDockWidget(Qt::RightDockWidgetArea, overlays);
-		if (relay) {
-			tabifyDockWidget(relay, overlays);
-		}
-		overlays->setVisible(relayUsed);
 	}
 
 	if (relay && relayUsed) {

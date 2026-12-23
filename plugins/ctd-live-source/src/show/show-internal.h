@@ -30,6 +30,15 @@ bool show_begin_job(enum show_busy busy, void *(*fn)(void *), void *param);
 void show_join_worker(void);
 const char *show_active_id_copy(char out[37]); /* the active show profile ("" none) */
 
+/* show_update / show_save_current_as with something to do next (sync.c: sending it to CTD Relay as part of the same
+ * action). then runs as the save's last step, on the worker (on the UI thread when the worker couldn't start), with
+ * the show profile's id, whether the save worked (the message says why when not) and whether it changed anything.
+ * The show is still busy then: then has to end the job itself, with show_set_busy(SHOW_IDLE) or a queued UI task
+ * that calls show_join_worker() first. When the call returns false nothing was started and then is never called. */
+typedef void (*show_saved_fn)(void *param, const char *id, bool ok, bool changed);
+bool show_update_then(const char *id, show_saved_fn then, void *then_param);
+bool show_save_current_as_then(const char *name, show_saved_fn then, void *then_param);
+
 /* hooks (show.c) */
 bool show_run_stage_hooks(struct show_stage_ctx *ctx, char *err, size_t err_size);
 void show_run_applied_hooks(const char *id, int64_t seq, const cj *manifest);

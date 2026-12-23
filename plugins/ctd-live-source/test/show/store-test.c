@@ -75,6 +75,9 @@ void test_store(void)
 	cj *meta = show_store_meta(ID);
 	CHECK(cj_get_int(meta, "headSeq", 0) == 1);
 	CHECK(cj_get_bool(meta, "dirty", false));
+	CHECK_STR(cj_get_str(meta, "savedAt"), "2026-11-05T20:00:00Z");
+	CHECK_STR(cj_get_str(meta, "checkedAt"), "2026-11-05T20:00:00Z"); /* a new revision: both dates are its own */
+	CHECK(cj_get_int(meta, "pulledSeq", 0) == 0);                     /* saved here, not from CTD Relay */
 	cj_free(meta);
 
 	/* the same content again is not a new revision */
@@ -83,6 +86,23 @@ void test_store(void)
 	CHECK(show_store_save(ID, &b, SHOW_SAVE_LOCAL, &seq, err, sizeof(err)));
 	CHECK(seq == 1);
 	show_bundle_free(&b);
+	/* ... but the dock's date moves: the setup was looked at now. savedAt keeps saying when the revision was made
+	 * (this is the "old date after Update" the card replaces: checkedAt didn't exist and nothing was written) */
+	meta = show_store_meta(ID);
+	CHECK_STR(cj_get_str(meta, "savedAt"), "2026-11-05T20:00:00Z");
+	CHECK_STR(cj_get_str(meta, "checkedAt"), "2026-11-06T10:00:00Z");
+	CHECK(cj_get_int(meta, "headSeq", 0) == 1 && cj_get_bool(meta, "dirty", false));
+	/* had that head come from CTD Relay without being loaded ("newer version": pulledSeq), saving the very same
+	 * content says OBS holds it already: nothing is left to load */
+	cj_set_int(meta, "pulledSeq", 1);
+	CHECK(show_store_write_meta(ID, meta));
+	cj_free(meta);
+	make_bundle(&b, lut, sha, (int64_t)strlen(lut_text), "rev1");
+	CHECK(show_store_save(ID, &b, SHOW_SAVE_LOCAL, &seq, err, sizeof(err)) && seq == 1);
+	show_bundle_free(&b);
+	meta = show_store_meta(ID);
+	CHECK(cj_get_int(meta, "pulledSeq", -1) == 0);
+	cj_free(meta);
 
 	/* load checks everything and brings the local half */
 	CHECK(show_store_load(ID, 0, &b, err, sizeof(err)));
