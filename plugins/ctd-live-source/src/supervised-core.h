@@ -300,19 +300,20 @@ void sv_plan_collection(const struct sv_feed_in *feeds, size_t count, struct sv_
 
 /* What to do with the first run's "Camera 1" source that is still waiting for a camera (docs/supervised.md, 5). */
 enum sv_placeholder {
-	SV_PLACEHOLDER_WAIT,   /* nothing now: no camera to give it yet, or a show is on air (asked again later) */
+	SV_PLACEHOLDER_WAIT,   /* nothing now: no camera yet, its Properties are open, or on air (asked again later) */
 	SV_PLACEHOLDER_FILL,   /* untouched: the profile's first extra feed goes in, it is shown, the text goes */
 	SV_PLACEHOLDER_FINISH, /* a person chose a feed for it: their choice stays; it is shown and the text goes */
 	SV_PLACEHOLDER_FORGET, /* removed, or not a CTD Relay Feed source any more: nothing is touched, never asked again */
 };
-/* exists: the source is still there and still a CTD Relay Feed source. source_profile and feed: its settings now.
- * own_profile: the profile this CTD OBS runs. have_camera: the profile has an extra feed to give it. on_air: the
+/* exists: the source is still there and still a CTD Relay Feed source. editing: its Properties are open in CTD OBS Web:
+ * they apply a choice at once and Cancel takes it back, so nothing is decided until they close. source_profile and
+ * feed: its settings now. own_profile: the profile this CTD OBS runs. have_camera: the profile has an extra feed to give it. on_air: the
  * profile is live or CTD OBS is recording.
  * Untouched means no feed, or the own profile's "landscape" or "vertical": those are this CTD OBS's own outputs, which
  * it can never play (what the Defaults button leaves behind), so they are not a person's choice of camera. Anything
  * else is a choice and is never replaced. Nothing is filled in by itself while on air: the picture of a running show
  * only changes when a person changes it. */
-enum sv_placeholder sv_placeholder_action(bool exists, const char *source_profile, const char *feed,
+enum sv_placeholder sv_placeholder_action(bool exists, bool editing, const char *source_profile, const char *feed,
 					  const char *own_profile, bool have_camera, bool on_air);
 
 /* OBS's fresh default collection: one scene, nothing in it, and no other source than the global audio devices. */

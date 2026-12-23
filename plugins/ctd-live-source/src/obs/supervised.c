@@ -4,6 +4,7 @@
 
 #include "supervised.h"
 #include "ctd-settings.h"
+#include "ws-props.h"
 #include "../http-client.h"
 #include "../multistream.h"
 #include "../relay-encoder.h"
@@ -649,10 +650,11 @@ static void bind_run(struct ui_job *base)
 	struct bind_job *job = (struct bind_job *)base;
 	obs_source_t *source = *job->placeholder ? obs_get_source_by_uuid(job->placeholder) : NULL;
 	const bool exists = source && strcmp(obs_source_get_id(source), RELAY_FEED_ID) == 0;
+	const bool editing = exists && ws_props_editing(job->placeholder); /* asked before the settings are read */
 	obs_data_t *settings = exists ? obs_source_get_settings(source) : NULL;
 	const bool on_air = job->profile_live || obs_frontend_recording_active();
 	const enum sv_placeholder action = sv_placeholder_action(
-		exists, settings ? obs_data_get_string(settings, "profile") : "",
+		exists, editing, settings ? obs_data_get_string(settings, "profile") : "",
 		settings ? obs_data_get_string(settings, "feed") : "", job->profile, *job->feed != 0, on_air);
 	job->done = action != SV_PLACEHOLDER_WAIT;
 	if (action == SV_PLACEHOLDER_FILL) {

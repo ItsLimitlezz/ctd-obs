@@ -147,6 +147,8 @@ profile (and its extra feeds, or 20 s have passed):
     Program over a hidden source even with a camera chosen and sending.
   - **Never while this profile is live or OBS is recording**: an untouched source isn't filled until the show is
     over (it is asked again then). A person's own choice is still shown at once: that is them changing it.
+  - **Never while its Properties are open in CTD OBS Web**: they apply a choice at once and Cancel takes it back, so
+    the source and the text stay as they are until OK or Cancel (or for 2 minutes, if the page was just closed).
   - **Removed, or not a CTD Relay Feed source any more**: nothing is touched, and it is never asked again.
 - **Vertical** (the vertical canvas built into CTD OBS, 1080×1920): only if it is untouched too (at most its own empty
   "Vertical Scene"). A matching "Camera N" for each landscape one, with the same source covering the 9:16 frame
