@@ -70,9 +70,11 @@ COPY shared/ shared/
 COPY test/ test/
 COPY plugins/ plugins/
 COPY frontend/ frontend/
-# CTD's patches to submodules the server build needs (CTD-CHANGES.md): obs-websocket listens on CTD_OBS_WS_BIND only
+# CTD's patches to submodules the server build needs (CTD-CHANGES.md): obs-websocket listens on CTD_OBS_WS_BIND only;
+# a page in a browser source is held back until it has painted by itself (never a white flash)
 COPY server/patches/ /tmp/patches/
-RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-bind.patch
+RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-bind.patch \
+    && patch -p1 -d plugins/obs-browser < /tmp/patches/obs-browser-first-paint.patch
 
 # OBS's version normally comes from `git describe`; the build context has no .git, so CI passes the commit
 ARG OBS_BASE_VERSION=33.0.1

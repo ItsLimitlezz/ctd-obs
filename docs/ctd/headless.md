@@ -28,6 +28,8 @@ server, run remote". A step toward CTD Server.
   `CTD_OBS_BROWSER_GPU=1` keeps it when a GPU is passed in), without CEF's sandbox (obs-browser's `no_sandbox`).
   OBS's build spec also names CEF for linux aarch64, so an arm64 image is possible later. NVENC/VAAPI encoders are
   used only if the host passes a GPU and drivers in.
+  CTD's patch `server/patches/obs-browser-first-paint.patch` holds a page back until it has painted by itself: CEF's
+  first paint of a new page can be opaque white over the whole picture.
 - **Headless mode** (`--ctd-headless`, set by the image): CTD OBS starts with nobody to answer it:
   - no first-run welcome, no Auto-Configuration Wizard, no What's New, no update check, no crash-report prompt
     (`--disable-shutdown-check`);
