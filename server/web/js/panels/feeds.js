@@ -3,7 +3,8 @@
 // Vendor requests: GetFeeds, ReconnectFeed, GetSyncGroups, SyncGroupNow, NudgeSyncSource;
 // events FeedStateChanged, SyncStatusChanged.
 
-import { words } from '../core/words.js';
+import { words, isSupervised } from '../core/words.js';
+import { chooseCamera } from './relay-feed-choice.js';
 
 const FEED_STATE = {
   LIVE: ['ok', 'Receiving'], // a feed arriving, not on air: "Live" is kept for what goes out (W8 B-9)
@@ -14,6 +15,47 @@ const FEED_STATE = {
   DISCONNECTED: ['idle', 'Not in a live scene'],
   STOPPED: ['idle', 'Stopped'],
 };
+
+// A CTD Relay Feed source (kind "relay" in GetFeeds) says the same states in its own words where they mean something
+// else: STOPPED is "no camera chosen yet", and what Relay answered is in `relayState` and `text`.
+const RELAY_FEED_STATE = {
+  STOPPED: ['idle', 'No camera chosen'],
+  'NO SIGNAL': ['error', 'Not playing'],
+};
+const RELAY_REASON = { offline: ['warn', 'Camera not sending'] }; // by relayState: the usual one isn't an error
+// Why a relay feed isn't playing. Standalone: the plugin's own sentence (`text`, the one its Properties show). In
+// Relay Max those sentences name "CTD OBS" and "CTD Relay" and point to a dock that isn't there, so the same reasons
+// are said here in the app's words, by `relayState`; one this page doesn't know gets no sentence (the pill says
+// "Not playing").
+const RELAY_SAYS = {
+  'not-connected': 'Not connected to Relay yet.',
+  reconnecting: 'The camera stopped. Reconnecting…',
+  'need-video': "Video isn't allowed to play cameras from Relay yet.",
+  offline: 'Nothing is being sent on this camera right now. It plays as soon as it starts.',
+  codec: "This camera sends HEVC or AV1, which Relay can't pass on. Send H.264 to play it.",
+  'viewer-cap': 'This camera has as many viewers as Relay allows. Trying again…',
+  'watch-off': 'Watching cameras is turned off in Relay.',
+  'unknown-feed': 'Relay has no such camera any more. Choose another.',
+  'profile-forbidden': 'This camera belongs to another profile.',
+  'token-refused': 'Relay refused the connection.',
+  unsupported: 'This Relay is too old to play cameras as sources.',
+  unreachable: "Can't reach Relay. Trying again…",
+};
+// what one feed row shows and offers: a relay feed has no Reconnect while nothing plays on purpose, and Choose camera
+// while it has no feed. `ours`: the reason is this page's sentence (to translate), not the plugin's.
+export function feedRow(f, supervised = isSupervised()) {
+  const relay = f.kind === 'relay';
+  const [kind, word] = (relay && (RELAY_REASON[f.relayState] || RELAY_FEED_STATE[f.state])) || FEED_STATE[f.state] || ['idle', f.state || 'Unknown'];
+  // nothing to explain while it plays, connects, is hidden on purpose, or waits for a camera (the button says that)
+  const explain = relay && !['LIVE', 'CONNECTING', 'DISCONNECTED', 'STOPPED'].includes(f.state);
+  return {
+    kind, word, relay,
+    choose: relay && !f.feed,
+    reconnect: !relay || !['STOPPED', 'DISCONNECTED'].includes(f.state),
+    ours: !!supervised,
+    reason: !explain ? '' : supervised ? RELAY_SAYS[f.relayState] || '' : f.text ? String(f.text) : '',
+  };
+}
 
 const MEMBER_STATE = {
   locked: ['ok', 'Locked'],
@@ -42,7 +84,8 @@ export const panel = {
   icon: 'feeds',
   area: 'nav',
   order: 70,
-  mount(el, { obs, ui, t }) {
+  mount(el, ctx) {
+    const { obs, ui, t } = ctx;
     const { h } = ui;
     const feedsBox = h('div', { id: 'feeds', 'aria-live': 'polite' }, ui.skeleton());
     const syncBox = h('div', { id: 'sync', class: 'stack' });
@@ -60,8 +103,10 @@ export const panel = {
         return;
       }
       feedsBox.replaceChildren(h('ul', { class: 'ctd-list' }, feeds.map((f) => {
-        const [kind, word] = FEED_STATE[f.state] || ['idle', f.state || 'Unknown'];
+        const row = feedRow(f);
+        const { kind, word } = row;
         const meta = [
+          row.relay && f.feedLabel ? f.feedLabel : '',
           f.width ? `${f.width}×${f.height} · ${Number(f.fps || 0).toFixed(2)} fps` : '',
           f.decoder || '',
           f.latencyMs ? t('{ms} ms latency', { ms: Math.round(f.latencyMs) }) : '',
@@ -71,14 +116,22 @@ export const panel = {
           h('div', { class: 'ctd-row-main' },
             h('div', { class: 'row' }, h('strong', { class: 'ctd-name' }, f.sourceName),
               ui.statusPill(kind, t(word), { 'data-state': f.state })),
-            meta.length ? h('div', { class: 'ctd-meta' }, meta.map((m) => h('span', { class: /\d/.test(m) ? 'num' : '' }, m))) : null),
-          ui.button({ label: t('Reconnect'), icon: 'refresh', attrs: { 'aria-label': t('Reconnect {name}', { name: f.sourceName }) },
+            meta.length ? h('div', { class: 'ctd-meta' }, meta.map((m) => h('span', { class: /\d/.test(m) ? 'num' : '' }, m))) : null,
+            row.reason ? h('div', { class: 'ctd-meta', 'data-feed-reason': '' }, row.ours ? t(row.reason) : row.reason) : null),
+          row.choose ? ui.button({ label: t('Choose camera'), variant: 'primary', attrs: { 'data-choose-camera': f.sourceName,
+            'aria-label': t('Choose camera for {name}', { name: f.sourceName }), 'aria-haspopup': 'menu' },
+          onclick: async (e) => {
+            const anchor = e.currentTarget;
+            if (!await chooseCamera(ctx, f.sourceName, anchor, { onChosen: () => refresh(true) })) ui.toast(t('Open the source\u2019s Properties to choose its camera.'), 'info');
+          } }) : null,
+          row.reconnect ? ui.button({ label: t('Reconnect'), icon: 'refresh', attrs: { 'aria-label': t('Reconnect {name}', { name: f.sourceName }) },
             onclick: async (e) => {
               e.currentTarget.disabled = true;
-              await ui.attempt(() => obs.vendor('ReconnectFeed', { sourceName: f.sourceName }), t('Reconnect'));
-              ui.toast(t('Reconnecting {name}', { name: f.sourceName }), 'info');
+              const r = await ui.attempt(() => obs.vendor('ReconnectFeed', { sourceName: f.sourceName }), t('Reconnect'));
+              if (r && r.ok === false) ui.toast(`${t('Reconnect')}: ${r.error || t('not available for this source')}`, 'error');
+              else if (r) ui.toast(t('Reconnecting {name}', { name: f.sourceName }), 'info');
               refresh(true);
-            } }));
+            } }) : null);
       })));
     }
 

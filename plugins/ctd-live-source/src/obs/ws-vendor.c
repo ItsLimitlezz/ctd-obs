@@ -175,9 +175,23 @@ static bool is_ctd_source(obs_source_t *source)
 	return id && (strcmp(id, "ctd_live_source") == 0 || strcmp(id, "ctd_live_audio_source") == 0);
 }
 
+/* A "CTD Relay Feed" source: listed by GetFeeds and GetFeed too (kind "relay") and reconnected by ReconnectFeed. The
+ * requests that change a CTD Live source's own settings (audio repair, delays, timecode input) don't apply to it. */
+static bool is_relay_feed(obs_source_t *source)
+{
+	const char *id = obs_source_get_unversioned_id(source);
+	return id && strcmp(id, "ctd_relay_feed_source") == 0;
+}
+
+/* why a request that needs a CTD Live source refuses this one (source may be NULL) */
+static const char *not_live_error(obs_source_t *source)
+{
+	return source && is_relay_feed(source) ? "not for a CTD Relay Feed source" : "no such CTD source";
+}
+
 static bool add_feed(void *param, obs_source_t *source)
 {
-	if (!is_ctd_source(source))
+	if (!is_ctd_source(source) && !is_relay_feed(source))
 		return true;
 	calldata_t cd = {0};
 	if (proc_handler_call(obs_source_get_proc_handler(source), "get_feed", &cd)) {
@@ -191,7 +205,7 @@ static bool add_feed(void *param, obs_source_t *source)
 	return true;
 }
 
-/* GetFeeds: every CTD source, with its state */
+/* GetFeeds: every CTD Live and CTD Relay Feed source, with its state */
 static void get_feeds(obs_data_t *request, obs_data_t *response, void *param)
 {
 	UNUSED_PARAMETER(request);
@@ -207,7 +221,7 @@ static void get_feed(obs_data_t *request, obs_data_t *response, void *param)
 {
 	UNUSED_PARAMETER(param);
 	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "sourceName"));
-	if (!source || !is_ctd_source(source)) {
+	if (!source || (!is_ctd_source(source) && !is_relay_feed(source))) {
 		obs_data_set_string(response, "error", "no such CTD source");
 		obs_source_release(source);
 		return;
@@ -228,7 +242,7 @@ static void reconnect_feed(obs_data_t *request, obs_data_t *response, void *para
 	UNUSED_PARAMETER(param);
 	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "sourceName"));
 	bool ok = false;
-	if (source && is_ctd_source(source)) {
+	if (source && (is_ctd_source(source) || is_relay_feed(source))) {
 		calldata_t cd = {0};
 		ok = proc_handler_call(obs_source_get_proc_handler(source), "reconnect", &cd);
 		calldata_free(&cd);
@@ -246,9 +260,9 @@ static void set_audio_repair(obs_data_t *request, obs_data_t *response, void *pa
 	UNUSED_PARAMETER(param);
 	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "sourceName"));
 	if (!source || !is_ctd_source(source)) {
-		obs_source_release(source);
 		obs_data_set_bool(response, "ok", false);
-		obs_data_set_string(response, "error", "no such CTD source");
+		obs_data_set_string(response, "error", not_live_error(source));
+		obs_source_release(source);
 		return;
 	}
 	obs_data_t *changes = obs_data_create();
@@ -295,7 +309,7 @@ static void set_delay(obs_data_t *request, obs_data_t *response, void *param)
 	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "sourceName"));
 	const char *error = NULL;
 	if (!source || !is_ctd_source(source))
-		error = "no such CTD source";
+		error = not_live_error(source);
 	const char *const fields[2] = {"videoMs", "audioMs"};
 	const char *const keys[2] = {"video_delay_ms", "audio_delay_ms"};
 	obs_data_t *changes = obs_data_create();
@@ -325,7 +339,7 @@ static void set_timecode_input(obs_data_t *request, obs_data_t *response, void *
 	const long long input = obs_data_get_int(request, "input");
 	const char *error = NULL;
 	if (!source || !is_ctd_source(source))
-		error = "no such CTD source";
+		error = not_live_error(source);
 	else if (!obs_data_has_user_value(request, "input") || input < 0 || input > 9)
 		error = "input is 0 (none), 1 to 8 (LTC on that channel) or 9 (SEI timecode)";
 	if (!error) {
@@ -542,12 +556,14 @@ static void call_source(obs_data_t *request, obs_data_t *response, const char *p
 			ok = calldata_bool(&cd, "ok");
 		calldata_free(&cd);
 	}
-	obs_source_release(source);
 	obs_data_set_bool(response, "ok", ok);
 	if (!ok)
 		obs_data_set_string(response, "error",
-				    strcmp(proc, "apply_sync_check") == 0 && source ? "no finished sync check to apply"
-										    : "no such CTD source");
+				    source && !is_ctd_source(source) ? not_live_error(source)
+				    : strcmp(proc, "apply_sync_check") == 0 && source
+					    ? "no finished sync check to apply"
+					    : "no such CTD source");
+	obs_source_release(source);
 }
 
 static void start_sync_check(obs_data_t *request, obs_data_t *response, void *param)
@@ -670,10 +686,10 @@ static void reset_audio(obs_data_t *request, obs_data_t *response, void *param)
 		ok = proc_handler_call(obs_source_get_proc_handler(source), "reset_audio", &cd);
 		calldata_free(&cd);
 	}
-	obs_source_release(source);
 	obs_data_set_bool(response, "ok", ok);
 	if (!ok)
-		obs_data_set_string(response, "error", "no such CTD source");
+		obs_data_set_string(response, "error", not_live_error(source));
+	obs_source_release(source);
 }
 
 /* GetIssues: the raised issues, newest first (D2) */

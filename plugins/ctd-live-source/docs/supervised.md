@@ -137,8 +137,19 @@ profile (and its extra feeds, or 20 s have passed):
   One source per feed, shared by every scene that shows it (every source is a player on Relay).
 - **No extra feed yet**: one "Camera 1" with a CTD Relay Feed source (profile set, no feed) and a text source
   "Waiting for a camera". The feed source is hidden while it waits, so only the text is drawn and sent (not the
-  source's own "CHOOSE A FEED" card under it). When the profile's first extra feed appears, the plugin puts it into
-  that source, shows it, and removes the text (once; not if someone has removed the source or set a feed meanwhile).
+  source's own "CHOOSE A FEED" card under it). The plugin then looks once a second until it has finished the job,
+  by one rule (`sv_placeholder_action`, supervised-core.c):
+  - **Untouched** (no feed, or what the Properties dialog's Defaults button leaves there: this profile's own
+    Landscape or Vertical, which a camera scene never plays) and the profile has an extra feed: the first one goes in,
+    the source is shown and the text removed.
+  - **A person chose a feed for it** (any extra feed, or another profile's feed): their choice stays as it is; the
+    source is shown and the text removed. Before, the plugin stepped back for good here, so the text stayed on
+    Program over a hidden source even with a camera chosen and sending.
+  - **Never while this profile is live or OBS is recording**: an untouched source isn't filled until the show is
+    over (it is asked again then). A person's own choice is still shown at once: that is them changing it.
+  - **Never while its Properties are open in CTD OBS Web**: they apply a choice at once and Cancel takes it back, so
+    the source and the text stay as they are until OK or Cancel (or for 2 minutes, if the page was just closed).
+  - **Removed, or not a CTD Relay Feed source any more**: nothing is touched, and it is never asked again.
 - **Vertical** (the vertical canvas built into CTD OBS, 1080×1920): only if it is untouched too (at most its own empty
   "Vertical Scene"). A matching "Camera N" for each landscape one, with the same source covering the 9:16 frame
   (scaled to fill, cropped at the sides), and a vertical "Wide" (pictures stacked). Each landscape scene is linked to
@@ -334,6 +345,7 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
 | `GetRelayStatus` | as before, plus `managed` |
 | `SetRelayServer`, `StartRelayPairing`, `DisconnectRelay`, `SetRelayProfile` (and `CancelRelayPairing` once it exists) | `{"ok": false, "error": "managed by Relay Pro"}` in supervised mode |
 | `SendStreamToRelay` | section 6; `{"start": true}` is a person starting to send: their stop is forgotten and the outputs start (section 6a) |
+| `GetRelayFeedChoices` `{sourceName}` | the cameras a CTD Relay Feed source can show (docs/api.md "Relay feeds"); not only in supervised mode |
 | `GetSupervisedState` | `supervised`; in supervised mode also `collection`, `sendStream` (the last outcome, or "pending"/"done"), `sendStreamDone` (Relay has answered the outputs' `GET` since this start), `outputs` (`landscape` and `vertical`: `{set, reason, state, paused_by_user, sending}`, section 6a), `waitingForCamera` |
 
 ## 8. Tests
@@ -342,7 +354,8 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
   file count as unset; plain `http://` to loopback only), the token file and its backoff, the managed refusals, the
   fixed app id, the events that ask for the addresses again, the profile choice, Send stream's targets (loopback SRT
   only, never RTMP; one output present and one null; Relay's `srtUrlReason` as the reason), the default-collection
-  plan (feeds → scenes; never the program feeds) and the grid.
+  plan (feeds → scenes; never the program feeds), the waiting source's rule (fill, wait, finish, forget: never
+  over a person's choice, never on air) and the grid.
 - `test/relay-feed`: `rf_use_rtsp`, `rf_rtsp_check`.
 - `test/relay-feed/e2e/supervised-e2e.sh` (CI job in "Relay Feed Tests"): the real `src/multistream.c` with Relay
   Pro's environment against `relay_stub.py`, which answers as Relay Pro Max answers the built-in token: a 401, the
