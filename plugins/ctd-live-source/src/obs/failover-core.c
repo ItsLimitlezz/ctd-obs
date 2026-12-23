@@ -111,6 +111,11 @@ bool fo_grid_from_hex(const char *hex, uint8_t out[FO_GRID_BYTES])
 
 /* --------------------------------------------------------------- config -- */
 
+const char *fo_canvas_name(enum fo_canvas canvas)
+{
+	return canvas == FO_VERTICAL ? "vertical" : "landscape";
+}
+
 void fo_rule_defaults(struct fo_rule *r, const char *source)
 {
 	memset(r, 0, sizeof(*r));
@@ -130,36 +135,43 @@ void fo_config_defaults(struct fo_config *c)
 	c->watch_all = true;
 }
 
+/* a fallback list: no empty names, each scene once */
+static void sanitize_list(struct fo_canvas_config *list)
+{
+	if (list->scene_count > FO_MAX_SCENES)
+		list->scene_count = FO_MAX_SCENES;
+	size_t kept = 0;
+	for (size_t i = 0; i < list->scene_count; i++) {
+		list->scenes[i][FO_NAME_MAX - 1] = '\0';
+		bool duplicate = !*list->scenes[i];
+		for (size_t k = 0; k < kept && !duplicate; k++)
+			duplicate = same(list->scenes[k], list->scenes[i]);
+		if (duplicate)
+			continue;
+		if (kept != i)
+			memcpy(list->scenes[kept], list->scenes[i], FO_NAME_MAX);
+		kept++;
+	}
+	list->scene_count = kept;
+}
+
 void fo_config_sanitize(struct fo_config *c)
 {
 	c->delay_ms = clamp(c->delay_ms, FO_DELAY_MIN_MS, FO_DELAY_MAX_MS);
 	c->frozen_ms = clamp(c->frozen_ms, 1000, 600000);
 	c->tolerance = clamp(c->tolerance, 0, 64);
 	c->return_after_ms = clamp(c->return_after_ms, 0, 600000);
-	if (c->scene_count > FO_MAX_SCENES)
-		c->scene_count = FO_MAX_SCENES;
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+		sanitize_list(&c->canvas[canvas]);
 	if (c->rule_count > FO_MAX_RULES)
 		c->rule_count = FO_MAX_RULES;
-	/* the fallback list: no empty names, each scene once */
-	size_t kept = 0;
-	for (size_t i = 0; i < c->scene_count; i++) {
-		c->scenes[i][FO_NAME_MAX - 1] = '\0';
-		bool duplicate = !*c->scenes[i];
-		for (size_t k = 0; k < kept && !duplicate; k++)
-			duplicate = same(c->scenes[k], c->scenes[i]);
-		if (duplicate)
-			continue;
-		if (kept != i)
-			memcpy(c->scenes[kept], c->scenes[i], FO_NAME_MAX);
-		kept++;
-	}
-	c->scene_count = kept;
 	/* rules: one per source, none without a name */
-	kept = 0;
+	size_t kept = 0;
 	for (size_t i = 0; i < c->rule_count; i++) {
 		struct fo_rule *r = &c->rules[i];
 		r->source[FO_NAME_MAX - 1] = '\0';
-		r->target[FO_NAME_MAX - 1] = '\0';
+		for (int canvas = 0; canvas < FO_CANVASES; canvas++)
+			r->target[canvas][FO_NAME_MAX - 1] = '\0';
 		bool duplicate = !*r->source;
 		for (size_t k = 0; k < kept && !duplicate; k++)
 			duplicate = same(c->rules[k].source, r->source);
@@ -184,6 +196,11 @@ bool fo_rule_for(const struct fo_config *c, const char *source, struct fo_rule *
 		return false;
 	fo_rule_defaults(out, source);
 	return true;
+}
+
+bool fo_config_enabled(const struct fo_config *c)
+{
+	return c->canvas[FO_MAIN].enabled || c->canvas[FO_VERTICAL].enabled;
 }
 
 /* ---------------------------------------------------------------- health -- */
@@ -228,11 +245,19 @@ void fo_state_init(struct fo_state *st)
 	memset(st, 0, sizeof(*st));
 }
 
+/* nothing to go back to, nothing to stand down for */
+static void stand_easy(struct fo_canvas_state *cs)
+{
+	cs->active = false;
+	cs->overridden[0] = '\0';
+}
+
 void fo_state_quiet(struct fo_state *st, uint64_t now_ms, uint64_t grace_ms)
 {
-	st->quiet_until_ms = now_ms + grace_ms;
-	st->active = false;
-	st->overridden[0] = '\0';
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		st->canvas[canvas].quiet_until_ms = now_ms + grace_ms;
+		stand_easy(&st->canvas[canvas]);
+	}
 }
 
 static struct fo_source_state *find_source(struct fo_state *st, const char *source)
@@ -355,43 +380,66 @@ static const struct fo_source_state *down_on(const struct fo_state *st, const st
 	return worst;
 }
 
-/* The program scene changed without the plugin: the operator did it. */
-static void operator_moved(struct fo_state *st, const char *program)
+/* The canvas's program scene changed without the plugin: the operator did it. */
+static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs, const char *program)
 {
-	if (st->active) {
+	if (cs->active) {
 		/* back to the scene the plugin left, its source still down: they want it; stand down for it */
-		if (same(program, st->from) && fo_source_reason(st, st->source) != FO_OK)
-			copy_name(st->overridden, program);
+		if (same(program, cs->from) && fo_source_reason(st, cs->source) != FO_OK)
+			copy_name(cs->overridden, program);
 		/* anywhere else than where the plugin went: the show moved on, there is nothing to go back to */
-		if (!same(program, st->to))
-			st->active = false;
+		if (!same(program, cs->to))
+			cs->active = false;
 	}
-	if (*st->overridden && !same(program, st->overridden))
-		st->overridden[0] = '\0';
-	copy_name(st->program, program);
+	if (*cs->overridden && !same(program, cs->overridden))
+		cs->overridden[0] = '\0';
+	copy_name(cs->program, program);
 }
 
-void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world *w, uint64_t now_ms,
-	       struct fo_decision *out)
+/* What to do about one canvas. `waiting`: a linked scene is moving this canvas, so no switch of its own now. */
+static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum fo_canvas which,
+			  const struct fo_world *w, uint64_t now_ms, bool waiting, struct fo_decision *out)
 {
+	struct fo_canvas_state *cs = &st->canvas[which];
+	const struct fo_canvas_config *cc = &c->canvas[which];
 	memset(out, 0, sizeof(*out));
+	out->canvas = which;
 	out->action = FO_NONE;
+	if (w->off) {
+		/* switched off in the middle of a failover: that failover is over, whatever the canvas shows when it is
+		 * back */
+		stand_easy(cs);
+		cs->program[0] = '\0';
+		st->before_ok[which] = false;
+		return;
+	}
 	const char *program = w->program ? w->program : "";
 	if (!*program)
 		return;
-	const bool cooling = st->switched_at_ms && now_ms - st->switched_at_ms < FO_COOLDOWN_MS;
-	if (cooling && same(program, st->left))
+	const bool cooling = cs->switched_at_ms && now_ms - cs->switched_at_ms < FO_COOLDOWN_MS;
+	if (cooling && same(program, cs->left))
 		return; /* the plugin's own switch hasn't reached program yet */
-	if (!same(program, st->program))
-		operator_moved(st, program);
-	if (!c->enabled) {
-		st->active = false;
-		st->overridden[0] = '\0';
+	/* from here on the canvas is looked at again: a held switch can no longer be undone */
+	st->before_ok[which] = false;
+	if (!same(program, cs->program)) {
+		if (which == FO_VERTICAL && st->link_own && same(program, st->link_to)) {
+			/* the plugin's own main switch pulled it here through a link: not the operator's doing, and the
+			 * show is where the link says, so nothing is left to go back to either */
+			stand_easy(cs);
+			copy_name(cs->program, program);
+		} else {
+			operator_moved(st, cs, program);
+		}
+	}
+	if (!cc->enabled) {
+		stand_easy(cs);
 		return;
 	}
-	if (now_ms < st->quiet_until_ms)
+	if (now_ms < cs->quiet_until_ms)
 		return;
 	if (cooling)
+		return;
+	if (waiting)
 		return;
 	const struct fo_scene *on_air = find_scene(w, program);
 	if (!on_air)
@@ -399,15 +447,15 @@ void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_w
 
 	const struct fo_source_state *dead = down_on(st, c, on_air, now_ms);
 	if (!dead) {
-		if (*st->overridden && scene_healthy(st, on_air))
-			st->overridden[0] = '\0'; /* it recovered: the plugin watches this scene again */
-		if (!st->active || !c->return_when_back || !same(program, st->to))
+		if (*cs->overridden && scene_healthy(st, on_air))
+			cs->overridden[0] = '\0'; /* it recovered: the plugin watches this scene again */
+		if (!cs->active || !c->return_when_back || !same(program, cs->to))
 			return;
 		/* going back: the source that went down has been healthy long enough, and so is the whole scene */
-		const struct fo_source_state *trigger = find_source_const(st, st->source);
-		const struct fo_scene *origin = find_scene(w, st->from);
+		const struct fo_source_state *trigger = find_source_const(st, cs->source);
+		const struct fo_scene *origin = find_scene(w, cs->from);
 		if (!origin) {
-			st->active = false; /* the scene is gone */
+			cs->active = false; /* the scene is gone */
 			return;
 		}
 		if (!trigger || trigger->reason != FO_OK || !trigger->ok_since_ms ||
@@ -415,29 +463,29 @@ void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_w
 			return;
 		out->action = FO_RETURN;
 		copy_name(out->from, program);
-		copy_name(out->to, st->from);
-		copy_name(out->source, st->source);
+		copy_name(out->to, cs->from);
+		copy_name(out->source, cs->source);
 		out->reason = FO_OK;
 		return;
 	}
-	if (same(program, st->overridden))
+	if (same(program, cs->overridden))
 		return; /* the operator put this scene back on air knowing its feed is down */
 
-	/* where to: the source's own scene if it is fit to show, else the first fallback scene that is */
+	/* where to: the source's own scene on this canvas if it is fit to show, else the first fallback scene that is */
 	struct fo_rule rule;
 	const struct fo_scene *to = NULL;
 	bool by_target = false;
-	if (fo_rule_for(c, dead->source, &rule) && *rule.target && !same(rule.target, program)) {
-		const struct fo_scene *target = find_scene(w, rule.target);
+	if (fo_rule_for(c, dead->source, &rule) && *rule.target[which] && !same(rule.target[which], program)) {
+		const struct fo_scene *target = find_scene(w, rule.target[which]);
 		if (target && scene_healthy(st, target)) {
 			to = target;
 			by_target = true;
 		}
 	}
-	for (size_t i = 0; i < c->scene_count && !to; i++) {
-		if (same(c->scenes[i], program))
+	for (size_t i = 0; i < cc->scene_count && !to; i++) {
+		if (same(cc->scenes[i], program))
 			continue;
-		const struct fo_scene *candidate = find_scene(w, c->scenes[i]);
+		const struct fo_scene *candidate = find_scene(w, cc->scenes[i]);
 		if (candidate && scene_healthy(st, candidate))
 			to = candidate;
 	}
@@ -451,22 +499,155 @@ void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_w
 	out->by_target = by_target;
 }
 
+/* ---------------------------------------------------------- linked scenes -- */
+
+/* The vertical scene a main scene's link switches to, or NULL: it has no link, or the link names no scene the
+ * vertical canvas has (then the vertical canvas ignores it too). */
+static const char *linked_scene(const struct fo_world *main_canvas, const struct fo_world *vertical, const char *name)
+{
+	if (vertical->off)
+		return NULL;
+	const struct fo_scene *scene = find_scene(main_canvas, name);
+	if (!scene || !scene->linked || !*scene->linked)
+		return NULL;
+	return find_scene(vertical, scene->linked) ? scene->linked : NULL;
+}
+
+static void link_over(struct fo_state *st)
+{
+	st->link_to[0] = '\0';
+	st->link_until_ms = 0;
+	st->link_own = false;
+}
+
+/*
+ * Main is on its way to a scene with a link while it has just moved there, and for as long as its transition runs:
+ * the vertical canvas follows a link when main's transition starts and once more when it ends. Until that is over
+ * (and a moment more, for the vertical canvas to act on it) a switch of the vertical canvas's own would be undone by
+ * the link, and the plugin would then take the link's move for the operator cutting back.
+ */
+static void follow_main(struct fo_state *st, const struct fo_world *main_canvas, const struct fo_world *vertical,
+			bool by_operator, uint64_t now_ms)
+{
+	const char *program = main_canvas->program ? main_canvas->program : "";
+	if (*program) {
+		const bool moved = *st->main_seen && !same(program, st->main_seen);
+		copy_name(st->main_seen, program);
+		if (by_operator)
+			st->link_own = false; /* whatever pulls the vertical canvas now, the operator started it */
+		if (moved || main_canvas->transitioning) {
+			const char *linked = linked_scene(main_canvas, vertical, program);
+			if (linked) {
+				copy_name(st->link_to, linked);
+				st->link_until_ms = now_ms + FO_LINK_SETTLE_MS;
+			} else if (moved) {
+				link_over(st); /* a scene without a link: nothing pulls */
+			}
+		}
+	}
+	if (st->link_until_ms && now_ms >= st->link_until_ms)
+		link_over(st);
+}
+
+void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES], uint64_t now_ms,
+	       struct fo_decision out[FO_CANVASES])
+{
+	const struct fo_world *main_canvas = &w[FO_MAIN];
+	const struct fo_world *vertical = &w[FO_VERTICAL];
+	struct fo_decision *main_out = &out[FO_MAIN];
+	struct fo_decision *vertical_out = &out[FO_VERTICAL];
+
+	char believed[FO_NAME_MAX];
+	copy_name(believed, st->canvas[FO_MAIN].program);
+	decide_canvas(st, c, FO_MAIN, main_canvas, now_ms, false, main_out);
+	/* only the operator's move changes what the plugin believes is on main while it decides */
+	const bool by_operator = !same(believed, st->canvas[FO_MAIN].program);
+	follow_main(st, main_canvas, vertical, by_operator, now_ms);
+	decide_canvas(st, c, FO_VERTICAL, vertical, now_ms, st->link_until_ms != 0, vertical_out);
+
+	/* The plugin's own main switch goes to a scene with a link: the link moves the vertical canvas (if it isn't
+	 * there already), so the vertical canvas makes no switch of its own on top of it. Going to that very scene is
+	 * no fight; that one stands. */
+	if (main_out->action == FO_NONE)
+		return;
+	const char *linked = linked_scene(main_canvas, vertical, main_out->to);
+	if (!linked)
+		return;
+	copy_name(main_out->linked, linked);
+	if (vertical_out->action != FO_NONE && !same(vertical_out->to, linked)) {
+		memset(vertical_out, 0, sizeof(*vertical_out));
+		vertical_out->canvas = FO_VERTICAL;
+		vertical_out->action = FO_NONE;
+	}
+}
+
 void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now_ms)
 {
-	if (d->action == FO_NONE)
+	if (d->action == FO_NONE || (unsigned)d->canvas >= FO_CANVASES)
 		return;
-	st->switched_at_ms = now_ms ? now_ms : 1;
-	copy_name(st->left, d->from);
+	struct fo_canvas_state *cs = &st->canvas[d->canvas];
+	st->before[d->canvas] = *cs;
+	st->before_ok[d->canvas] = true;
+	if (d->canvas == FO_MAIN) {
+		copy_name(st->before_link_to, st->link_to);
+		st->before_link_until_ms = st->link_until_ms;
+		st->before_link_own = st->link_own;
+	}
+	cs->switched_at_ms = now_ms ? now_ms : 1;
+	copy_name(cs->left, d->from);
 	if (d->action == FO_RETURN) {
-		st->active = false;
+		cs->active = false;
 	} else {
 		/* a second hop (the fallback died too) still goes back to where the show was */
-		if (!st->active)
-			copy_name(st->from, d->from);
-		st->active = true;
-		copy_name(st->to, d->to);
-		copy_name(st->source, d->source);
+		if (!cs->active)
+			copy_name(cs->from, d->from);
+		cs->active = true;
+		copy_name(cs->to, d->to);
+		copy_name(cs->source, d->source);
 	}
-	st->overridden[0] = '\0';
-	copy_name(st->program, d->to); /* this change is the plugin's own, not the operator's */
+	cs->overridden[0] = '\0';
+	copy_name(cs->program, d->to); /* this change is the plugin's own, not the operator's */
+	if (d->canvas != FO_MAIN)
+		return;
+	if (!*d->linked) {
+		link_over(st); /* main is going to a scene without a link: nothing pulls the vertical canvas */
+		return;
+	}
+	/* the link pulls the vertical canvas once this switch lands; that has to happen within the cooldown, or the
+	 * switch was dropped (fo_dropped) */
+	struct fo_canvas_state *pulled = &st->canvas[FO_VERTICAL];
+	copy_name(st->link_to, d->linked);
+	st->link_until_ms = (now_ms ? now_ms : 1) + FO_COOLDOWN_MS;
+	st->link_own = true;
+	/* the scene the vertical canvas itself just left can be where the link takes it back to: seeing it then is the
+	 * link, not that earlier switch still on its way */
+	if (same(pulled->left, d->linked))
+		pulled->left[0] = '\0';
+}
+
+void fo_dropped(struct fo_state *st, enum fo_canvas canvas)
+{
+	if ((unsigned)canvas >= FO_CANVASES)
+		return;
+	stand_easy(&st->canvas[canvas]);
+	st->before_ok[canvas] = false;
+	if (canvas == FO_MAIN)
+		link_over(st); /* no main switch, so no link pulls: the vertical canvas is on its own again */
+}
+
+void fo_held(struct fo_state *st, enum fo_canvas canvas)
+{
+	if ((unsigned)canvas >= FO_CANVASES)
+		return;
+	if (!st->before_ok[canvas]) {
+		fo_dropped(st, canvas); /* the canvas moved on meanwhile: what was before is no longer true */
+		return;
+	}
+	st->canvas[canvas] = st->before[canvas];
+	st->before_ok[canvas] = false;
+	if (canvas == FO_MAIN) {
+		copy_name(st->link_to, st->before_link_to);
+		st->link_until_ms = st->before_link_until_ms;
+		st->link_own = st->before_link_own;
+	}
 }
