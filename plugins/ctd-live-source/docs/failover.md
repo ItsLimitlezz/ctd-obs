@@ -63,7 +63,13 @@ follows. With failover on for the vertical canvas the rule is **the link wins**:
   move the link makes because **you** cut main is yours, like any cut you make.
 - The vertical canvas never moves main, so the two cannot push each other around in a loop.
 
-The log line of a main failover names the linked scene when there is one.
+The plugin reads the links about twice a second, so one you set, change or take away is known half a second later
+at most. Just before it switches main itself it looks at that scene's link once more: if the link changed in that
+half second, the switch waits for the next check (half a second; twice in a row at most) and is decided again with
+the link as it is now.
+
+The log line of a main failover names the linked scene when there is one, and the log says when a switch waited for
+a link that had just changed.
 
 ## The operator always wins
 
@@ -97,6 +103,10 @@ is on program too: its issue has `onProgram` true, `canvas` `vertical` and the v
   switch, the fallback scenes and **Go to** are per canvas.
 - Linked scenes are only looked at while the vertical canvas's failover is on. A link to a vertical scene that no
   longer exists counts as no link.
+- A link you set or take away less than half a second before **you** cut main to that scene may not be known yet for
+  that one cut. If a feed on the vertical canvas is dead at that very moment, the vertical canvas can make a switch
+  of its own that the link undoes when main's transition ends, and it is then left where the link put it, as after a
+  cut of yours.
 - A CTD OBS from before the vertical canvas had a failover opens these settings and runs main's part as set. It does
   not know the vertical canvas's part, and if you save the scene collection from it, that part is gone.
 - CTD Live Sources only. Other sources (capture cards, media files, browser sources) are not watched.
@@ -111,6 +121,13 @@ canvases' scenes, and each switch is made on the UI thread, main's through the f
 through the vertical canvas plugin's proc `ctd_vertical_failover_switch` (its Scenes list's own switch; apps still
 can't switch that canvas). The vertical canvas is the libobs canvas named `Vertical`; its scenes are only ever
 looked up in it, and main's only in the main canvas. The window is `src/ui/failover-dialog.cpp`.
+
+Linked scenes live in the main scene's settings (`"canvas": [{ "width", "height", "scene" }]`), in an array the
+vertical canvas plugin edits in place on the UI thread, and libobs has no lock for that. So they are only ever read
+on the UI thread: each check queues a task there that reads every main scene's link (never waited for) and uses the
+list the task before it left, and the list is dropped when the vertical canvas's failover is off, when the scene
+collection changes and when the plugin stops. The switch of main looks at the one link it depends on again, on the
+UI thread, and hands the decision back to the rules (`fo_held`) when it has changed.
 
 Settings are saved in the scene collection under `ctd-failover` (`src/obs/failover-settings.c`). The vertical
 canvas's keys were added to the ones main had; they are only written once they are set:
@@ -133,4 +150,4 @@ Tests, all under `test/failover`:
 | --- | --- | --- |
 | The rules (`ctd-failover-tests`): every rule per canvas, both canvases at once, scenes with the same name, linked scenes | a C compiler | `test/run-unit-tests.sh build-tests failover` (CI, every platform) |
 | The settings (`ctd-failover-settings-tests`): old settings load and save unchanged, an older CTD OBS still reads main's part | any libobs (dev) | see `test/failover/CMakeLists.txt` (CI, Ubuntu) |
-| The OBS side (`ctd-failover-obs-test`): `failover.c` in a real libobs with a real `Vertical` canvas, real transitions and linked scenes; the feeds, the frontend and the vertical canvas plugin are stand-ins | this repository's libobs, built | `test/failover/obs/failover-obs-test.sh <libobs build folder>` (by hand, about two minutes) |
+| The OBS side (`ctd-failover-obs-test`): `failover.c` in a real libobs with a real `Vertical` canvas, real transitions and linked scenes, links edited on the UI thread while the checks run; the feeds, the frontend and the vertical canvas plugin are stand-ins | this repository's libobs, built | `test/failover/obs/failover-obs-test.sh <libobs build folder>` (by hand, about two minutes); with `SANITIZE=thread` and a libobs built with the same sanitizer it also sees what the plugin's thread does inside libobs |

@@ -15,8 +15,8 @@
  *   fo_grid_*    picture matching on a 16 x 16 luma grid (the engine's frozen-picture sample points).
  *   fo_observe   per-source timers: since when each source is down, or healthy.
  *   fo_decide    what to do about each canvas's program scene right now. The caller makes the switches and reports
- *                each with fo_committed (or fo_dropped); a program scene that changes any other way is the operator's
- *                doing.
+ *                each with fo_committed (then fo_dropped or fo_held if it wasn't made); a program scene that changes
+ *                any other way is the operator's doing.
  *
  * The operator always wins: cutting back to the scene the plugin just left (its source still down) stands the
  * plugin down for that scene until the source recovers, and moving anywhere else cancels a pending return.
@@ -177,6 +177,13 @@ struct fo_state {
 	char link_to[FO_NAME_MAX];   /* the vertical scene the link names; "" when nothing is pulling */
 	uint64_t link_until_ms;      /* until then the vertical canvas makes no switch of its own */
 	bool link_own;               /* the plugin's own main switch is what pulls: the move isn't the operator's */
+	/* For fo_held: each canvas, and the link, as they were just before the last fo_committed. `before_ok` while
+	 * nothing has changed that canvas since. */
+	struct fo_canvas_state before[FO_CANVASES];
+	bool before_ok[FO_CANVASES];
+	char before_link_to[FO_NAME_MAX];
+	uint64_t before_link_until_ms;
+	bool before_link_own;
 };
 
 void fo_state_init(struct fo_state *st);
@@ -243,6 +250,10 @@ void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now
 /* A switch reported with fo_committed was not made after all (the operator moved first): there is nothing to go back
  * to or stand down for on that canvas, and it is looked at again. */
 void fo_dropped(struct fo_state *st, enum fo_canvas canvas);
+/* A switch reported with fo_committed was held back for a moment and nothing else happened (what it was decided on
+ * had just changed: a scene's link): as if it had not been decided. The next fo_decide decides again, at once, with
+ * the canvas's failover, return and waits as they were. If the canvas did change meanwhile, this is fo_dropped. */
+void fo_held(struct fo_state *st, enum fo_canvas canvas);
 
 #ifdef __cplusplus
 }

@@ -13,8 +13,15 @@
 # Linux only. Needs a C compiler, xvfb-run and Mesa's software GL (libgl1-mesa-dri, libegl-mesa0).
 #   failover-obs-test.sh <libobs build folder> [<folder for the program>]
 # SANITIZE=thread runs it with the thread sanitizer instead. That one runs with address randomisation off (setarch
-# -R; in Docker: --security-opt seccomp=unconfined), and it also reports races inside libobs's audio thread and Mesa,
-# which are not built with it: look for the plugin's files in what it prints.
+# -R; in Docker: --security-opt seccomp=unconfined).
+#
+# A sanitizer only sees what the plugin does inside libobs (reading a scene's settings while the UI thread edits
+# them, say) when libobs is built with it too: add to the cmake line above
+#   -DCMAKE_C_FLAGS="-fsanitize=thread -g" -DCMAKE_CXX_FLAGS="-fsanitize=thread -g" \
+#   -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread -DCMAKE_MODULE_LINKER_FLAGS=-fsanitize=thread
+# (or address). The thread sanitizer then also reports libobs's own races (its graphics and audio threads against
+# the thread that starts a transition or removes a source) and Mesa's, and exits with 66 for them: what matters
+# here is that no report names the thread "ctd-failover".
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

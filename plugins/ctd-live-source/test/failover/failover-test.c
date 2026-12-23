@@ -1461,6 +1461,168 @@ static void test_linked_switch_dropped(void)
 	CHECK(show.vswitches == 0);
 }
 
+static void test_switch_held(void)
+{
+	struct fo_world world[FO_CANVASES];
+	struct fo_decision d[FO_CANVASES];
+
+	/* The main switch the plugin asked for is held back for a moment: the scene it goes to had just been given a
+	 * link the decision didn't know. Nothing else happened, so it is decided again at the very next look (not after
+	 * the wait between switches), now with the link. The vertical canvas's own switch of the first look was made. */
+	start_both("Club", "V Club");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH && d[FO_VERTICAL].action == FO_SWITCH);
+	CHECK_STR(d[FO_MAIN].linked, "");
+	const struct fo_canvas_state before = show.state.canvas[FO_MAIN];
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+	vcut(d[FO_VERTICAL].to);
+	show.vswitches++;
+	link_scene("BRB", "V Club"); /* back onto the scene the vertical canvas just left, its feed still dead */
+	fo_held(&show.state, FO_MAIN);
+	CHECK(memcmp(&show.state.canvas[FO_MAIN], &before, sizeof(before)) == 0);
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.last.linked, "V Club");
+	CHECK(show.state.link_own);
+	/* a second switch on top of that one, to a scene without a link, held as well: the first one's link is pulling
+	 * again, and is still the plugin's own */
+	struct fo_decision hop = {.canvas = FO_MAIN, .action = FO_SWITCH};
+	snprintf(hop.from, sizeof(hop.from), "BRB");
+	snprintf(hop.to, sizeof(hop.to), "Logo");
+	fo_committed(&show.state, &hop, show.now);
+	CHECK(!show.state.link_own && show.state.link_until_ms == 0);
+	fo_held(&show.state, FO_MAIN);
+	CHECK(show.state.link_own && show.state.link_until_ms != 0);
+	CHECK_STR(show.state.link_to, "V Club");
+	CHECK_STR(show.state.canvas[FO_MAIN].program, "BRB");
+	/* the link's move is the plugin's own, so the vertical canvas is not stood down on the dead scene: it leaves */
+	CHECK_STR(show.vertical, "V Club");
+	CHECK(vrun(10000) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.switches == 1 && show.vswitches == 2 && show.pulls == 1);
+
+	/* a held return is still a return at the next look */
+	start("Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2500);
+	CHECK_STR(show.program, "BRB");
+	show.signal[0] = true;
+	run(5000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_RETURN);
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	CHECK(!show.state.canvas[FO_MAIN].active);
+	fo_held(&show.state, FO_MAIN);
+	CHECK(show.state.canvas[FO_MAIN].active);
+	CHECK(tick(500) == FO_RETURN);
+	CHECK_STR(show.program, "Club");
+
+	/* a held switch never leaves a link waiting: the vertical canvas is free at the next look */
+	start_both("Club", "V Club");
+	link_scene("BRB", "V DJ");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH && d[FO_VERTICAL].action == FO_NONE);
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	CHECK(show.state.link_until_ms != 0 && show.state.link_own);
+	link_scene("BRB", NULL); /* the link was taken away just before the switch */
+	fo_held(&show.state, FO_MAIN);
+	CHECK(show.state.link_until_ms == 0 && !show.state.link_own);
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK(show.vswitches == 1); /* in the same look: nothing pulls it now */
+	CHECK_STR(show.vertical, "V Logo");
+
+	/* The operator moved before the hold was known: what was true before the switch no longer is, so the hold is
+	 * a plain dropped switch, and their scene is theirs. */
+	start("Club");
+	show.config.return_when_back = true;
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_MAIN].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_MAIN], show.now);
+	cut("DJ");
+	tick(500);
+	fo_held(&show.state, FO_MAIN);
+	CHECK(!show.state.canvas[FO_MAIN].active);
+	CHECK_STR(show.state.canvas[FO_MAIN].program, "DJ");
+	show.signal[0] = true;
+	CHECK(run(30000) == 0);
+	CHECK_STR(show.program, "DJ");
+
+	/* A link that was pulling already (the operator's cut to a linked scene, main still in its long transition) pulls
+	 * just as before once a switch on top of it was held: to the same scene, until the same moment, and it is still
+	 * the operator's doing. */
+	start_both("Club", "V Club");
+	link_scene("DJ", "V DJ");
+	show.transition_ms = 5000;
+	cut("DJ");
+	tick(500);
+	CHECK_STR(show.state.link_to, "V DJ");
+	const uint64_t until = show.state.link_until_ms;
+	CHECK(until != 0 && !show.state.link_own);
+	struct fo_decision over = {.canvas = FO_MAIN, .action = FO_SWITCH};
+	snprintf(over.from, sizeof(over.from), "DJ");
+	snprintf(over.to, sizeof(over.to), "BRB");
+	snprintf(over.linked, sizeof(over.linked), "V Logo");
+	fo_committed(&show.state, &over, show.now);
+	CHECK_STR(show.state.link_to, "V Logo");
+	CHECK(show.state.link_own && show.state.link_until_ms != until);
+	fo_held(&show.state, FO_MAIN);
+	CHECK_STR(show.state.link_to, "V DJ");
+	CHECK(show.state.link_until_ms == until && !show.state.link_own);
+
+	/* The vertical canvas was switched off before the hold was known: its failover is over, and the hold brings
+	 * nothing back. The same for a switch already given up: holding it afterwards changes nothing. */
+	start_both("DJ", "V Club");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_VERTICAL].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+	show.vertical_off = true;
+	show.now += 500;
+	look(world, d);
+	fo_held(&show.state, FO_VERTICAL);
+	CHECK_STR(show.state.canvas[FO_VERTICAL].program, "");
+	CHECK(!show.state.canvas[FO_VERTICAL].active);
+	start_both("DJ", "V Club");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_VERTICAL].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+	CHECK(show.state.canvas[FO_VERTICAL].active);
+	fo_dropped(&show.state, FO_VERTICAL);
+	fo_held(&show.state, FO_VERTICAL);
+	CHECK(!show.state.canvas[FO_VERTICAL].active);
+	CHECK_STR(show.state.canvas[FO_VERTICAL].program, d[FO_VERTICAL].to);
+
+	/* held on the vertical canvas, and a canvas that doesn't exist */
+	start_both("DJ", "V Club");
+	show.signal[0] = false;
+	run(2000);
+	show.now += 500;
+	look(world, d);
+	CHECK(d[FO_VERTICAL].action == FO_SWITCH);
+	fo_committed(&show.state, &d[FO_VERTICAL], show.now);
+	fo_held(&show.state, FO_VERTICAL);
+	fo_held(&show.state, FO_CANVASES);
+	CHECK(vrun(500) == 1);
+	CHECK_STR(show.vertical, "V Logo");
+}
+
 static void test_linked_scenes_never_loop(void)
 {
 	/* links everywhere, both failovers and "go back" on, a feed that keeps dying and coming back: each outage is
@@ -1598,6 +1760,7 @@ int main(void)
 	test_linked_move_is_not_the_operator();
 	test_linked_scenes_and_transitions();
 	test_linked_switch_dropped();
+	test_switch_held();
 	test_linked_scenes_never_loop();
 	test_config_per_canvas();
 	if (failures) {

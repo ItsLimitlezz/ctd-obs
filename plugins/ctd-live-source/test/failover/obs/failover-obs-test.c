@@ -400,6 +400,102 @@ static void link_scene(const char *main_name, const char *vertical_name)
 	obs_source_release(scene);
 }
 
+/* CanvasDock::SetLinkedScene, step for step: the array in the main scene's settings is edited in place (an entry
+ * erased, or pushed and then named), which is what the plugin must never read from its own thread. NULL: no link. */
+static void set_link(obs_source_t *scene, long long width, long long height, const char *vertical_name)
+{
+	obs_data_t *settings = obs_source_get_settings(scene);
+	obs_data_array_t *links = obs_data_get_array(settings, "canvas");
+	const size_t count = obs_data_array_count(links);
+	obs_data_t *found = NULL;
+	for (size_t i = 0; i < count; i++) {
+		obs_data_t *link = obs_data_array_item(links, i);
+		if (obs_data_get_int(link, "width") == width && obs_data_get_int(link, "height") == height) {
+			found = link;
+			if (!vertical_name)
+				obs_data_array_erase(links, i);
+			break;
+		}
+		obs_data_release(link);
+	}
+	if (vertical_name) {
+		if (!found) {
+			if (!links) {
+				links = obs_data_array_create();
+				obs_data_set_array(settings, "canvas", links);
+			}
+			found = obs_data_create();
+			obs_data_set_int(found, "width", width);
+			obs_data_set_int(found, "height", height);
+			obs_data_array_push_back(links, found);
+		}
+		obs_data_set_string(found, "scene", vertical_name);
+	}
+	obs_data_release(found);
+	obs_data_array_release(links);
+	obs_data_release(settings);
+}
+
+static void set_linked(const char *main_name, const char *vertical_name)
+{
+	obs_source_t *scene = obs_get_source_by_name(main_name);
+	set_link(scene, VERTICAL_WIDTH, VERTICAL_HEIGHT, vertical_name);
+	obs_source_release(scene);
+}
+
+/* An operator who can't make up their mind, for that long: links of every main scene set, renamed, erased and set
+ * again on the UI thread, as fast as it goes, with links for other canvas sizes coming and going around them (the
+ * array grows, shrinks and moves). The checks go on all the while. The scenes are held, as the dock holds the one it
+ * edits: looking each up by name would take the lock the check holds while it walks the scenes, and so keep the two
+ * neatly apart. Returns how many edits were made. */
+static long churn_links(uint64_t ms)
+{
+	static const char *const mains[] = {"Club", "DJ", "Wide", "BRB"};
+	static const char *const verticals[] = {"Tall club", "Tall DJ", "Club", "BRB", NULL};
+	obs_source_t *scenes[4];
+	for (size_t i = 0; i < 4; i++)
+		scenes[i] = obs_get_source_by_name(mains[i]);
+	const uint64_t until = os_gettime_ns() + ms * 1000000ULL;
+	long edits = 0;
+	for (unsigned round = 0; os_gettime_ns() < until; round++) {
+		obs_source_t *scene = scenes[round % 4];
+		set_link(scene, VERTICAL_WIDTH, VERTICAL_HEIGHT, verticals[round % 5]);
+		for (long long other = 1; other <= 1 + (round % 7); other++)
+			set_link(scene, other, other, "Tall club");
+		for (long long other = 1; other <= 1 + (round % 7); other++)
+			set_link(scene, other, other, round % 3 ? NULL : "Tall DJ");
+		edits += 1 + 2 * (1 + (round % 7));
+		if (round % 11 == 0) {
+			link_scene(mains[round % 4], round % 2 ? "BRB" : NULL); /* the whole array replaced */
+			edits++;
+		}
+		if (round % 64 == 0)
+			ui_pump();
+	}
+	for (size_t i = 0; i < 4; i++) {
+		link_scene(mains[i], NULL);
+		obs_source_release(scenes[i]);
+	}
+	ui_pump();
+	return edits;
+}
+
+/* the UI thread is busy with something else until the plugin has queued that many tasks for it (or that long) */
+static bool ui_busy_until_queued(size_t tasks, uint64_t timeout_ms)
+{
+	const uint64_t until = os_gettime_ns() + timeout_ms * 1000000ULL;
+	for (;;) {
+		pthread_mutex_lock(&ui_lock);
+		const size_t queued = ui_tasks.num;
+		pthread_mutex_unlock(&ui_lock);
+		if (queued >= tasks)
+			return true;
+		if (os_gettime_ns() >= until)
+			return false;
+		os_sleep_ms(5);
+	}
+}
+
 /* the operator cuts main */
 static void cut(const char *name)
 {
@@ -464,8 +560,9 @@ static void load_settings(const char *json)
 
 static struct fo_config config; /* too big for a stack */
 
-/* the [CTD] lines of the log: shown, and the last one about a link kept */
+/* the [CTD] lines of the log: shown, the last one about a link kept, and main switches held back counted */
 static char link_line[1024];
+static int held_back;
 
 static void log_line(int level, const char *format, va_list args, void *unused)
 {
@@ -479,6 +576,8 @@ static void log_line(int level, const char *format, va_list args, void *unused)
 	printf("    log: %s\n", line);
 	if (strstr(line, "link takes the vertical canvas"))
 		snprintf(link_line, sizeof(link_line), "%s", line);
+	if (strstr(line, "its link to the vertical canvas just changed"))
+		held_back++;
 }
 
 /* ------------------------------------------------------------------ main -- */
@@ -683,11 +782,22 @@ int main(int argc, char **argv)
 	CHECK(vertical_shows("Club") && main_shows("BRB"));
 	CHECK(events.num == 2 && vertical_moves == 2 && main_cuts == 1);
 
+	step("links are set, renamed and erased on the UI thread while the checks run: the plugin reads them there and "
+	     "nowhere else (the sanitizers watch), and switches nothing");
+	os_atomic_set_long(&dj_cam.live, 1);
+	cut("DJ");
+	wait_ms(1000);
+	da_resize(events, 0);
+	vertical_moves = main_cuts = 0;
+	const long edits = churn_links(4000);
+	printf("    %ld edits\n", edits);
+	CHECK(edits > 1000);
+	CHECK(events.num == 0 && vertical_moves == 0 && main_cuts == 0 && held_back == 0);
+	CHECK(main_shows("DJ") && vertical_shows("Club"));
+
 	step("linked scenes: main fails over to a scene with a link, the vertical canvas would have chosen another one; the "
 	     "link wins, in one move, and nothing fights");
-	os_atomic_set_long(&dj_cam.live, 1);
-	link_scene("BRB", "BRB");
-	cut("DJ");
+	set_linked("BRB", "BRB");
 	vertical_switch("Club"); /* shows the DJ cam: on its own it would go to "Tall club" */
 	wait_ms(4000);
 	da_resize(events, 0);
@@ -733,6 +843,29 @@ int main(int argc, char **argv)
 		CHECK_STR(events.array[2].to, "BRB");
 		CHECK_STR(events.array[2].source, "DJ cam");
 	}
+
+	step("a link is set while the UI thread is busy and the check doesn't know it yet: main's switch is held back for a "
+	     "check and decided again with the link, so the vertical canvas is not left on the dead scene it pulls it to");
+	os_atomic_set_long(&club_cam.live, 1);
+	os_atomic_set_long(&dj_cam.live, 1);
+	link_scene("BRB", NULL);
+	cut("DJ");
+	vertical_switch("Club"); /* both show the DJ cam */
+	wait_ms(4000);
+	da_resize(events, 0);
+	vertical_moves = main_cuts = 0;
+	CHECK(held_back == 0);
+	os_atomic_set_long(&dj_cam.live, 0);
+	/* main's BRB now pulls the vertical canvas's Club along, which shows the dead feed */
+	set_linked("BRB", "Club");
+	/* the read of the links it asked for, and both switches, decided without the link */
+	CHECK(ui_busy_until_queued(3, 5000));
+	CHECK(main_cuts == 0 && vertical_moves == 0);
+	CHECK(wait_for(main_shows, "BRB", 8000));
+	CHECK(held_back == 1);
+	wait_ms(6000);
+	CHECK(main_shows("BRB") && vertical_shows("Tall club"));
+	CHECK(main_cuts == 1 && held_back == 1);
 
 	step("a feed dies while main is in a long transition to a linked scene: the vertical canvas waits for the link, then "
 	     "switches once and stays");

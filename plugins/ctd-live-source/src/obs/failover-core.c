@@ -410,6 +410,7 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 		 * back */
 		stand_easy(cs);
 		cs->program[0] = '\0';
+		st->before_ok[which] = false;
 		return;
 	}
 	const char *program = w->program ? w->program : "";
@@ -418,6 +419,8 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 	const bool cooling = cs->switched_at_ms && now_ms - cs->switched_at_ms < FO_COOLDOWN_MS;
 	if (cooling && same(program, cs->left))
 		return; /* the plugin's own switch hasn't reached program yet */
+	/* from here on the canvas is looked at again: a held switch can no longer be undone */
+	st->before_ok[which] = false;
 	if (!same(program, cs->program)) {
 		if (which == FO_VERTICAL && st->link_own && same(program, st->link_to)) {
 			/* the plugin's own main switch pulled it here through a link: not the operator's doing, and the
@@ -583,6 +586,13 @@ void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now
 	if (d->action == FO_NONE || (unsigned)d->canvas >= FO_CANVASES)
 		return;
 	struct fo_canvas_state *cs = &st->canvas[d->canvas];
+	st->before[d->canvas] = *cs;
+	st->before_ok[d->canvas] = true;
+	if (d->canvas == FO_MAIN) {
+		copy_name(st->before_link_to, st->link_to);
+		st->before_link_until_ms = st->link_until_ms;
+		st->before_link_own = st->link_own;
+	}
 	cs->switched_at_ms = now_ms ? now_ms : 1;
 	copy_name(cs->left, d->from);
 	if (d->action == FO_RETURN) {
@@ -620,6 +630,24 @@ void fo_dropped(struct fo_state *st, enum fo_canvas canvas)
 	if ((unsigned)canvas >= FO_CANVASES)
 		return;
 	stand_easy(&st->canvas[canvas]);
+	st->before_ok[canvas] = false;
 	if (canvas == FO_MAIN)
 		link_over(st); /* no main switch, so no link pulls: the vertical canvas is on its own again */
+}
+
+void fo_held(struct fo_state *st, enum fo_canvas canvas)
+{
+	if ((unsigned)canvas >= FO_CANVASES)
+		return;
+	if (!st->before_ok[canvas]) {
+		fo_dropped(st, canvas); /* the canvas moved on meanwhile: what was before is no longer true */
+		return;
+	}
+	st->canvas[canvas] = st->before[canvas];
+	st->before_ok[canvas] = false;
+	if (canvas == FO_MAIN) {
+		copy_name(st->link_to, st->before_link_to);
+		st->link_until_ms = st->before_link_until_ms;
+		st->link_own = st->before_link_own;
+	}
 }
