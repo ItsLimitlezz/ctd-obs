@@ -251,7 +251,7 @@ body.signed-in .foot {
   padding: 0 var(--space-3) var(--space-3);
 }
 .dock {
-  flex: 1 1 0;
+  flex: var(--grow, 1) 1 0;
   min-width: 180px;
   display: flex;
   flex-direction: column;

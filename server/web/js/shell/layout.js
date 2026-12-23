@@ -98,7 +98,7 @@ export function setupDockGrid({ workspace, docks }) {
     const g = state.grow[d.dataset.panel];
     if (g) d.style.flexGrow = String(g);
   }
-  const growOf = (d) => Number(d.style.flexGrow || d.dataset.grow || 1);
+  const growOf = (d) => Number(getComputedStyle(d).flexGrow) || 1;
   const resize = (a, b, px) => {
     const total = growOf(a) + growOf(b);
     const width = a.getBoundingClientRect().width + b.getBoundingClientRect().width;
@@ -121,7 +121,7 @@ export function setupDockGrid({ workspace, docks }) {
       onkey: (d) => resize(a, b, d * 16),
       onreset: () => {
         for (const d of [a, b]) {
-          d.style.flexGrow = d.dataset.grow || '1';
+          d.style.flexGrow = '';
           delete state.grow[d.dataset.panel];
         }
         save(state);

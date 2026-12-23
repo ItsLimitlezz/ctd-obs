@@ -280,6 +280,8 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
     read-only is Edit live's tooltip (and still read out). On a narrow monitor Edit transform is only in the menu at the
     left. Phones keep the controls under the picture.
   - The docks are 236 to 300 px high, by the window's height; a height someone dragged stays.
+  - Sources is wider than Scenes. In a narrow list PROGRAM is its sign beside the name (the word is still read out), and
+    a hidden source has no "Hidden" pill: its name and eye are crossed out. The lists' buttons stay in one row.
   - The mixer's buttons (layout, Hide all, Show all, Advanced Audio Properties) are in the "…" menu in its title row, and
     a strip has its name, level and Mute in one row when the dock is wide enough.
   - The Scenes dock's "a click goes straight to Program" note is never shown (the engine always sends), and Quick

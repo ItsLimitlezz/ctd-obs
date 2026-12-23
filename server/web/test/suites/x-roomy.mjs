@@ -17,6 +17,7 @@ export default async function ({ browser, check, until, sleep }) {
       st.inputs.push({ inputName: CAMERA, inputKind: 'ctd_relay_feed_source', volumeDb: 0, muted: false, audio: true });
       st.items[st.program].push({ sceneItemId: 940, sourceName: CAMERA, sceneItemEnabled: true, sceneItemLocked: false, sceneItemIndex: 9 });
     }
+    st.items[st.program].push({ sceneItemId: 941, sourceName: 'A hidden overlay', sceneItemEnabled: false, sceneItemLocked: false, sceneItemIndex: 10 });
     st.streaming = true;
     const server = await serveOneApp(fake, relay);
     return { fake, server, signIn: !relay, base: `http://127.0.0.1:${server.address().port}/` };
@@ -172,6 +173,28 @@ export default async function ({ browser, check, until, sleep }) {
           }
           return found;
         }, studio ? '#preview-monitor' : '.monitor-program');
+        // the lists: one row of buttons, nothing over a row's edge, no line of its own for "Hidden" or PROGRAM
+        const lists = await page.evaluate(() => {
+          const found = [];
+          for (const id of ['scenes', 'sources']) {
+            const dock = document.getElementById(`dock-${id}`);
+            const buttons = [...dock.querySelectorAll('.dock-toolbar .btn')].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
+            if (new Set(buttons.map((r) => Math.round(r.top))).size !== 1) found.push(`${id}: its buttons break into two rows`);
+            if (buttons.some((r) => r.width < 24 || r.right > dock.getBoundingClientRect().right)) found.push(`${id}: a button is too small or cut`);
+            for (const row of dock.querySelectorAll('.list-row')) {
+              const edge = row.getBoundingClientRect();
+              for (const part of row.querySelectorAll('.pill, .name, .kind')) {
+                const r = part.getBoundingClientRect();
+                if (r.width && (r.bottom > edge.bottom || r.top < edge.top || r.right > edge.right)) found.push(`${id}: ${part.className} "${part.textContent}" over the row's edge`);
+              }
+            }
+          }
+          const strip = document.querySelector('.mx-strip').getBoundingClientRect();
+          if ([...document.querySelectorAll('.mx-strip:first-of-type *')].some((e) => e.getBoundingClientRect().right > strip.right + 1)) found.push('mixer: a strip is wider than its frame');
+          if (!document.querySelector('#scenes .list-row.program .pill').textContent.includes('PROGRAM')) found.push('scenes: PROGRAM is not read out');
+          return found;
+        });
+        check(!lists.length, `Roomy: the lists are tidy at ${width} px${studio ? ', Studio Mode' : ''}${lists.length ? `: ${lists.join('; ')}` : ''}`);
         check(!wrong.length, `Roomy: the row fits in every state at ${width} px${studio ? ', Studio Mode' : ''}${wrong.length ? `: ${wrong.join('; ')}` : ''}`);
         await page.close();
       }

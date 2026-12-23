@@ -58,6 +58,20 @@
     gap: var(--space-2);
   }
 
+  /* lists: the names of cameras are the longest thing down here */
+  html.supervised #dock-sources {
+    flex-grow: 1.35;
+  }
+  html.supervised #dock-mixer {
+    min-width: 236px; /* a strip's own width */
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-body {
+    container: list / inline-size;
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .drag-handle {
+    width: 20px;
+  }
+
   /* mixer: a strip is two rows less high (name, level and Mute in one) once it is wide enough */
   html.supervised #dock-mixer .dock-body {
     container: mixer / inline-size;
@@ -77,6 +91,42 @@
   }
   html.supervised .mx-gear {
     margin: 0;
+  }
+}
+/* a narrow list: the pills keep their sign and colour beside the name (the words are still read out) instead of a line of
+   their own under it; "Hidden" is also the crossed-out eye and name */
+@media (min-width: 721px) {
+  @container list (max-width: 320px) {
+    html.supervised #scenes:not(.scenes-grid) .list-row {
+      flex-wrap: nowrap;
+    }
+    html.supervised #scenes:not(.scenes-grid) .list-row .name {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    html.supervised #scenes:not(.scenes-grid) .pill-text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    html.supervised #sources .hidden-item .sub > .pill-idle {
+      display: none;
+    }
+  }
+}
+/* their buttons stay in one row (a finger's are too wide for that and may take two) */
+@media (min-width: 721px) and (pointer: fine) {
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-toolbar {
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+  html.supervised :is(#dock-scenes, #dock-sources) .dock-toolbar > .btn {
+    flex: 0 1 var(--control-h);
+    width: auto;
+    min-width: 24px;
   }
 }
 @container mixer (min-width: 330px) {

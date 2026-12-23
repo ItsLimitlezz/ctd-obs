@@ -49,10 +49,10 @@ export function mountShell({ panels, obs, store }) {
   for (const p of sorted('dock')) {
     const body = h('div', { class: 'dock-body' });
     const dock = h('section', { class: 'dock', id: `dock-${p.id}`, 'data-panel': p.id, 'data-title': t(p.title),
-      'data-grow': String(p.grow || 1), 'aria-labelledby': `dock-title-${p.id}` },
+      'aria-labelledby': `dock-title-${p.id}` },
     h('div', { class: 'dock-head' }, ui.icon(p.icon, { size: 16 }), h('h2', { id: `dock-title-${p.id}`, class: 'dock-title' }, t(p.title))),
     body);
-    dock.style.flexGrow = String(p.grow || 1);
+    dock.style.setProperty('--grow', String(p.grow || 1)); // css/shell.css; a width someone dragged wins (layout.js)
     docks.append(dock);
     mountPanel(p, body);
   }
