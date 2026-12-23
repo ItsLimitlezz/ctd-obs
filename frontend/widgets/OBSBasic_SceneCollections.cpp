@@ -903,6 +903,12 @@ void OBSBasic::Save(SceneCollection &collection)
 	using sourcesAndGroups_t = decltype(sourcesAndGroups);
 
 	auto exportSceneItemsCallback = [](void *param, obs_source_t *source) -> bool {
+		/* CTD OBS: a scene being removed on another thread (obs-websocket) is still on its canvas after it has
+		 * told this window, whose save would bring it back at the next start */
+		if (obs_source_removed(source)) {
+			return true;
+		}
+
 		auto sourcesArrays = static_cast<sourcesAndGroups_t *>(param);
 		OBSDataAutoRelease source_data = obs_save_source(source);
 

@@ -28,6 +28,12 @@ bool CtdHeadlessBrowserGpu();
 /* Starts the modal-window watchdog (UI thread, after the QApplication exists; once). Does nothing unless headless. */
 void CtdHeadlessStartWatchdog();
 
+/* Headless mode: saves the scene collection after changes made over obs-websocket, so a crash, an OOM kill or a power cut
+ * loses at most the last seconds. OBS itself saves only when scenes or items are added, removed or reordered. Registers
+ * "void ctd_show_changed()", which the server's obs-websocket calls after every request that isn't only a read
+ * (server/patches/obs-websocket-changes.patch). Before the modules load; once. Does nothing unless headless. */
+void CtdHeadlessSaveChanges();
+
 class QWidget;
 /* Shows the main window at startup: minimized in headless mode, as usual otherwise */
 void CtdShowMainWindow(QWidget *window);

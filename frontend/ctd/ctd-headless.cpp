@@ -20,6 +20,7 @@
 #include <obs-frontend-api.h>
 #include <obs.h>
 #include <util/base.h>
+#include <util/platform.h>
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -32,6 +33,7 @@
 #include <QTextDocument>
 #include <QTimer>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -180,6 +182,60 @@ void CtdHeadlessStartWatchdog()
 	QObject::connect(timer, &QTimer::timeout, qApp, &AnswerModal);
 	timer->start();
 	blog(LOG_INFO, "[CTD] headless: on (no first run, update check or crash prompt; modal windows are answered)");
+}
+
+namespace {
+
+/* Saved 3 s after the last change: one save for a burst, and a change that crashes CTD OBS at once is never written.
+ * While changes keep coming (someone drags a fader) it is saved every 10 s. */
+constexpr int kSavePollMs = 500;
+constexpr uint64_t kSaveQuietNs = 3000000000ULL;
+constexpr uint64_t kSaveLongestNs = 10000000000ULL;
+
+std::atomic<uint64_t> lastChange{0}; /* when the show last changed; 0: nothing to save. Set on any thread */
+uint64_t unsavedSince = 0;           /* UI thread */
+
+void SaveChanges()
+{
+	uint64_t last = lastChange;
+	if (!last) {
+		return;
+	}
+	const uint64_t now = os_gettime_ns();
+	if (!unsavedSince) {
+		unsavedSince = last;
+	}
+	if (now < last + kSaveQuietNs && now < unsavedSince + kSaveLongestNs) {
+		return;
+	}
+	OBSBasic *main = OBSBasic::Get();
+	if (!main || main->isClosing() || main->SavingDisabled()) {
+		return; /* it is loading, or another collection is being made: asked again at the next tick */
+	}
+	/* before saving, and only if it is still the last one: a change that comes meanwhile is saved the next time */
+	lastChange.compare_exchange_strong(last, 0);
+	unsavedSince = 0;
+	obs_frontend_save();
+}
+
+} // namespace
+
+void CtdHeadlessSaveChanges()
+{
+	static bool started = false;
+	if (!headless || started) {
+		return;
+	}
+	started = true;
+
+	proc_handler_add(
+		obs_get_proc_handler(), "void ctd_show_changed()",
+		[](void *, calldata_t *) { lastChange = os_gettime_ns(); }, nullptr);
+
+	QTimer *timer = new QTimer(qApp);
+	timer->setInterval(kSavePollMs);
+	QObject::connect(timer, &QTimer::timeout, qApp, &SaveChanges);
+	timer->start();
 }
 
 void CtdShowMainWindow(QWidget *window)
