@@ -17,6 +17,7 @@
 #include "buffered-file-serializer.h"
 
 #include <inttypes.h>
+#include <errno.h> /* CTD */
 
 #include "platform.h"
 #include "threading.h"
@@ -25,6 +26,20 @@
 
 static const size_t DEFAULT_BUF_SIZE = 256ULL * 1048576ULL; // 256 MiB
 static const size_t DEFAULT_CHUNK_SIZE = 1048576;           // 1 MiB
+
+/* CTD: how long the I/O thread may write nothing at all (not one chunk) before a writer that waits for room in a full
+ * buffer gives up with an error (STALL), and before closing the file stops waiting for it (CLOSE). OBS waited for ever
+ * in both places, in the encoder's thread: a disk that stopped answering (a network share, a dying drive) froze the
+ * recording, Stop and everything else that uses the same encoder, the live stream too. A disk that is slow but still
+ * writes is waited for as before. Closing waits longer because its last step can't be watched: closing the file makes
+ * a network disk send everything the system still holds (up to about 30 s of recording), and a disk that only just
+ * keeps up with the recording needs about that long for it. Tests build this file with shorter times. */
+#ifndef CTD_IO_STALL_TIMEOUT_MS
+#define CTD_IO_STALL_TIMEOUT_MS 10000
+#endif
+#ifndef CTD_IO_CLOSE_TIMEOUT_MS
+#define CTD_IO_CLOSE_TIMEOUT_MS 30000
+#endif
 
 /* ========================================================================== */
 /* Buffered writer based on ffmpeg-mux implementation                         */
@@ -46,6 +61,17 @@ struct io_buffer {
 	struct deque data;
 	uint64_t next_pos;
 
+	/* CTD: the failure behind output_error (an errno; ETIMEDOUT: the disk stopped answering), how many chunks the
+	 * I/O thread has written (to tell a slow disk from one that doesn't answer), and who frees this struct: the
+	 * thread that closes the file, or the I/O thread itself once nobody waits for it (error_code, thread_done and
+	 * abandoned under data_mutex) */
+	int error_code;
+	bool stalled;
+	bool thread_done;
+	bool abandoned;
+	volatile long chunks_written;
+	os_event_t *thread_done_event;
+
 	size_t buffer_size;
 	size_t chunk_size;
 };
@@ -54,6 +80,32 @@ struct file_output_data {
 	struct dstr filename;
 	struct io_buffer io;
 };
+
+/* CTD: one place that records why writing failed (the first failure stays) */
+static void set_output_error(struct file_output_data *out, int code)
+{
+	pthread_mutex_lock(&out->io.data_mutex);
+	if (!out->io.error_code)
+		out->io.error_code = code ? code : EIO;
+	pthread_mutex_unlock(&out->io.data_mutex);
+	os_atomic_set_bool(&out->io.output_error, true);
+}
+
+/* CTD: frees everything; from buffered_file_serializer_close, or from the I/O thread when it was given up on */
+static void file_output_data_destroy(struct file_output_data *out)
+{
+	os_event_destroy(out->io.new_data_available_event);
+	os_event_destroy(out->io.buffer_space_available_event);
+	os_event_destroy(out->io.thread_done_event);
+
+	pthread_mutex_destroy(&out->io.data_mutex);
+
+	blog(LOG_DEBUG, "Final buffer capacity: %zu KiB", out->io.data.capacity / 1024);
+
+	deque_free(&out->io.data);
+	dstr_free(&out->filename);
+	bfree(out);
+}
 
 static void *io_thread(void *opaque)
 {
@@ -179,12 +231,14 @@ static void *io_thread(void *opaque)
 			// Write the current chunk to the output file
 			size_t bytes_written = fwrite(chunk, 1, chunk_used, out->io.output_file);
 			if (bytes_written != chunk_used) {
+				int write_error = errno; /* CTD: kept for the output's error message */
 				blog(LOG_ERROR, "Error writing to '%s': %s (%zu != %zu)\n", out->filename.array,
-				     strerror(errno), bytes_written, chunk_used);
-				os_atomic_set_bool(&out->io.output_error, true);
+				     strerror(write_error), bytes_written, chunk_used);
+				set_output_error(out, write_error);
 
 				goto error;
 			}
+			os_atomic_inc_long(&out->io.chunks_written); /* CTD */
 
 			chunk_used = 0;
 			force_flush_chunk = false;
@@ -199,7 +253,31 @@ error:
 	if (chunk)
 		bfree(chunk);
 
-	fclose(out->io.output_file);
+	/* CTD: a failure of the last writes is an error too (stdio's own buffer is written here, and a network disk
+	 * may report a full or lost disk only now). OBS ignored it. */
+	if (fclose(out->io.output_file) != 0 && !os_atomic_load_bool(&out->io.output_error)) {
+		int close_error = errno;
+		blog(LOG_ERROR, "Error closing '%s': %s", out->filename.array, strerror(close_error));
+		set_output_error(out, close_error);
+	}
+
+	/* CTD: wake a writer that waits for room in the buffer: after an error nothing would ever make room, and it
+	 * waited for ever (in the encoder's thread). */
+	os_event_signal(out->io.buffer_space_available_event);
+
+	/* CTD: say that this thread is done. If buffered_file_serializer_close stopped waiting for it (the disk didn't
+	 * answer), nobody else will touch this struct again, and it is freed here. */
+	pthread_mutex_lock(&out->io.data_mutex);
+	bool abandoned = out->io.abandoned;
+	out->io.thread_done = true;
+	pthread_mutex_unlock(&out->io.data_mutex);
+
+	if (abandoned) {
+		pthread_detach(pthread_self());
+		file_output_data_destroy(out);
+	} else {
+		os_event_signal(out->io.thread_done_event);
+	}
 	return NULL;
 }
 
@@ -274,7 +352,20 @@ static size_t file_output_write(void *opaque, const void *buf, size_t buf_size)
 			// No space, wait for the I/O thread to make space
 			os_event_reset(out->io.buffer_space_available_event);
 			pthread_mutex_unlock(&out->io.data_mutex);
-			os_event_wait(out->io.buffer_space_available_event);
+			/* CTD: the I/O thread may have failed and signalled just before the reset above */
+			if (os_atomic_load_bool(&out->io.output_error))
+				return 0;
+			/* CTD: not for ever. The I/O thread signals each time it takes data out of the buffer, so
+			 * a time-out means it wrote nothing for that long: the disk doesn't answer. */
+			if (os_event_timedwait(out->io.buffer_space_available_event, CTD_IO_STALL_TIMEOUT_MS) ==
+			    ETIMEDOUT) {
+				blog(LOG_ERROR,
+				     "Error writing to '%s': the buffer is full and nothing was written for %d s",
+				     out->filename.array, (int)(CTD_IO_STALL_TIMEOUT_MS / 1000));
+				out->io.stalled = true;
+				set_output_error(out, ETIMEDOUT);
+				return 0;
+			}
 			continue;
 		}
 
@@ -334,8 +425,10 @@ bool buffered_file_serializer_init(struct serializer *s, const char *path, size_
 
 	out->io.output_file = os_fopen(path, "wb");
 	if (!out->io.output_file) {
+		int open_error = errno; /* CTD: errno says why, for the caller's error message */
 		dstr_free(&out->filename);
 		bfree(out);
+		errno = open_error;
 		return false;
 	}
 
@@ -350,6 +443,7 @@ bool buffered_file_serializer_init(struct serializer *s, const char *path, size_
 
 	os_event_init(&out->io.buffer_space_available_event, OS_EVENT_TYPE_AUTO);
 	os_event_init(&out->io.new_data_available_event, OS_EVENT_TYPE_AUTO);
+	os_event_init(&out->io.thread_done_event, OS_EVENT_TYPE_MANUAL); /* CTD */
 
 	pthread_create(&out->io.io_thread, NULL, io_thread, out);
 
@@ -363,12 +457,36 @@ bool buffered_file_serializer_init(struct serializer *s, const char *path, size_
 	return true;
 }
 
-void buffered_file_serializer_free(struct serializer *s)
+/* CTD: the errno of the failure when writing failed (ETIMEDOUT: the disk stopped answering), else 0 */
+int buffered_file_serializer_get_error(struct serializer *s)
 {
 	struct file_output_data *out = s->data;
+	int code;
+
+	if (!out || !os_atomic_load_bool(&out->io.output_error))
+		return 0;
+
+	pthread_mutex_lock(&out->io.data_mutex);
+	code = out->io.error_code;
+	pthread_mutex_unlock(&out->io.data_mutex);
+
+	return code ? code : EIO;
+}
+
+void buffered_file_serializer_free(struct serializer *s)
+{
+	buffered_file_serializer_close(s);
+}
+
+/* CTD: buffered_file_serializer_free that says how it went (0: all of it is written and the file is closed, else an
+ * errno), and that doesn't wait for ever for a disk that stopped answering. */
+int buffered_file_serializer_close(struct serializer *s)
+{
+	struct file_output_data *out = s->data;
+	int error = 0;
 
 	if (!out)
-		return;
+		return 0;
 
 	if (out->io.active) {
 		os_atomic_set_bool(&out->io.shutdown_requested, true);
@@ -377,18 +495,46 @@ void buffered_file_serializer_free(struct serializer *s)
 		pthread_mutex_lock(&out->io.data_mutex);
 		os_event_signal(out->io.new_data_available_event);
 		pthread_mutex_unlock(&out->io.data_mutex);
+
+		/* CTD: OBS joined the thread here, for ever if a write never returned. Wait as long as it writes (a
+		 * slow disk gets all the time it needs); when it wrote nothing for the close time, stop waiting. */
+		long written = os_atomic_load_long(&out->io.chunks_written);
+		unsigned long wait_ms = out->io.stalled ? 100 : CTD_IO_CLOSE_TIMEOUT_MS;
+
+		while (os_event_timedwait(out->io.thread_done_event, wait_ms) == ETIMEDOUT) {
+			long written_now = os_atomic_load_long(&out->io.chunks_written);
+			if (written_now == written)
+				break;
+			written = written_now;
+		}
+
+		pthread_mutex_lock(&out->io.data_mutex);
+		bool thread_done = out->io.thread_done;
+		if (!thread_done) {
+			/* The thread may be inside a write that never returns, so nothing it uses can be freed: the
+			 * file, the buffer and this struct now belong to it. If the write ever returns it finishes
+			 * the file and frees them itself; if not, they stay (a leak, never a use after free). */
+			out->io.abandoned = true;
+			blog(LOG_ERROR,
+			     "'%s': the disk didn't answer for %d ms while the file was being closed. "
+			     "The end of the file isn't written (it will be if the disk answers again)",
+			     out->filename.array, (int)wait_ms);
+		}
+		pthread_mutex_unlock(&out->io.data_mutex);
+
+		/* after the unlock an abandoned struct may be freed by its thread at any time */
+		if (!thread_done) {
+			s->data = NULL;
+			return ETIMEDOUT;
+		}
+
 		pthread_join(out->io.io_thread, NULL);
 
-		os_event_destroy(out->io.new_data_available_event);
-		os_event_destroy(out->io.buffer_space_available_event);
-
-		pthread_mutex_destroy(&out->io.data_mutex);
-
-		blog(LOG_DEBUG, "Final buffer capacity: %zu KiB", out->io.data.capacity / 1024);
-
-		deque_free(&out->io.data);
+		if (os_atomic_load_bool(&out->io.output_error))
+			error = out->io.error_code ? out->io.error_code : EIO;
 	}
 
-	dstr_free(&out->filename);
-	bfree(out);
+	file_output_data_destroy(out);
+	s->data = NULL; /* CTD: a second close does nothing */
+	return error;
 }
