@@ -72,7 +72,11 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
       };
       try {
         const r = await call('GetRecordStatus');
-        next.record = { active: !!r.outputActive, paused: !!r.outputPaused, timecode: typeof r.outputTimecode === 'string' ? r.outputTimecode.slice(0, 16) : '' };
+        next.record = { active: !!r.outputActive, paused: !!r.outputPaused, timecode: typeof r.outputTimecode === 'string' ? r.outputTimecode.slice(0, 16) : '',
+          // OBS's outputBytes: what the recording has been given to write so far (packets handed to its file writer,
+          // which buffers them), NOT what has reached the disk. It stands still when no data reaches the recording;
+          // it keeps growing for a while when the disk is stuck. null when not recording or when OBS doesn't say.
+          bytes: r.outputActive && Number.isSafeInteger(r.outputBytes) && r.outputBytes >= 0 ? r.outputBytes : null };
       } catch {
         // left out
       }
