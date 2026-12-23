@@ -15,6 +15,7 @@
     gap: var(--space-1);
   }
   html.supervised .monitors .monitor figcaption {
+    container: row / inline-size; /* as wide as the picture, which the monitor often isn't */
     height: var(--monitor-row);
     max-width: calc((100cqh - var(--monitor-row) - var(--space-1)) * 16 / 9);
   }
@@ -28,9 +29,8 @@
     flex: 0 1 auto;
   }
   html.supervised figcaption > .pe-toolbar {
-    flex: 1 1 auto;
+    flex: 1 0 auto; /* the scene's name gives way first, then see below */
     width: auto;
-    min-width: min-content;
     flex-wrap: nowrap;
     padding: 0;
   }
@@ -91,11 +91,55 @@
   }
 }
 
-/* a narrow monitor (Studio Mode with Relay's own dock open): the scene's name keeps its room; Edit transform is also
-   in the menu at the left (Transform) */
-@container (max-width: 520px) {
-  html.supervised .monitors figcaption > .pe-toolbar > .pe-edit {
+/* What gives way when the row gets short (inside a group: "↑ <group>"; editing live: its chip; Studio Mode: half the
+   width), so that no control is ever pushed past the picture. Edit transform is also in the menu at the left
+   (Transform); the way out of a group keeps its arrow, its tooltip and Escape; editing live also has the magenta frame
+   and switch. A warning (NOT SENDING) keeps its words. */
+@media (min-width: 721px) {
+  html.supervised figcaption > .pe-toolbar .pe-out {
+    display: block;
+    max-width: 8em;
+    padding: 0 var(--space-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html.supervised figcaption > .pe-toolbar .pe-out[hidden] {
     display: none;
+  }
+  @container row (max-width: 860px) {
+    html.supervised .monitors .pe-toolbar:has(> .pe-live-chip:not([hidden])):has(> .pe-out:not([hidden])) > .pe-edit {
+      display: none;
+    }
+  }
+  @container row (max-width: 640px) {
+    html.supervised .monitors figcaption > .pe-toolbar > .pe-edit,
+    html.supervised .monitors .pe-live-chip .pill-text,
+    html.supervised .monitors figcaption:has(:is(.pe-live-chip, .pe-out):not([hidden])) > .monitor-pill .pill:not(.pill-warn) .pill-text {
+      display: none;
+    }
+    html.supervised figcaption > .pe-toolbar .pe-out {
+      max-width: var(--touch);
+    }
+    html.supervised .monitors figcaption > .pe-toolbar {
+      column-gap: var(--space-2);
+    }
+  }
+  @container row (max-width: 480px) {
+    html.supervised .monitors .pe-toolbar:has(> .pe-live-chip:not([hidden])):has(> .pe-out:not([hidden])) > .pe-snap {
+      display: none;
+    }
+  }
+  @container row (max-width: 400px) {
+    html.supervised .monitors figcaption:has(> .pe-toolbar) > .monitor-pill .pill:not(.pill-warn) .pill-text,
+    html.supervised .monitors .pe-toolbar > .pe-snap {
+      display: none;
+    }
+  }
+  @container row (max-width: 340px) {
+    html.supervised .monitors .pe-toolbar > .pe-live-chip,
+    html.supervised .monitors .monitor:has(.pe-toolbar) .monitor-pill {
+      display: none;
+    }
   }
 }
 

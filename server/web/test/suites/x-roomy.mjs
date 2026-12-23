@@ -19,13 +19,13 @@ export default async function ({ browser, check, until, sleep }) {
     }
     st.streaming = true;
     const server = await serveOneApp(fake, relay);
-    return { fake, server, base: `http://127.0.0.1:${server.address().port}/` };
+    return { fake, server, signIn: !relay, base: `http://127.0.0.1:${server.address().port}/` };
   }
   async function open(w, size, query = '') {
     const page = await browser.newPage({ viewport: size });
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(w.base + query);
-    if (await page.isVisible('#password').catch(() => false)) {
+    if (w.signIn) {
       await page.fill('#password', 'test-pass');
       await page.click('#signin-btn');
     }
@@ -144,6 +144,39 @@ export default async function ({ browser, check, until, sleep }) {
       w.fake.state.studio = false;
       await page.close();
     }
+    // the row in every state (inside a group with a long name, editing live, both), from a wide frame to the narrowest
+    // one that isn't a phone: nothing past the picture's edge, nothing on top of something else
+    for (const studio of [false, true]) {
+      w.fake.state.studio = studio;
+      for (const width of [1330, 1076, 900, 722]) {
+        const page = await open(w, { width, height: 735 }, '?embed=1');
+        const wrong = await page.evaluate((mon) => {
+          const bar = document.querySelector('.pe-toolbar');
+          const out = bar.querySelector('.pe-out');
+          const chip = bar.querySelector('.pe-live-chip');
+          const live = bar.querySelector('.pe-live');
+          const right = document.querySelector(`${mon} .screen`).getBoundingClientRect().right;
+          const found = [];
+          live.hidden = false;
+          out.textContent = '↑ A group with a very long name, longer than any row';
+          for (const [inGroup, editing] of [[false, false], [true, false], [false, true], [true, true]]) {
+            out.hidden = !inGroup;
+            chip.hidden = !editing;
+            const parts = [...document.querySelectorAll(`${mon} figcaption > :not(.pe-toolbar), .pe-toolbar > :not(.pe-status)`)]
+              .map((e) => [e.className, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0);
+            parts.forEach(([name, r], i) => {
+              if (r.right > right + 1) found.push(`${name} past the edge by ${Math.round(r.right - right)} (group ${inGroup}, live ${editing})`);
+              if (i && r.left < parts[i - 1][1].right - 1) found.push(`${name} over ${parts[i - 1][0]} (group ${inGroup}, live ${editing})`);
+            });
+            if (inGroup && out.getBoundingClientRect().width < 24) found.push('no way out of the group');
+          }
+          return found;
+        }, studio ? '#preview-monitor' : '.monitor-program');
+        check(!wrong.length, `Roomy: the row fits in every state at ${width} px${studio ? ', Studio Mode' : ''}${wrong.length ? `: ${wrong.join('; ')}` : ''}`);
+        await page.close();
+      }
+    }
+    w.fake.state.studio = false;
     {
       const page = await open(w, { width: 390, height: 800 }, '?embed=1');
       const pic = await box(page, '.monitor-program .screen');
