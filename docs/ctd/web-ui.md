@@ -237,7 +237,7 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   - **VIDEO** is Relay's Video chip, from `video` in the status answer: `{ label, tone, pulse, quiet }`, `label` one
     of Running, Starting, Restarting, Stopped, Problem. Anything else, or no `video`, shows no chip. A `quiet` chip
     steps back at ≤ 900 px, where the others show only the word VIDEO. It is a link only when Relay sends `href`.
-  - **Tab:** the title is "<page> · <product>" ("Switcher · Relay Max") once the shell answered, and the icon is
+  - **Tab:** the title is "<page> · <product>" ("OBS · Relay Max") once the shell answered, and the icon is
     Relay's `/favicon.svg`.
   - **Footer:** Relay's version line ("Relay Max v… · build … · API …", the build linked to its commit), then the
     engine's licence line with the link to licences and source. It is under the page; on a phone it ends above the
@@ -254,6 +254,13 @@ menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD 
   - `/obs/#add-overlay=<id>` (Relay's Overlays page links here) asks which scene, the one being edited first, then
     adds it. The hash is cleared as soon as it is read.
   - Without `videoOverlays` (or with a path that isn't same-origin) none of this shows.
+  - "Make or edit overlays…" goes to the item with id `overlays` in the shell answer's `files` (the tabs of Relay Max's
+    Library), or in `nav` (a Relay from before the Library). With neither, the entry isn't there.
+- **Embedded** (`/obs/?embed=1`, `js/core/embed.js`): the page as one part of a page of Relay's, in a frame of the same
+  origin. It draws no header, banners or footer of Relay's and fills its window; everything else is the same, the
+  confirms included. A link that leaves the page leaves in the window around the frame. The page around it shows the
+  footer's licence line, which is also in the page's keyboard help. Only supervised mode: Relay Max's server for the
+  page sends `frame-ancestors 'self'`, while the standalone server forbids frames and the page ignores the parameter.
 - **Untrusted input:** both answers are treated as untrusted.
   - A link is used only if its href starts with exactly one `/` and has no backslash or control characters.
   - Labels are set as text.

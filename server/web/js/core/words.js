@@ -1,5 +1,5 @@
 // The words a person reads for the engine and for this page, in one place (Relay Max as one app, rule 2: in
-// supervised mode no text says "CTD OBS"; the tab is "Switcher" and the engine is "video"). Each word is one
+// supervised mode no text says "CTD OBS"; the tab is "OBS" and the engine is "video"). Each word is one
 // constant, so it can be renamed here and nowhere else. Standalone CTD OBS Web keeps "CTD OBS" everywhere:
 // the words switch on store.supervised only.
 
@@ -8,10 +8,10 @@ import { t } from './i18n.js';
 export const APP = 'CTD OBS'; // standalone: the engine
 export const APP_WEB = 'CTD OBS Web'; // standalone: this page
 export const VIDEO = 'video'; // supervised (Relay Max): the engine, in messages (default)
-export const SWITCHER = 'Switcher'; // supervised: this page, Relay's tab for it (default)
+export const PAGE = 'OBS'; // supervised: this page, Relay's tab for it (default)
 // Relay names both: GET /api/pro/shell → words: { switcher, video } (Relay Max), so a word changed on Relay's side
 // reaches this page too. Until it answers, or if a word isn't usable, the defaults above.
-const said = { video: VIDEO, switcher: SWITCHER, brand: '' }; // brand: Relay's product name once its shell answered
+const said = { video: VIDEO, switcher: PAGE, brand: '' }; // brand: Relay's product name once its shell answered
 const usable = (v) => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 40 && !/[\u0000-\u001f\u007f<>]/.test(v);
 
 let supervised = false;
@@ -21,7 +21,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 export const engine = ({ start = false } = {}) => (supervised ? (start ? cap(said.video) : said.video) : APP);
 // what this page is called
 export const page = () => (supervised ? said.switcher : APP_WEB);
-// the browser tab, as Relay titles its own pages: "<page> · <product>" ("Switcher · Relay Max")
+// the browser tab, as Relay titles its own pages: "<page> · <product>" ("OBS · Relay Max")
 const tab = () => (supervised && said.brand ? `${said.switcher} · ${said.brand}` : page());
 
 // every sentence that names the engine or the page; standalone, each reads exactly as it did before

@@ -1,6 +1,6 @@
 // Lane W1, Relay Max "one app" rule 2 (Relay-Pro docs/relay-pro/ONE-APP.md → Words): in supervised mode no text a
 // person reads says "CTD OBS" (text, aria-label, title, alt, placeholder, tooltip, screen-reader text, the document
-// title); the engine is "video" and the page is "Switcher" (js/core/words.js). Standalone keeps "CTD OBS".
+// title); the engine is "video" and the page is "OBS" (js/core/words.js). Standalone keeps "CTD OBS".
 // Walks the page at 1440×900 and 390×844: the main view, every nav drawer, the keyboard help, a dropped connection.
 // Panels that W9 hides in supervised mode (ONE-APP.md: Settings, Profiles, Scene collections, Stats, Logs, Outputs,
 // CTD Relay, Outputs to Relay) aren't walked: their words don't change.
@@ -152,8 +152,8 @@ export default async function ({ browser, check, until }) {
           if (supervised) {
             const list = [...r.hits].map(([what, where]) => `${where}: ${what}`);
             check(list.length === 0, `${tag}: no "CTD OBS" anywhere a person reads${list.length ? ` — ${list.join(' | ')}` : ''}`);
-            check(r.title === 'Switcher · Relay Pro Max', `${tag}: the document title is "Switcher · <Relay's name>", as Relay titles its pages (${r.title})`);
-            check(r.heading === 'Switcher', `${tag}: the screen-reader heading is "Switcher"`);
+            check(r.title === 'OBS · Relay Pro Max', `${tag}: the document title is "OBS · <Relay's name>", as Relay titles its pages (${r.title})`);
+            check(r.heading === 'OBS', `${tag}: the screen-reader heading is "OBS"`);
             check(/Video isn't responding/.test(r.banner) && /Video isn't responding/.test(r.toasts), `${tag}: a dropped connection says "Video isn't responding"`);
             check(/The video engine is free software under the GNU GPL/.test(r.help), `${tag}: the licence line stays, naming the engine`);
           } else {

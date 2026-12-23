@@ -4,6 +4,7 @@
 // Nothing here shows unless Relay announced its overlays (overlaysOn()): standalone CTD OBS Web is unchanged.
 
 import { overlaysOn, overlaysPage, listOverlays, addOverlay, overlayName, overlayFromHash } from '../core/relay-overlays.js';
+import { leave } from '../core/embed.js';
 
 // adds the overlay and says what happened; resolves Relay's answer, or undefined after saying why not
 async function add(ctx, overlay, scene) {
@@ -51,7 +52,7 @@ export function overlayMenuItem(ctx, { anchor, scene, parent, added }) {
             if (done && added) added(done);
           } }))
           : [{ label: t('No overlays yet'), disabled: true }]),
-        ...(page ? ['-', { label: list.length ? t('Make or edit overlays…') : t('Make one in Overlays…'), onselect: () => location.assign(page) }] : []),
+        ...(page ? ['-', { label: list.length ? t('Make or edit overlays…') : t('Make one in Overlays…'), onselect: () => leave(page) }] : []),
       ], { ...at, back: anchor, label: t('Overlay') });
     },
   };
