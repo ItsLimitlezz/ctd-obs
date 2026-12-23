@@ -5,8 +5,8 @@
 
 Starts the packaged app in headless mode (no window waits for anybody) with obs-websocket on a port of its own, once
 with browser sources drawn on the graphics card (the default) and once without, and runs e2e.py's checks of a browser
-source. Where CTD OBS never ran, the first of these is the very first start (CEF makes its profile then and opens no
-page until it is ready). For a machine nobody uses: on Windows the settings go into the folder (--portable), on macOS
+source. Where CTD OBS never ran, the first of these starts without any browser source, so the first one comes from
+obs-websocket's own thread. For a machine nobody uses: on Windows the settings go into the folder (--portable), on macOS
 into the user's own. Needs `websockets`.
 """
 
@@ -78,8 +78,6 @@ async def pages(process: subprocess.Popen, settings: Path, way: str) -> None:
     await draws_page(obs, scene, f"{scene} page")
     await no_flash(obs, scene, f"{scene} see-through")
     await obs.close()
-    log = sorted((settings / "logs").glob("*.txt"))[-1].read_text(encoding="utf-8", errors="replace")
-    step(f"{way}: the browser wasn't ready for a page {log.count('ready to open a page yet')} times")
 
 
 def stop(process: subprocess.Popen) -> None:

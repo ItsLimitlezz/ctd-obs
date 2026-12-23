@@ -32,14 +32,14 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      # A page in a browser source is held back until it has painted by itself, so it never flashes white, and a page
-      # CEF isn't ready to open yet is asked for again (CTD-CHANGES.md; the server's image does the same in
+      # A page in a browser source is held back until it has painted by itself, so it never flashes white, and on
+      # macOS CEF always starts on the main thread (CTD-CHANGES.md; the server's image does the same in
       # server/Dockerfile). Read from git, not from the checkout: Windows runners check files out with CRLF.
       - name: Patch the browser source
         shell: bash
         run: |
           git show HEAD:server/patches/obs-browser-first-paint.patch | git -C plugins/obs-browser apply --verbose
-          git show HEAD:server/patches/obs-browser-first-start.patch | git -C plugins/obs-browser apply --verbose
+          git show HEAD:server/patches/obs-browser-main-thread.patch | git -C plugins/obs-browser apply --verbose
 
       - name: Build
         uses: ./.github/actions/build-obs

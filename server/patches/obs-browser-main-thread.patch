@@ -1,0 +1,22 @@
+diff --git a/obs-browser-plugin.cpp b/obs-browser-plugin.cpp
+index 104cbda..b977216 100644
+--- a/obs-browser-plugin.cpp
++++ b/obs-browser-plugin.cpp
+@@ -439,6 +439,17 @@ static void BrowserManagerThread(void)
+ 
+ extern "C" EXPORT void obs_browser_initialize(void)
+ {
++#ifdef ENABLE_BROWSER_QT_LOOP
++	/* CTD OBS: CEF belongs to the thread that starts it, and only Qt's main thread runs CEF's work here. The first
++	 * browser source can come from another thread (obs-websocket's CreateInput): no page would ever open then. */
++	if (QThread::currentThread() != qApp->thread()) {
++		if (!os_atomic_load_bool(&manager_initialized)) {
++			QMetaObject::invokeMethod(
++				&messageObject, []() { obs_browser_initialize(); }, Qt::QueuedConnection);
++		}
++		return;
++	}
++#endif
+ 	if (!os_atomic_set_bool(&manager_initialized, true)) {
+ #ifdef ENABLE_BROWSER_QT_LOOP
+ 		BrowserInit();

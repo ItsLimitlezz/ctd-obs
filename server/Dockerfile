@@ -71,12 +71,12 @@ COPY test/ test/
 COPY plugins/ plugins/
 COPY frontend/ frontend/
 # CTD's patches to submodules the server build needs (CTD-CHANGES.md): obs-websocket listens on CTD_OBS_WS_BIND only;
-# a page in a browser source is held back until it has painted by itself (never a white flash), and asked for again if
-# CEF wasn't ready to open it
+# a page in a browser source is held back until it has painted by itself (never a white flash); CEF starts on the
+# main thread (changes macOS only, here so that every build has the same browser source)
 COPY server/patches/ /tmp/patches/
 RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-bind.patch \
     && patch -p1 -d plugins/obs-browser < /tmp/patches/obs-browser-first-paint.patch \
-    && patch -p1 -d plugins/obs-browser < /tmp/patches/obs-browser-first-start.patch
+    && patch -p1 -d plugins/obs-browser < /tmp/patches/obs-browser-main-thread.patch
 
 # ... and tells the frontend what was changed through it, to be saved soon after (frontend/ctd/ctd-headless.cpp)
 RUN patch -p1 -d plugins/obs-websocket < /tmp/patches/obs-websocket-changes.patch
