@@ -4,6 +4,7 @@
 
 #include "supervised.h"
 #include "ctd-settings.h"
+#include "ws-props.h"
 #include "../http-client.h"
 #include "../multistream.h"
 #include "../relay-encoder.h"
@@ -606,9 +607,11 @@ struct bind_job {
 	struct ui_job base;
 	char placeholder[64];
 	char waiting[64];
-	char feed[32];
+	char profile[80]; /* the profile this CTD OBS runs */
+	char feed[32];    /* its first extra feed, "" while it has none */
 	char label[64];
-	bool done; /* out: bound, or nothing left to bind */
+	bool profile_live; /* Relay says the profile is live */
+	bool done;         /* out: filled, finished or forgotten: never looked at again */
 };
 
 static void bind_destroy(struct ui_job *job)
@@ -638,21 +641,30 @@ static bool show_in_canvas(void *source, obs_canvas_t *canvas)
 	return true;
 }
 
-/* UI thread: the "Camera 1" source the first run made, still without a feed, gets the profile's first extra feed */
+/* UI thread: the "Camera 1" source the first run made, still waiting (supervised-core.h, sv_placeholder_action).
+ * Untouched, it gets the profile's first extra feed. With a feed a person chose (the page's Choose camera, its
+ * Properties) the choice stays. Either way the source, hidden while it waited, is shown and the "Waiting for a
+ * camera" text goes: before, a choice made by hand left the text on Program over a hidden camera for good. */
 static void bind_run(struct ui_job *base)
 {
 	struct bind_job *job = (struct bind_job *)base;
-	job->done = true;
-	obs_source_t *source = obs_get_source_by_uuid(job->placeholder);
-	if (!source)
-		return; /* removed by someone: nothing to do */
-	obs_data_t *settings = obs_source_get_settings(source);
-	if (strcmp(obs_source_get_id(source), RELAY_FEED_ID) == 0 && !*obs_data_get_string(settings, "feed")) {
+	obs_source_t *source = *job->placeholder ? obs_get_source_by_uuid(job->placeholder) : NULL;
+	const bool exists = source && strcmp(obs_source_get_id(source), RELAY_FEED_ID) == 0;
+	const bool editing = exists && ws_props_editing(job->placeholder); /* asked before the settings are read */
+	obs_data_t *settings = exists ? obs_source_get_settings(source) : NULL;
+	const bool on_air = job->profile_live || obs_frontend_recording_active();
+	const enum sv_placeholder action = sv_placeholder_action(
+		exists, editing, settings ? obs_data_get_string(settings, "profile") : "",
+		settings ? obs_data_get_string(settings, "feed") : "", job->profile, *job->feed != 0, on_air);
+	job->done = action != SV_PLACEHOLDER_WAIT;
+	if (action == SV_PLACEHOLDER_FILL) {
 		obs_data_t *change = obs_data_create();
 		obs_data_set_string(change, "feed", job->feed);
 		obs_data_set_string(change, "feed_label", job->label);
 		obs_source_update(source, change);
 		obs_data_release(change);
+	}
+	if (action == SV_PLACEHOLDER_FILL || action == SV_PLACEHOLDER_FINISH) {
 		obs_source_t *text = *job->waiting ? obs_get_source_by_uuid(job->waiting) : NULL;
 		if (text)
 			obs_source_remove(text);
@@ -660,19 +672,36 @@ static void bind_run(struct ui_job *base)
 		/* hidden while it waited (the text alone was drawn): shown in every scene of every canvas */
 		obs_enum_scenes(show_in_scene, source);
 		obs_enum_canvases(show_in_canvas, source);
-		blog(LOG_INFO, "[CTD] supervised: the first extra feed went into \"%s\"", obs_source_get_name(source));
+		blog(LOG_INFO,
+		     action == SV_PLACEHOLDER_FILL ? "[CTD] supervised: the first extra feed went into \"%s\""
+						   : "[CTD] supervised: \"%s\" has the feed a person chose; shown",
+		     obs_source_get_name(source));
 		obs_frontend_save();
 	}
 	obs_data_release(settings);
 	obs_source_release(source);
 }
 
+/* Relay says the profile this CTD OBS runs has a show going (GET /profiles "status", kept current by profile.status:
+ * anything but offline, so starting and stopping count) */
+static bool profile_live(const struct ms_snapshot *s)
+{
+	bool live = false;
+	const size_t count = s->profiles ? obs_data_array_count(s->profiles) : 0;
+	for (size_t i = 0; i < count && !live; i++) {
+		obs_data_t *item = obs_data_array_item(s->profiles, i);
+		const char *status = obs_data_get_string(item, "status");
+		live = s->profile_id && strcmp(obs_data_get_string(item, "id"), s->profile_id) == 0 && *status &&
+		       strcmp(status, "offline") != 0;
+		obs_data_release(item);
+	}
+	return live;
+}
+
 static void bind_placeholder(const struct ms_snapshot *s)
 {
 	struct sv_plan plan;
 	plan_from_snapshot(s, &plan);
-	if (plan.cameras[0].waiting_text)
-		return; /* still no extra feed */
 	struct bind_job *job = bzalloc(sizeof(*job));
 	job->base.run = bind_run;
 	job->base.destroy = bind_destroy;
@@ -680,8 +709,12 @@ static void bind_placeholder(const struct ms_snapshot *s)
 	snprintf(job->placeholder, sizeof(job->placeholder), "%s", sv.placeholder_uuid ? sv.placeholder_uuid : "");
 	snprintf(job->waiting, sizeof(job->waiting), "%s", sv.waiting_uuid ? sv.waiting_uuid : "");
 	pthread_mutex_unlock(&sv.mutex);
-	snprintf(job->feed, sizeof(job->feed), "%s", plan.cameras[0].feed);
-	snprintf(job->label, sizeof(job->label), "%s", plan.cameras[0].label);
+	snprintf(job->profile, sizeof(job->profile), "%s", s->profile_id ? s->profile_id : "");
+	if (!plan.cameras[0].waiting_text) { /* else: still no extra feed, but a person may have chosen something */
+		snprintf(job->feed, sizeof(job->feed), "%s", plan.cameras[0].feed);
+		snprintf(job->label, sizeof(job->label), "%s", plan.cameras[0].label);
+	}
+	job->profile_live = profile_live(s);
 	if (run_on_ui(&job->base, UI_TIMEOUT_MS) && job->done) {
 		pthread_mutex_lock(&sv.mutex);
 		set_str(&sv.placeholder_uuid, NULL);
@@ -1601,7 +1634,7 @@ static void *worker_thread(void *unused)
 {
 	(void)unused;
 	os_set_thread_name("ctd-supervised");
-	uint64_t connected_since = 0, next_send = 0, seen_addresses = 0;
+	uint64_t connected_since = 0, next_send = 0, seen_addresses = 0, next_bind = 0;
 	unsigned send_wait_s = SEND_RETRY_FIRST_S;
 	bool want_send = true; /* at every start: the addresses may have changed since the last one */
 	char last_error[256] = "";
@@ -1669,7 +1702,9 @@ static void *worker_thread(void *unused)
 
 		if (connected && collection_pending && (feeds_known(&s) || now - connected_since > FEEDS_WAIT_NS)) {
 			build_collection(&s);
-		} else if (connected && bind_pending && feeds_known(&s)) {
+		} else if (connected && bind_pending && feeds_known(&s) && now >= next_bind) {
+			/* looked at once a second: a camera may have come, a person may have chosen one, a show may have ended */
+			next_bind = now + NS_PER_S;
 			bind_placeholder(&s);
 		}
 		ms_snapshot_free(&s);

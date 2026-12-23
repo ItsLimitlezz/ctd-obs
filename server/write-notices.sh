@@ -2,20 +2,15 @@
 # Writes CTD OBS's licence notices and source list into an image (server/NOTICES.md): run at image build time, in the
 # runtime stage, after the packages are installed.
 #   write-notices.sh <ctd-obs source dir> [<doc dir>]
-# The source dir is the ctd-obs checkout (with its submodules) the image was built from; the commits are read from
-# git when it is a checkout, else from CTD_OBS_REVISION / CTD_OBS_CANVAS_REVISION.
+# The source dir is the ctd-obs checkout (with its submodules) the image was built from; the commit is read from git when
+# it is a checkout, else from CTD_OBS_REVISION.
 set -eu
 
 src="${1:?usage: write-notices.sh <ctd-obs source dir> [<doc dir>]}"
 doc="${2:-/usr/share/doc/ctd-obs}"
 mkdir -p "$doc"
 
-# the commit ctd-obs pins for a submodule (from its own tree, so it's right even without the submodule checked out)
-pinned() { # pinned <path> <fallback>
-  git -C "$src" rev-parse "HEAD:$1" 2> /dev/null || printf '%s\n' "${2:-unknown}"
-}
 obs_rev="$(git -C "$src" rev-parse HEAD 2> /dev/null || printf '%s\n' "${CTD_OBS_REVISION:-unknown}")"
-canvas_rev="$(pinned plugins/ctd-vertical-canvas "${CTD_OBS_CANVAS_REVISION:-}")"
 
 cp "$src/server/NOTICES.md" "$doc/NOTICES.md"
 [ -f "$src/COPYING" ] && cp "$src/COPYING" "$doc/COPYING.ctd-obs"
@@ -31,8 +26,8 @@ CTD OBS in this image is free software under the GNU General Public License, ver
 Its complete corresponding source is public:
 
   CTD OBS          https://github.com/ItsLimitlezz/ctd-obs             $obs_rev
-                   (with the CTD plugin, plugins/ctd-live-source)
-  Vertical canvas  https://github.com/ItsLimitlezz/ctd-vertical-canvas $canvas_rev
+                   (with the CTD plugin, plugins/ctd-live-source, and the vertical canvas, a modified Aitum Vertical,
+                   plugins/ctd-vertical-canvas)
 
 The Ubuntu packages in this image, with their exact versions, are in packages.txt; their sources are in Ubuntu's
 archive ("apt-get source <package>=<version>"). For three years after this image was published, CineTech Digital

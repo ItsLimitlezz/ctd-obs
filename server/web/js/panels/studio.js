@@ -9,7 +9,7 @@ const SETTABLE = [
 
 export const panel = {
   id: 'studio',
-  title: 'Studio settings',
+  title: 'Studio Mode settings', // not "Studio settings": in Relay Max, Studio is where overlays and shows are made
   icon: 'program',
   area: 'nav',
   order: 30,

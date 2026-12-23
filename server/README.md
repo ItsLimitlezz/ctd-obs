@@ -24,16 +24,14 @@ the version and checksum OBS's build spec names) and without Wayland, PipeWire, 
 takes a while (15 to 60 minutes depending on the cores). The image isn't published anywhere yet. Publishing it is a
 public release, and Juan decides when that happens.
 
-Build arguments: `CTD_OBS_COMMIT` (short commit for the version string), and `CTD_OBS_REVISION`,
-`CTD_OBS_CANVAS_REVISION` (full commits for the licence notices in
-`/usr/share/doc/ctd-obs` and the image's OCI labels; `server/NOTICES.md`). Behind a proxy that intercepts TLS, pass its
-CA for npm: `--secret id=extra_ca,src=<ca.pem>`.
+Build arguments: `CTD_OBS_COMMIT` (short commit for the version string), and `CTD_OBS_REVISION` (full commit for the
+licence notices in `/usr/share/doc/ctd-obs` and the image's OCI labels; `server/NOTICES.md`). Behind a proxy that
+intercepts TLS, pass its CA for npm: `--secret id=extra_ca,src=<ca.pem>`.
 
 ```sh
 docker build -f server/Dockerfile -t ctd-obs-server \
   --build-arg CTD_OBS_COMMIT=$(git rev-parse --short=7 HEAD) \
-  --build-arg CTD_OBS_REVISION=$(git rev-parse HEAD) \
-  --build-arg CTD_OBS_CANVAS_REVISION=$(git rev-parse HEAD:plugins/ctd-vertical-canvas) .
+  --build-arg CTD_OBS_REVISION=$(git rev-parse HEAD) .
 ```
 
 ## Run
@@ -73,6 +71,51 @@ the web server and the screen stop (allow it 30 s or more: `--stop-timeout 40`, 
 Feeds come in the usual ways: CTD Live sources pull from the feed servers, CTD Relay Feed sources pull from CTD Relay.
 Nothing needs to reach into the container but the web page. With a GPU and drivers passed in (NVIDIA Container
 Toolkit), NVENC can be used; otherwise everything, drawing included, runs on the CPU (Mesa llvmpipe, x264).
+
+## NDI® send
+
+CTD OBS Server can send NDI: the program, the vertical canvas, and any source with an **NDI® Output** filter. The rules
+are the desktop's (`docs/ctd/ndi.md`): off until switched on, only an approved NDI library, and only CTD OBS's own
+verified copy of it is ever loaded. x86_64 only.
+
+**1. The NDI library.** NDI ships it for Linux only inside the NDI SDK for Linux, under NDI's licence, so it isn't in
+the image. Download the SDK on the host (<https://ndi.video/for-developers/ndi-sdk/>), run its installer to accept the
+licence, and mount its library folder:
+
+```sh
+docker run ... \
+  --network host \
+  -v "$HOME/NDI SDK for Linux":/ndi:ro \
+  -e NDI_RUNTIME_DIR_V6=/ndi/lib/x86_64-linux-gnu \
+  -e CTD_OBS_NDI=send \
+  ctd-obs-server
+```
+
+On first use CTD OBS hashes `libndi.so.6` there (without loading it). If it's NDI 6.4.0.2, CTD OBS copies it, with the
+SDK's `licenses/libndi_licenses.txt`, to `/config/ctd-obs/plugin_config/ctd-ndi/runtime/`, and from then on loads only
+that copy. The mount is only needed for that first set-up. Any other version: "isn't a version approved for CTD OBS",
+and NDI stays off.
+
+**2. Switching it on.**
+- `CTD_OBS_NDI=send` (or `off`) in the environment sets the mode at launch; choosing a mode later (Relay, CTD OBS Web, or Settings) takes over from it.
+- Or, over obs-websocket, the vendor `ctd-ndi`: `GetNdiStatus`, `SetNdiMode {mode, program?, vertical?}`,
+  `SetupNdi`, `SetNdiPaused {paused}` (every sender off at once, the setting kept) and `GetNdiFilters`. Per-source
+  senders are obs-websocket's own `CreateSourceFilter` / `RemoveSourceFilter` with `filterKind: "ctd_ndi_filter"`.
+- In Relay Max, Relay owns these (its web app's NDI controls), like streaming and recording.
+- `CTD_OBS_ARGS=--ctd-no-ndi` starts with NDI off whatever the setting says.
+
+**3. The network.** Receivers have to find the senders and connect to them, which Docker's bridge network prevents:
+the container advertises its internal address. Use the host's network (`--network host`, or `network_mode: host` in
+compose). Then:
+- **mDNS** (NDI's default, same subnet): the library talks to an Avahi daemon over D-Bus. Use the host's: install
+  `avahi-daemon` on the host and add `-v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro`.
+- **NDI Discovery Server** (venues, other subnets, no mDNS): run `ndi-discovery-server` from the SDK's `bin/` on a
+  machine everyone can reach, and give CTD OBS an NDI config with its address. Put
+  `{"ndi": {"networks": {"discovery": "192.0.2.10:5959"}}}` in `ndi-config.v1.json` in a folder you mount, and set
+  `NDI_CONFIG_DIR` to that folder.
+
+With `--network host`, the web server's port is on the host's interfaces directly (`-p` is ignored): keep
+`CTD_OBS_WEB_PORT` behind a firewall, or use `CTD_OBS_DOMAIN` for HTTPS.
 
 ## Supervised mode (Relay Max)
 
@@ -122,6 +165,8 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
     encoder, and OBS can't reset the video while any output runs. While only a recording runs, the 409's words say
     to stop the recording.
   - `sending.recording` says whether one is.
+  - `sending.ndi` says whether NDI sends a picture (`sending.ndiVertical`: the vertical). OBS can't change the picture
+    size or frame rate then either; the 409's words say to pause NDI or turn it off.
   - The landscape is OBS's own video plus the profile's Simple-output stream encoder.
   - The vertical canvas has its own size and shares that encoder.
   - `resetNeeded` says what each group needs before it can change: `stop` (both outputs stopped), `stop-vertical`,
@@ -178,7 +223,6 @@ From the product repository (ctd-live-server-pro, ctd-obs as a submodule at `ctd
 docker build --target ctd-obs -f ctd-obs/server/Dockerfile -t ctd-obs-bundle \
   --build-arg CTD_OBS_COMMIT=$(git -C ctd-obs rev-parse --short=7 HEAD) \
   --build-arg CTD_OBS_REVISION=$(git -C ctd-obs rev-parse HEAD) \
-  --build-arg CTD_OBS_CANVAS_REVISION=$(git -C ctd-obs rev-parse HEAD:plugins/ctd-vertical-canvas) \
   ctd-obs
 docker build --build-context ctd-obs=docker-image://ctd-obs-bundle -t product .
 ```
@@ -189,8 +233,8 @@ COPY --from=ctd-obs /out/ /
 # Relay Pro runs /opt/ctd-obs/bin/ctd-obs-server (RELAY_PRO_OBS_CMD); give the container 1 GB of /dev/shm
 ```
 
-Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION`,
-`CTD_OBS_CANVAS_REVISION` (notices and labels); optional secret `extra_ca` (a TLS-intercepting proxy's CA, for npm).
+Build args: `CTD_OBS_COMMIT` (version string), `CTD_OBS_REVISION` (notices and labels); optional
+secret `extra_ca` (a TLS-intercepting proxy's CA, for npm).
 The build context must be the ctd-obs checkout with its submodules. In bake or compose, the same stage is a named
 context (`contexts: { ctd-obs: "target:ctd-obs" }` with the ctd-obs Dockerfile as another target). amd64 for now;
 OBS's build spec names CEF for linux aarch64 too, so arm64 can follow. The bundle is about 1 GB (CEF and LLVM are most
@@ -226,9 +270,10 @@ its escape/default button, a dialog with Cancel) and logged as `[CTD] headless: 
 ## Tests
 
 `server/test/e2e.py` (Python 3 and `pip install websockets`) runs against a running server, through `/ws` as the page
-does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd`; a scene with a
-colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the log
-(headless on, CTD plugin loaded, no dialog left waiting).
+does: a wrong password is refused, the right one accepted; `GetVersion`; the CTD plugin's vendor `ctd` (a CTD Relay
+Feed source in `GetFeeds`, `GetRelayFeedChoices`, and Properties by kind refused for `v4l2_input` and `xshm_input`); a
+scene with a colour source on program; a screenshot of it; a 3 s recording that lands in the recordings folder; and the
+log (headless on, CTD plugin loaded, no dialog left waiting).
 
 ```sh
 CTD_OBS_PASSWORD=<password> python3 server/test/e2e.py --url http://127.0.0.1:8080 \

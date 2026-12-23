@@ -511,6 +511,172 @@ static void TestSenderRules()
 	}
 }
 
+/* ------------------------------------------------- a renamed source's sender */
+
+static void TestSenderFollowsRename()
+{
+	/* the sender's own name wins; a blank one (or one that cleans to nothing) means the source's name */
+	CHECK(SenderNameFor("Stage left", "Camera 1") == "Stage left");
+	CHECK(SenderNameFor("", "Camera 1") == "Camera 1");
+	CHECK(SenderNameFor("   ", "  Camera 1 ") == "Camera 1");
+	CHECK(SenderNameFor("\x01\x02", "Camera 1") == "Camera 1");
+	CHECK(SenderNameFor("", "").empty());
+	CHECK(SenderNameFor("", "\t").empty());
+
+	SenderSignatureInputs in;
+	in.ndiOn = true;
+	in.filterEnabled = true;
+	in.sourceId = 0x1000;
+	in.sourceActive = true;
+	in.width = 1920;
+	in.height = 1080;
+	in.hasVideo = true;
+	const uint64_t before = SenderSignature(in);
+	CHECK(before != 0);
+	CHECK(SenderSignature(in) == before); /* nothing changed: video_tick queues nothing */
+
+	/* the bug: a rename changed nothing video_tick looked at, so a blank-named sender kept the old name. Each
+	 * rename of the source (its "rename" signal) now counts, and the count is part of the signature. */
+	SenderSignatureInputs renamed = in;
+	renamed.sourceNameGeneration++;
+	CHECK(SenderSignature(renamed) != before);
+	SenderSignatureInputs renamedAgain = renamed;
+	renamedAgain.sourceNameGeneration++;
+	CHECK(SenderSignature(renamedAgain) != SenderSignature(renamed));
+
+	/* what it already followed still counts, each alone */
+	auto differs = [&](void (*change)(SenderSignatureInputs &)) {
+		SenderSignatureInputs other = in;
+		change(other);
+		return SenderSignature(other) != before;
+	};
+	CHECK(differs([](SenderSignatureInputs &o) { o.ndiOn = false; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.paused = true; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.runGeneration++; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.settingsGeneration++; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.filterEnabled = false; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.sourceId = 0x2000; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.sourceActive = false; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.width = 1280; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.height = 720; }));
+	CHECK(differs([](SenderSignatureInputs &o) { o.hasVideo = false; }));
+
+	/* never 0, the "nothing decided yet" value */
+	CHECK(SenderSignature(SenderSignatureInputs()) != 0);
+}
+
+/* ------------------------------------------- profile / collection switches */
+
+static void TestSwitchGate()
+{
+	using E = SwitchGate::Event;
+
+	/* launch: nothing starts until OBS has finished loading */
+	{
+		SwitchGate g;
+		CHECK(g.Switching() && !g.Loaded());
+		CHECK(!g.On(E::SwitchOver)); /* the first collection's own switch code returning opens nothing */
+		CHECK(g.Switching() && !g.Loaded());
+		CHECK(g.On(E::FinishedLoading));
+		CHECK(!g.Switching() && g.Loaded());
+	}
+
+	/* a switch that works */
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		CHECK(!g.On(E::Changing));
+		CHECK(g.Switching());
+		CHECK(g.On(E::Changed));
+		CHECK(!g.Switching());
+		CHECK(!g.On(E::SwitchOver)); /* the switch code returning after it worked: nothing more to do */
+		CHECK(!g.Switching());
+	}
+
+	/* the bug: a switch that fails partway gets no CHANGED. The senders stayed off until the next switch that
+	 * worked. Now the app says when its switch code has returned, and that opens the gate. */
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		g.On(E::Changing);
+		CHECK(g.Switching());
+		CHECK(g.On(E::SwitchOver)); /* check the senders now */
+		CHECK(!g.Switching() && g.Loaded());
+		CHECK(!g.On(E::SwitchOver)); /* only once */
+	}
+
+	/* a show profile: the profile is applied, then the collection fails to load */
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		g.On(E::Changing);
+		CHECK(g.On(E::Changed)); /* the profile */
+		g.On(E::Changing);       /* the collection */
+		CHECK(g.Switching());
+		CHECK(g.On(E::SwitchOver));
+		CHECK(!g.Switching());
+	}
+
+	/* while a switch is still running nothing opens the gate but its own end */
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		g.On(E::Changing);
+		g.On(E::Changing); /* a second CHANGING inside it (profile, then collection, without a CHANGED between) */
+		CHECK(g.Switching());
+		CHECK(g.On(E::Changed));
+		CHECK(!g.Switching());
+	}
+
+	/* from exit on nothing starts, whatever comes after */
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		g.On(E::Changing);
+		CHECK(!g.On(E::Exit));
+		CHECK(g.Exited() && g.Switching() && !g.Loaded());
+		CHECK(!g.On(E::SwitchOver));
+		CHECK(!g.On(E::Changed));
+		CHECK(!g.On(E::FinishedLoading));
+		CHECK(!g.On(E::Exit));
+		CHECK(g.Exited() && g.Switching() && !g.Loaded());
+	}
+	{
+		SwitchGate g;
+		g.On(E::FinishedLoading);
+		g.On(E::Exit); /* no switch under way */
+		CHECK(!g.On(E::SwitchOver));
+		CHECK(g.Switching() && !g.Loaded());
+	}
+}
+
+/* ----------------------------------------------- program / vertical sender */
+
+static void TestCanvasSend()
+{
+	using A = CanvasSendAction;
+	/* DecideCanvasSend(wanted, active, sameVideo, videoExists) */
+
+	/* not wanted (NDI off, paused, unticked, a switch under way) */
+	CHECK(DecideCanvasSend(false, true, true, true) == A::Stop);
+	CHECK(DecideCanvasSend(false, true, false, true) == A::Stop);
+	CHECK(DecideCanvasSend(false, true, false, false) == A::Stop);
+	CHECK(DecideCanvasSend(false, false, false, true) == A::None);
+	CHECK(DecideCanvasSend(false, false, false, false) == A::None);
+
+	/* wanted and not running: start (also after the vertical canvas's size was changed, which stopped it) */
+	CHECK(DecideCanvasSend(true, false, false, true) == A::Start);
+	CHECK(DecideCanvasSend(true, false, false, false) == A::Start); /* the start says "nothing to send yet" */
+
+	/* wanted and running on its canvas's video: left alone */
+	CHECK(DecideCanvasSend(true, true, true, true) == A::None);
+
+	/* the bug's crash risk: running, but its canvas has another video now (remade at a new size) or none. An
+	 * output on the old one is never left running. */
+	CHECK(DecideCanvasSend(true, true, false, true) == A::Restart);
+	CHECK(DecideCanvasSend(true, true, false, false) == A::Stop);
+}
+
 /* -------------------------------------------------------------- watchdog */
 
 static void TestWatchdog()
@@ -657,16 +823,75 @@ static void TestWatchdog()
 	      "[ctd-watchdog] footprint 700 MB (+0 MB/min over 3 min), NDI off");
 }
 
+static void TestLinux()
+{
+	const std::string lin = "802ed10b68ef73068e197009c31f9a5bfc5f54d8f9046fbc1c3d101a68e405e4";
+
+	const auto &list = AllowList();
+	const AllowEntry *e = FindAllowed(list, Platform::Linux, lin);
+	CHECK(e != nullptr);
+	CHECK(e && std::strcmp(e->version, "6.4.0.2") == 0);
+	CHECK(FindAllowed(list, Platform::MacOS, lin) == nullptr);
+	CHECK(FindAllowed(list, Platform::Linux,
+			  "b10315f9435c59a5db76dd44d27ea809432468151aea458359129f279ca6f09c") == nullptr);
+
+	CHECK(std::string(LibraryFileName(Platform::Linux)) == "libndi.so.6");
+
+	const std::vector<std::string> expectedSys = {"/usr/local/lib/libndi.so.6",
+						      "/usr/lib/x86_64-linux-gnu/libndi.so.6",
+						      "/usr/lib/libndi.so.6"};
+	const auto sysCandidates = RuntimeLibraryCandidates(Platform::Linux, "", "");
+	CHECK(sysCandidates == expectedSys);
+
+	const std::string sdkDir = "/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu";
+	const auto sdkCandidates = RuntimeLibraryCandidates(Platform::Linux, "", sdkDir);
+	CHECK(sdkCandidates.size() == 4);
+	CHECK(!sdkCandidates.empty() && sdkCandidates[0] == sdkDir + "/libndi.so.6");
+
+	CHECK(SdkLicensePath("/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", Platform::Linux) ==
+	      "/home/u/NDI SDK for Linux/licenses/libndi_licenses.txt");
+	CHECK(SdkLicensePath("/home/u/NDI SDK for Linux/lib/x86_64-linux-gnu/libndi.so.6", Platform::MacOS) == "");
+
+	for (const std::string path :
+	     {"/usr/local/lib/libndi.so.6", "/usr/lib/x86_64-linux-gnu/libndi.so.6", "/opt/ndi/libndi.so.6",
+	      "/lib/libndi.so.6", "/home/u/../../usr/lib/libndi.so.6", "libndi.so.6"}) {
+		CHECK(PathIsForbidden(path, Platform::Linux, {}));
+	}
+	CHECK(!PathIsForbidden("/home/u/.config/ctd-obs/plugin_config/ctd-ndi/runtime/6.4.0.2/libndi.so.6",
+			       Platform::Linux, {}));
+
+	const std::string root = "/home/u/.config/ctd-obs/plugin_config/ctd-ndi/runtime";
+	CHECK(PrivateLibraryPath(root, "6.4.0.2", Platform::Linux) == root + "/6.4.0.2/libndi.so.6");
+	CHECK(LoadPathAllowed(root + "/6.4.0.2/libndi.so.6", {root}, Platform::Linux, {}));
+	CHECK(!LoadPathAllowed(root + "/6.4.0.2/libndi.dylib", {root}, Platform::Linux, {})); /* wrong name */
+	CHECK(!LoadPathAllowed("/usr/lib/libndi.so.6", {root}, Platform::Linux, {}));
+	CHECK(!LoadPathAllowed(root + "/6.4.0.2/libndi.so.6", {root}, Platform::Other, {}));
+
+	LoaderInputs in;
+	in.platform = Platform::Linux;
+	in.runtimeRoot = root;
+	in.presentVersions = {"6.4.0.2", "9.9.9.9", ".."};
+	const auto loadPaths = LoadCandidates(in, list);
+	CHECK(loadPaths.size() == 1);
+	CHECK(!loadPaths.empty() && loadPaths[0] == root + "/6.4.0.2/libndi.so.6");
+
+	CHECK(SystemNdiPiecePaths(Platform::Linux, "").empty());
+}
+
 int main()
 {
 	TestMode();
 	TestAllowList();
 	TestPathPolicy();
 	TestLoaderPaths();
+	TestLinux();
 	TestSha256();
 	TestBoundedQueue();
 	TestSenderSlots();
 	TestSenderRules();
+	TestSenderFollowsRename();
+	TestSwitchGate();
+	TestCanvasSend();
 	TestWatchdog();
 	std::printf("%d checks, %d failed\n", checks, failures);
 	return failures == 0 ? 0 : 1;

@@ -6,7 +6,7 @@
 #   ctd-macos-sign sign <app>         sign every Mach-O inside out (hardened runtime, secure timestamp), then verify
 #   ctd-macos-sign dmg <app> <dmg>    disk image with the app and an Applications link, signed
 #   ctd-macos-sign notarize <app|dmg> submit to Apple's notary service, wait, print the log, fail unless Accepted,
-#                                     staple, then check Gatekeeper accepts it
+#                                     staple, then check Gatekeeper accepts it. A lost connection is tried again.
 #   ctd-macos-sign cleanup            delete the keychain and every key file (safe to run when nothing was set up)
 #
 # Secrets arrive as environment variables and are only written to files in a 0700 folder under RUNNER_TEMP, which
@@ -24,6 +24,22 @@ error() { print -r -- "::error::${*}"; exit 1 }
 need() {
   local var
   for var (${@}) { [[ -n ${(P)var:-} ]] || error "${var} is empty (see docs/ctd/macos-signing.md)" }
+}
+
+# retry <tries> <command...>: for steps that need the network, which GitHub's Macs lose now and then
+retry() {
+  local -i tries=${1} try
+  shift
+  for try ({1..${tries}}) {
+    if "${@}"; then
+      return 0
+    fi
+    if (( try < tries )) {
+      print -r -- "${1:t} ${2:-} failed (try ${try} of ${tries}); trying again in $(( try * 15 )) s"
+      sleep $(( try * 15 ))
+    }
+  }
+  return 1
 }
 
 # Writes a base64 secret to a file only the runner user can read, ignoring line breaks a copy may have added
@@ -161,8 +177,54 @@ dmg() {
   }
   rm -rf ${root}
 
-  codesign --force --timestamp --sign ${CODESIGN_IDENTITY} --keychain ${keychain} ${dmg}
+  retry 4 codesign --force --timestamp --sign ${CODESIGN_IDENTITY} --keychain ${keychain} ${dmg}
   codesign --verify --verbose=2 ${dmg}
+}
+
+# Uploads ${1} and prints nothing but the submission id on stdout ("" when it could not be sent). The upload is tried
+# again after a lost connection; a key Apple refuses (401, 403) is not, that needs a person.
+notary_submit() {
+  local upload=${1} result=${work}/notary-submit.json errors=${work}/notary-submit.err id=
+  shift
+  local -i try
+  for try ({1..5}) {
+    xcrun notarytool submit ${upload} ${@} --output-format json > ${result} 2> ${errors} || true
+    cat ${errors} >&2
+    id="$(plutil -extract id raw -o - ${result} 2>/dev/null || true)"
+    if [[ -n ${id} ]] {
+      print -r -- ${id}
+      return 0
+    }
+    cat ${result} >&2
+    [[ "$(<${result})$(<${errors})" != (#i)*status(| )code:\ 40[13]* ]] || return 0
+    if (( try < 5 )) {
+      print -r -- "Sending it to Apple failed (try ${try} of 5); trying again in $(( try * 15 )) s" >&2
+      sleep $(( try * 15 ))
+    }
+  }
+}
+
+# Waits for Apple's answer about submission ${1}, one hour in all, and prints nothing but the status on stdout ("" when
+# there was no answer). Losing the connection while waiting only means asking about the same submission again.
+notary_wait() {
+  local id=${1} result=${work}/notary-result.json notary_status=
+  shift
+  local -i try left deadline=$(( SECONDS + 3600 ))
+  for try ({1..10}) {
+    left=$(( deadline - SECONDS ))
+    (( left > 0 )) || break
+    xcrun notarytool wait ${id} ${@} --timeout ${left}s --output-format json > ${result} || true
+    notary_status="$(plutil -extract status raw -o - ${result} 2>/dev/null || true)"
+    if [[ -n ${notary_status} && ${notary_status} != 'In Progress' ]] {
+      print -r -- ${notary_status}
+      return 0
+    }
+    cat ${result} >&2
+    if (( try < 10 )) {
+      print -r -- "No answer from Apple yet (try ${try} of 10); asking again about ${id}" >&2
+      sleep $(( try < 4 ? try * 15 : 60 ))
+    }
+  }
 }
 
 notarize() {
@@ -181,25 +243,22 @@ notarize() {
   }
 
   print -r -- "Submitting ${target:t} for notarization (this waits for Apple's answer)"
-  local result=${work}/notary-result.json
-  xcrun notarytool submit ${upload} ${auth} --wait --timeout 1h --output-format json > ${result} || true
+  local id="$(notary_submit ${upload} ${auth})" notary_status=
   [[ ${upload} == ${target} ]] || rm -f ${upload}
-
-  local id="$(plutil -extract id raw -o - ${result} 2>/dev/null || true)"
-  local notary_status="$(plutil -extract status raw -o - ${result} 2>/dev/null || true)"
+  if [[ -n ${id} ]] {
+    notary_status="$(notary_wait ${id} ${auth})"
+  }
   print -r -- "Notarization of ${target:t}: ${notary_status:-no answer} (submission ${id:-none})"
   [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || print -r -- "- Notarization of \`${target:t}\`: **${notary_status:-no answer}** (submission \`${id:-none}\`)" >> ${GITHUB_STEP_SUMMARY}
 
   if [[ -n ${id} ]] {
     print '::group::Notary log'
-    xcrun notarytool log ${id} ${auth} ${work}/notary-log.json >/dev/null 2>&1 && cat ${work}/notary-log.json || print 'Notary log not available'
+    retry 3 xcrun notarytool log ${id} ${auth} ${work}/notary-log.json && cat ${work}/notary-log.json || print 'Notary log not available'
     print '\n::endgroup::'
-  } else {
-    cat ${result} 2>/dev/null || true
   }
-  [[ ${notary_status} == Accepted ]] || error "Notarization of ${target:t} was not accepted (${notary_status:-no answer}); see the notary log above"
+  [[ ${notary_status} == Accepted ]] || error "Notarization of ${target:t} was not accepted (${notary_status:-no answer}); see above"
 
-  xcrun stapler staple ${target}
+  retry 5 xcrun stapler staple ${target} # fetches the ticket from Apple, who may need a moment to publish it
   xcrun stapler validate ${target}
 
   local assessment

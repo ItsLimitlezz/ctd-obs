@@ -167,6 +167,24 @@ bool pj_is_secret_name(const char *name)
 	return false;
 }
 
+bool pj_kind_needs_source(const char *kind)
+{
+	static const char *const needs[] = {
+		"v4l2_input",
+		"xshm_input",
+		"xshm_input_v2",
+		"pipewire-desktop-capture-source",
+		"pipewire-window-capture-source",
+		"pipewire-screen-capture-source",
+	};
+	if (!kind)
+		return false;
+	for (size_t i = 0; i < sizeof(needs) / sizeof(needs[0]); i++)
+		if (strcmp(kind, needs[i]) == 0)
+			return true;
+	return false;
+}
+
 static const char *type_name(int type)
 {
 	switch (type) {

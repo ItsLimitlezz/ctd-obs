@@ -637,7 +637,7 @@ describe('the seam: /api/video', () => {
     assert.deepEqual(v.recording.formats.map((o) => o.value), ['mkv', 'mp4', 'mov', 'hybrid_mp4', 'fragmented_mp4', 'mpegts']);
     assert.equal(v.recording.formats[0].label, 'Matroska (.mkv)');
     assert.deepEqual(v.recording.qualities.map((o) => o.value), ['Stream', 'Small', 'HQ']);
-    assert.deepEqual(v.sending, { landscape: false, vertical: false, recording: false });
+    assert.deepEqual(v.sending, { landscape: false, vertical: false, recording: false, ndi: false, ndiVertical: false });
     assert.deepEqual(v.resetNeeded, { video: 'stop', encoder: 'stop', audio: 'restart', verticalSize: 'stop-vertical', verticalEnabled: 'none',
       recording: 'stop-recording' });
   });
@@ -690,6 +690,35 @@ describe('the seam: /api/video', () => {
     health(obs).set(null);
   });
 
+  it('PUT while NDI sends a picture: 409 names NDI; paused or off, it applies', async () => {
+    await until(async () => { const { landscape, vertical } = (await read()).sending; return !landscape && !vertical; }); // the show before this has ended
+    const st = obs.fake.state;
+    Object.assign(st, { ndiConfigured: 'send', ndiProgram: true, ndiVertical: false, ndiFilters: [] });
+    const v = await read();
+    assert.equal(v.sending.ndi, true);
+    assert.equal(v.sending.ndiVertical, false);
+    const r = await put({ video: { fpsNum: 50, fpsDen: 1 } });
+    assert.equal(r.status, 409);
+    const b = await r.json();
+    assert.equal(b.group, 'video');
+    assert.match(b.error, /NDI/);
+    assert.notEqual((await read()).video.fpsNum, 50);
+    const size = { vertical: { width: v.vertical.width, height: v.vertical.height } };
+    assert.equal((await put(size)).status, 200); // NDI doesn't send the vertical
+    st.ndiVertical = true;
+    const s = await (await put(size)).json();
+    assert.equal(s.group, 'verticalSize');
+    assert.match(s.error, /NDI/);
+    // one source's sender is enough, unless it is audio only
+    Object.assign(st, { ndiProgram: false, ndiVertical: false, ndiFilters: [{ sourceName: 'Mic', filterName: 'NDI', enabled: true, state: 'Sending (audio only)' }] });
+    assert.equal((await read()).sending.ndi, false);
+    st.ndiFilters = [{ sourceName: 'Camera', filterName: 'NDI', enabled: true, state: 'Sending' }];
+    assert.equal((await read()).sending.ndi, true);
+    st.ndiPaused = true;
+    assert.equal((await put({ video: { fpsNum: v.video.fpsNum, fpsDen: v.video.fpsDen } })).status, 200);
+    Object.assign(st, { ndiConfigured: 'off', ndiPaused: false, ndiProgram: true });
+  });
+
   it('PUT: the vertical switch applies while live (no stop needed); its size needs only the vertical stopped', async () => {
     await sending('live', 'stopped');
     assert.equal((await put({ vertical: { enabled: false } })).status, 200);
@@ -720,6 +749,101 @@ describe('the seam: /api/video', () => {
     assert.equal(later.status, 400);
     assert.equal((await later.json()).group, 'audio');
     obs.fake.state.profiles[obs.fake.state.profile]['Output/Mode'] = 'Simple';
+  });
+});
+
+// Relay Max controls NDI (the ctd-ndi vendor; fake in server/web/test/fake/w7-ndi.mjs, whose state defaults are
+// merged into the shared fake state, so obs.fake.state.ndi* reaches them the way obs.fake.plugins reaches helpers)
+describe('the seam: /api/ndi', () => {
+  let obs;
+  let w;
+  before(async () => {
+    obs = await startFakeObs();
+    w = await startWeb({
+      CTD_OBS_SUPERVISED: '1', CTD_OBS_WEB_BASE_PATH: '/obs', CTD_OBS_WS_PORT: String(obs.port),
+      CTD_OBS_WS_PASSWORD_FILE: passwordFile, CTD_OBS_IDENTITY_FILE: secretFile,
+    });
+    await until(async () => (await (await get(`${w.base}/healthz`)).json()).ok);
+  });
+  after(async () => {
+    await w.web.close();
+    obs.fake.close();
+    obs.http.close();
+  });
+  const ndi = () => obs.fake.state; // w7-ndi's state (ndiLast: the last SetNdiMode request)
+  const put = (body, extra = {}) => fetch(`${w.base}/obs/api/ndi`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', ...signed('PUT', '/obs/api/ndi', extra) }, body: JSON.stringify(body),
+  });
+  const read = async () => (await get(`${w.base}/obs/api/ndi`, signed('GET', '/obs/api/ndi'))).json();
+
+  it('refuses a request without the signed identity (401)', async () => {
+    assert.equal((await get(`${w.base}/obs/api/ndi`)).status, 401);
+  });
+
+  it('GET: available, the status (no paths) and the per-source filters', async () => {
+    const b = await read();
+    assert.equal(b.available, true);
+    assert.equal(b.status.mode, 'off');
+    assert.equal(b.status.configured, 'off');
+    assert.equal(b.status.maxSenders, 8);
+    assert.equal(b.status.sendProgram, true);
+    assert.equal('systemPieces' in b.status, false); // paths never reach the seam
+    assert.deepEqual(b.filters, [{ sourceName: 'Camera', filterName: 'NDI® Output', enabled: true, state: 'Sending' }]);
+  });
+
+  it('PUT mode send with vertical, then pause, then off', async () => {
+    const r = await put({ mode: 'send', vertical: true });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.equal(b.status.configured, 'send');
+    assert.equal(b.status.sendVertical, true);
+    assert.deepEqual(ndi().ndiLast, { mode: 'send', vertical: true });
+    const p = await put({ paused: true });
+    assert.equal(p.status, 200);
+    assert.equal((await p.json()).status.paused, true);
+    const o = await put({ paused: false, mode: 'off' });
+    assert.equal(o.status, 200);
+    const ob = await o.json();
+    assert.equal(ob.status.configured, 'off');
+    assert.equal(ob.status.paused, false);
+  });
+
+  it('PUT program alone keeps the configured mode', async () => {
+    assert.equal((await put({ mode: 'send' })).status, 200);
+    assert.equal((await put({ program: false })).status, 200);
+    assert.deepEqual(ndi().ndiLast, { mode: 'send', program: false });
+    assert.equal((await put({ mode: 'off', program: true })).status, 200);
+  });
+
+  it('PUT setup: 200 with the message', async () => {
+    const r = await put({ setup: true });
+    assert.equal(r.status, 200);
+    assert.match((await r.json()).message, /set up/);
+  });
+
+  it('PUT: bad bodies are 400', async () => {
+    for (const body of [{ mode: 'on' }, { paused: 'yes' }, {}, { setup: false }])
+      assert.equal((await put(body)).status, 400, JSON.stringify(body));
+  });
+
+  it('PUT needs an admin (403)', async () => {
+    assert.equal((await put({ mode: 'send' }, { role: 'operator', owner: false })).status, 403);
+  });
+
+  it('NDI there but not answering (CTD OBS busy or quitting): 503 with the reason, not "no NDI"', async () => {
+    ndi().ndiBusy = true;
+    const r = await get(`${w.base}/obs/api/ndi`, signed('GET', '/obs/api/ndi'));
+    assert.equal(r.status, 503);
+    assert.match((await r.json()).error, /busy/);
+    assert.equal((await put({ mode: 'send' })).status, 503);
+    ndi().ndiBusy = false;
+  });
+
+  it('without the NDI module: GET says available false, PUT is 404', async () => {
+    ndi().ndiAvailable = false;
+    assert.equal((await read()).available, false);
+    assert.equal((await put({ mode: 'send' })).status, 404);
+    ndi().ndiAvailable = true;
   });
 });
 

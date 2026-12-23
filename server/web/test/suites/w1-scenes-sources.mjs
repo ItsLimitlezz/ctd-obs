@@ -142,8 +142,15 @@ export default async function ({ page: bare, phone, fake, check, until, sleep, b
     await page.waitForSelector('.menu');
     const labels = await page.$$eval('.menu .menu-item', (els) => els.map((e) => [e.textContent, e.disabled]));
     check(labels.some(([l, d]) => l === 'Image' && !d) && labels.some(([l]) => l === 'Scene'), 'W1 sources: type picker from GetInputKindList');
-    check(labels.filter(([l]) => /not on a server/.test(l)).every(([, d]) => d) && labels.some(([l]) => /Screen Capture.*not on a server/.test(l)),
-      'W1 sources: capture sources greyed out "not on a server"');
+    // what a server can't have (a screen, the speakers) is greyed out under "More ▸", off the main list
+    check(!labels.some(([l]) => /not on a server/.test(l)) && labels[labels.length - 1][0] === 'More ▸', 'W1 sources: the main list has only what can be added; "More ▸" is last');
+    await page.click(mi('More ▸'));
+    await page.waitForSelector(mi('‹ Add source'));
+    const more = await page.$$eval('.menu .menu-item', (els) => els.map((e) => [e.textContent, e.disabled]));
+    check(more.filter(([l]) => /not on a server/.test(l)).every(([, d]) => d) && more.some(([l]) => /Screen Capture.*not on a server/.test(l)),
+      'W1 sources: capture sources greyed out "not on a server" (under More)');
+    await page.click(mi('‹ Add source'));
+    await page.waitForSelector(mi('Color Source'));
     await page.click(mi('Color Source'));
     await page.waitForSelector('.w1-add-source');
     await page.click('.modal [data-add]');

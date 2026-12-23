@@ -80,5 +80,30 @@ std::string FilterState(obs_source_t *filter);
 
 /* Prevents a profile / collection switch from racing a sender start (ndi-plugin.cpp) */
 bool Switching();
+/* CTD OBS is quitting: the UI thread may never run another task (ndi-plugin.cpp) */
+bool Quitting();
+
+/* ---------------------------------------------------------------- actions for the vendor requests (ndi-plugin.cpp) */
+
+/* Fills `data` with the same fields as ctd_ndi_status, camelCase keys: mode, configured, paused, launchDisabled,
+ * loaded, version, installed, message, senders, maxSenders, dropped, program, vertical (running now), sendProgram,
+ * sendVertical (the saved choices), systemPieces (an array of objects {"path": "..."}, one entry per piece). */
+void StatusToData(obs_data_t *data);
+
+/* Writes [CTD] NDIMode ("off" / "send") and, if given, NDISendProgram / NDISendVertical to the user config, saves it
+ * and applies (ReadConfig + Apply). program / vertical: -1 leave as is, 0 false, 1 true. Returns false (and sets
+ * error) if the mode text isn't exactly "off" or "send" or there is no user config. UI thread. */
+bool SetMode(const char *mode, int program, int vertical, std::string &error);
+
+/* What the ctd_ndi_setup proc does: set up from the installed NDI Runtime, then apply. Returns ok and fills message. */
+bool Setup(std::string &message);
+
+/* What the ctd_ndi_pause proc does: pauses / resumes every sender. */
+void SetPaused(bool want);
+
+/* Every NDI Output filter on every source and scene, as objects {sourceName, filterName, enabled, state}. UI thread. */
+void FiltersToArray(obs_data_array_t *array);
+
+void RegisterVendor(); /* ndi-vendor.cpp, in obs_module_post_load: needs obs-websocket loaded */
 
 } // namespace ctd_ndi

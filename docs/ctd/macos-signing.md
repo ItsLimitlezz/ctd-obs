@@ -117,8 +117,11 @@ Steps in `.github/workflows/ctd-macos.yaml`, script `.github/scripts/ctd-macos-s
    `.plugin`s, CEF's four `OBS Helper` apps), then `CTD OBS.app`. Then `codesign --verify --deep --strict`, a check that
    the team and hardened runtime are right, and `spctl -a -vvv -t exec` (before notarization it says
    `Unnotarized Developer ID`, which is expected).
-3. **Notarize**: the app (zipped with `ditto -c -k --keepParent`) goes to `xcrun notarytool submit --wait` with the API
-   key; the notary log is printed every time, and anything but **Accepted** fails the job. Then
+3. **Notarize**: the app (zipped with `ditto -c -k --keepParent`) goes to `xcrun notarytool submit` with the API
+   key, and `xcrun notarytool wait` waits up to an hour for the answer; the notary log is printed every time, and
+   anything but **Accepted** fails the job. GitHub's Macs lose their connection now and then, so sending, waiting and
+   stapling are each tried again a few times. After a drop while waiting, it asks about the same submission again
+   instead of sending the app twice. A rejection, or a key Apple refuses, fails at once. Then
    `xcrun stapler staple`, `spctl` must say `accepted` / `source=Notarized Developer ID`, and the zip is made again
    from the stapled app with `ditto -c -k --sequesterRsrc --keepParent`. A disk image (the app plus an Applications
    link) is made, signed, notarized and stapled the same way.

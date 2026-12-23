@@ -414,7 +414,10 @@ bool SetupFromRuntime(std::string &message)
 		}
 
 		std::string error;
-		const std::string runtimeLicense = LicensePathBeside(candidate, platform);
+		std::string runtimeLicense = LicensePathBeside(candidate, platform);
+		if (!fs::is_regular_file(U8Path(runtimeLicense), ec) && !SdkLicensePath(candidate, platform).empty()) {
+			runtimeLicense = SdkLicensePath(candidate, platform); /* Linux: the NDI SDK keeps it in licenses/ */
+		}
 		if (fs::is_regular_file(U8Path(runtimeLicense), ec)) {
 			if (!CopyVerified(runtimeLicense, license, nullptr, error)) {
 				CTD_NDI_LOG(LOG_WARNING, "NDI licence file not copied: %s", error.c_str());
@@ -436,7 +439,9 @@ bool SetupFromRuntime(std::string &message)
 		message = "The installed NDI Runtime isn't a version approved for CTD OBS (" + notApproved +
 			  "). NDI stays off.";
 	} else {
-		message = "No NDI 6 Runtime found. Install the NDI 6 Runtime (not NDI Tools), then Set up.";
+		message = platform == Platform::Linux
+			  ? "No NDI 6 library found. Install the NDI SDK for Linux and set NDI_RUNTIME_DIR_V6 to its lib/x86_64-linux-gnu folder, then Set up."
+			  : "No NDI 6 Runtime found. Install the NDI 6 Runtime (not NDI Tools), then Set up.";
 	}
 	return false;
 #endif

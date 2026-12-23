@@ -1,0 +1,16 @@
+{
+    "display_name": "Vertical",
+    "id": "a532a044-39bd-438f-885a-960bfdfc5475",
+    "version": "1.6.7",
+    "authors": ["CTD", "Aitum", "Exeldro"],
+    "name": "vertical-canvas",
+    "description": "Vertical (9:16) canvas for CTD OBS.",
+    "long_description": "Vertical (9:16) canvas with its own scenes, stream, recording and Backtrack. Based on Aitum Vertical (GPL-2.0).",
+    "urls": {
+        "repository": "https://github.com/ItsLimitlezz/ctd-vertical-canvas",
+        "website": "",
+        "support": ""
+    },
+    "has_banner": false,
+    "has_icon": false
+}
