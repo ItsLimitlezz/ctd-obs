@@ -281,15 +281,14 @@ jobs:
           if (( missing )) exit 1
           print 'CTD modules: all @rpath libraries present'
 
-      # The app draws pages in a browser source and none flashes white as it opens (server/test/desktop.py). Drawn on
-      # the processor only: with OpenGL on GitHub's Macs, which have no graphics card, the other way draws nothing.
+      # The app draws pages in a browser source and none flashes white as it opens (server/test/desktop.py).
       - name: Test browser sources in the app
         if: matrix.host == 'macos-26'
         run: |
           : Test browser sources in the app
           python3 -m venv ${RUNNER_TEMP}/venv
           ${RUNNER_TEMP}/venv/bin/python -m pip install --quiet websockets
-          ${RUNNER_TEMP}/venv/bin/python server/test/desktop.py --app build_macos --ways processor
+          ${RUNNER_TEMP}/venv/bin/python server/test/desktop.py --app build_macos --warm-up
 
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         if: always() && steps.setup.outcome == 'success'

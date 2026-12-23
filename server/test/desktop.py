@@ -48,7 +48,9 @@ def start(app: Path, way: str) -> tuple[subprocess.Popen, Path]:
         settings, folder = Path.home() / "Library" / "Application Support" / "ctd-obs", app
     check(len(programs) == 1, f"{len(programs)} programs in {app}, not 1")
     write_settings(settings, way)
-    return subprocess.Popen([str(programs[0]), *arguments], cwd=folder), settings
+    # headless mode draws pages on the processor, whatever the setting, unless it is told that there is a card
+    environment = {**os.environ, "CTD_OBS_BROWSER_GPU": "0" if way == "processor" else "1"}
+    return subprocess.Popen([str(programs[0]), *arguments], cwd=folder, env=environment), settings
 
 
 async def connect(process: subprocess.Popen) -> Obs:
@@ -64,8 +66,12 @@ async def connect(process: subprocess.Popen) -> Obs:
             await asyncio.sleep(1)
 
 
-async def pages(process: subprocess.Popen) -> None:
+async def pages(process: subprocess.Popen, settings: Path, way: str) -> None:
     obs = await connect(process)
+    log = sorted((settings / "logs").glob("*.txt"))[-1].read_text(encoding="utf-8", errors="replace")
+    drawn = f"Browser Hardware Acceleration: {'false' if way == 'processor' else 'true'}"
+    check(drawn in log, f"the log doesn't say \"{drawn}\"")
+    await asyncio.sleep(5)  # a scene that is added while CTD OBS still starts can freeze it (a known fault, not this one)
     scene = f"desktop {int(time.time())}"
     await obs.request("CreateScene", {"sceneName": scene})
     await draws_page(obs, scene, f"{scene} page")
@@ -73,17 +79,49 @@ async def pages(process: subprocess.Popen) -> None:
     await obs.close()
 
 
+async def warm_up(process: subprocess.Popen) -> None:
+    obs = await connect(process)
+    await asyncio.sleep(5)  # as in pages
+    scene = f"warm-up {int(time.time())}"
+    await obs.request("CreateScene", {"sceneName": scene})
+    await obs.request("SetCurrentProgramScene", {"sceneName": scene})
+    await obs.request("CreateInput", {"sceneName": scene, "inputName": f"{scene} page", "inputKind": "browser_source",
+                                      "inputSettings": {"url": "about:blank"}, "sceneItemEnabled": True})
+    await asyncio.sleep(10)
+    await obs.request("RemoveInput", {"inputName": f"{scene} page"})
+    await obs.close()
+
+
+def stop(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        process.send_signal(signal.SIGTERM)  # Windows: ends it at once
+        try:
+            process.wait(30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(30)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", required=True, type=Path)
+    parser.add_argument("--warm-up", action="store_true",
+                        help="start once before the checks and open a page without judging it: on a Mac where CTD OBS "
+                             "never ran, the first page of the first start isn't drawn (a known fault)")
     parser.add_argument("--ways", nargs="+", choices=["card", "metal", "processor"], default=["card", "processor"],
                         help="how browser sources are drawn; metal: on the card, with CTD OBS's Metal renderer (macOS)")
     args = parser.parse_args()
     failed = False
+    if args.warm_up:
+        process, settings = start(args.app.resolve(), args.ways[0])
+        try:
+            asyncio.run(asyncio.wait_for(warm_up(process), 150))
+        finally:
+            stop(process)
     for way in args.ways:
         process, settings = start(args.app.resolve(), way)
         try:
-            asyncio.run(asyncio.wait_for(pages(process), 400))
+            asyncio.run(asyncio.wait_for(pages(process, settings, way), 400))
             step(f"{way}: pages draw and never cover the picture")
         except Exception as error:
             failed = True
@@ -92,13 +130,7 @@ def main() -> int:
                 print(f"--- {log.name}\n" + "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-150:]),
                       flush=True)
         finally:
-            if process.poll() is None:
-                process.send_signal(signal.SIGTERM)  # Windows: ends it at once
-                try:
-                    process.wait(30)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(30)
+            stop(process)
     return 1 if failed else 0
 
 
