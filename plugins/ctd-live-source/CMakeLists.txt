@@ -46,6 +46,8 @@ target_sources(
     src/multistream.c
     src/obs/ctd-live-source.c
     src/obs/ctd-settings.c
+    src/obs/discovery-core.c
+    src/obs/discovery.c
     src/obs/issues.c
     src/obs/failover-core.c
     src/obs/failover.c

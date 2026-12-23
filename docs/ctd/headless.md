@@ -39,6 +39,8 @@ server, run remote". A step toward CTD Server.
 - **obs-websocket**: on, port 4455, password required. The entrypoint writes obs-websocket's config: the password
   comes from `CTD_OBS_PASSWORD`, or one is generated on first start and printed once to the container log and kept
   in the config volume. The port is **not published**: only the web server inside the container reaches it.
+  CTD OBS Server is never announced on the network either: the CTD plugin's network discovery (`_ctd-obs._tcp`,
+  plugin `docs/api.md`) stays off in headless and supervised mode, and whenever obs-websocket is bound to loopback.
 - **Web server (Caddy)**: serves CTD OBS Web and passes `/ws` to obs-websocket on `127.0.0.1:4455`. Listens on
   `CTD_OBS_WEB_PORT` (8080). With `CTD_OBS_DOMAIN` set, Caddy gets a certificate for that name and serves HTTPS on 443
   (redirecting 80). Without it: plain HTTP, meant for a private network, an SSH tunnel or the user's own reverse
