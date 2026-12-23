@@ -280,6 +280,7 @@ bool ov_list_parse(const char *json, size_t len, struct ov_list *out)
 {
 	out->count = 0;
 	out->items = NULL;
+	out->full = false;
 	cj *root = json ? cj_parse(json, len, NULL, 0) : NULL;
 	const cj *overlays = root ? cj_get(root, "overlays") : NULL;
 	if (!cj_is_object(root) || !cj_is_array(overlays)) {
@@ -287,6 +288,7 @@ bool ov_list_parse(const char *json, size_t len, struct ov_list *out)
 		return false;
 	}
 	size_t count = cj_size(overlays);
+	const bool full = count >= OV_MAX_OVERLAYS;
 	if (count > OV_MAX_OVERLAYS)
 		count = OV_MAX_OVERLAYS;
 	out->items = count ? calloc(count, sizeof(*out->items)) : NULL;
@@ -317,6 +319,7 @@ bool ov_list_parse(const char *json, size_t len, struct ov_list *out)
 		}
 		out->count++;
 	}
+	out->full = full;
 	cj_free(root); /* cj wipes nothing: the caller wipes the text it was parsed from */
 	return true;
 }
@@ -329,7 +332,7 @@ static bool same_text(const char *a, const char *b)
 bool ov_list_equal(const struct ov_list *a, const struct ov_list *b)
 {
 	const size_t count_a = a ? a->count : 0, count_b = b ? b->count : 0;
-	if (count_a != count_b)
+	if (count_a != count_b || (a && a->full) != (b && b->full))
 		return false;
 	for (size_t i = 0; i < count_a; i++) {
 		const struct ov_overlay *x = &a->items[i], *y = &b->items[i];
@@ -460,8 +463,12 @@ void ov_decide(enum ov_link link, const struct ov_list *list, const char *overla
 		out->name = overlay->name;
 		out->canvases = overlay->canvas_count;
 	}
+	/* is the open page the one the settings name? By its address too: a canvas chosen by name that was drawn already
+	 * as the automatic one is the same page */
+	const bool same_page = has &&
+			       ((same_text(applied->overlay_id, overlay_id) && same_text(applied->canvas, canvas)) ||
+				(pick && pick->url && same_text(applied->url, pick->url)));
 	/* a canvas without a size: an open page of this overlay and canvas stays as large as it is */
-	const bool same_page = has && same_text(applied->overlay_id, overlay_id) && same_text(applied->canvas, canvas);
 	const bool keep_size = pick && !pick->sized && same_page && applied->width > 0 && applied->height > 0;
 	const int width = keep_size ? applied->width : pick ? pick->width : 0;
 	const int height = keep_size ? applied->height : pick ? pick->height : 0;
@@ -479,10 +486,8 @@ void ov_decide(enum ov_link link, const struct ov_list *list, const char *overla
 
 	if (link != OV_LINK_OK) {
 		/* the page was opened for another overlay or canvas than the settings now name: not that one's picture */
-		const bool other = has &&
-				   (!same_text(applied->overlay_id, overlay_id) || !same_text(applied->canvas, canvas));
-		const bool kept = has && !other;
-		if (other)
+		const bool kept = same_page;
+		if (has && !same_page)
 			out->action = OV_ACT_RELEASE;
 		switch (link) {
 		case OV_LINK_UNSUPPORTED:
@@ -509,6 +514,13 @@ void ov_decide(enum ov_link link, const struct ov_list *list, const char *overla
 		return;
 	}
 
+	if (!overlay && list && list->full) {
+		/* past the end of the list, or deleted: nobody knows, so what is on screen stays */
+		out->state = same_page ? OV_STATE_DRAWING : OV_STATE_PROBLEM;
+		out->why = same_page ? OV_WHY_DRAWING : OV_WHY_NOT_LISTED;
+		out->action = has && !same_page ? OV_ACT_RELEASE : OV_ACT_NONE;
+		return;
+	}
 	if (!overlay) {
 		out->state = OV_STATE_REMOVED;
 		out->why = OV_WHY_REMOVED;
@@ -521,7 +533,9 @@ void ov_decide(enum ov_link link, const struct ov_list *list, const char *overla
 			   : pick && pick->refused ? OV_WHY_ADDRESS_REFUSED
 						   : OV_WHY_NO_PAGE;
 		out->problem = *overlay->problem ? overlay->problem : NULL;
-		out->action = has ? OV_ACT_RELEASE : OV_ACT_NONE;
+		/* Relay says what is wrong with it and gives no page: the one that is running stays on screen */
+		const bool kept = same_page && *overlay->problem && !(pick && pick->refused);
+		out->action = has && !kept ? OV_ACT_RELEASE : OV_ACT_NONE;
 		return;
 	}
 
@@ -581,6 +595,8 @@ const char *ov_why_text_key(enum ov_why why)
 		return "OverlaySource.Why.RestartingKept";
 	case OV_WHY_REMOVED:
 		return "OverlaySource.Why.Removed";
+	case OV_WHY_NOT_LISTED:
+		return "OverlaySource.Why.NotListed";
 	case OV_WHY_OVERLAY_PROBLEM:
 		return "OverlaySource.Why.OverlayProblem";
 	case OV_WHY_NO_PAGE:

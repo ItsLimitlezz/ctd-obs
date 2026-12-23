@@ -61,6 +61,7 @@ struct ov_overlay {
 struct ov_list {
 	size_t count;
 	struct ov_overlay *items;
+	bool full; /* Relay gave as many as it ever lists: one that is missing may be past the end, not deleted */
 };
 
 /*
@@ -151,6 +152,7 @@ enum ov_why {
 	OV_WHY_RESTARTING,      /* overlays off or restarting, nothing drawn yet */
 	OV_WHY_RESTARTING_KEPT, /* the same, and what was drawn stays */
 	OV_WHY_REMOVED,
+	OV_WHY_NOT_LISTED,      /* the list is full and it isn't in it: deleted, or past the end */
 	OV_WHY_OVERLAY_PROBLEM, /* Relay's own words (decision.problem); it is still drawn when it has a page */
 	OV_WHY_NO_PAGE,         /* the overlay has no canvas, or its canvas has no address */
 	OV_WHY_ADDRESS_REFUSED, /* its address isn't one the engine may draw */
@@ -193,12 +195,14 @@ struct ov_decision {
  *
  * - No overlay chosen, or no browser source in this engine: nothing is drawn.
  * - The list is current (link OV_LINK_OK): an overlay that isn't in it was deleted, and nothing is drawn; one that is
- *   back is drawn again. An address, port, key or size that changed re-points the open page in place; the same
+ *   back is drawn again. Not when the list is full (Relay stops at 500): nobody knows then, and an open page stays.
+ *   So does the open page of an overlay that got a problem and came without a page: Relay says what is wrong. An address, port, key or size that changed re-points the open page in place; the same
  *   address and size change nothing, so a running overlay never reloads on a poll or an event. A canvas that comes
  *   without a size (an overlay with a problem) leaves an open page of that overlay and canvas at the size it has:
  *   nothing in a running show jumps to 1920 x 1080 and back.
  * - Relay couldn't give the list (any other link): what is drawn stays exactly as it is and nothing new is opened;
- *   only a page opened for another overlay or canvas than the settings now name is closed.
+ *   only a page opened for another overlay or canvas than the settings now name is closed. Naming the canvas that is
+ *   drawn already ("" and then its id) is the same page.
  */
 void ov_decide(enum ov_link link, const struct ov_list *list, const char *overlay_id, const char *canvas,
 	       bool has_browser, const struct ov_applied *applied, struct ov_decision *out);

@@ -428,6 +428,8 @@ once more. Outside supervised mode it is never asked for.
 | --- | --- |
 | 200, the overlay listed | open its page; a new key, port or path points the same page object at the new address, a new size resizes it without loading it again; nothing changed: nothing is touched, so a running overlay never blinks |
 | 200, the overlay missing | it was deleted: draw nothing and say so (`removed`). It draws again by itself when it is back |
+| 200 with 500 overlays (as many as Relay ever lists), the overlay missing | nobody knows whether it was deleted or is past the end: keep drawing what is drawn; a source with nothing open says so (`problem`) |
+| 200, the overlay has a problem and no page | say Relay's words (`problem`), keep what is drawn |
 | 503 (`overlays_unavailable`), no answer, another 5xx | the overlay server is off or restarting: keep drawing what is drawn, ask again after 1, 2, 4, 8, 15, then every 30 s (`waiting`) |
 | 404 | a Relay without the route: say so (`problem`), keep what is drawn, ask again every 60 s |
 | 403 | the token lacks `overlays:render`: say so (`problem`), keep what is drawn, ask again every 60 s |

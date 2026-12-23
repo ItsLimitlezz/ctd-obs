@@ -180,8 +180,7 @@ void overlay_source_set_list(struct ov_list *list)
 	registry.link = OV_LINK_OK;
 	const size_t count = registry.list.count;
 	pthread_mutex_unlock(&registry.mutex);
-	list->count = 0;
-	list->items = NULL;
+	memset(list, 0, sizeof(*list));
 	ov_list_free(&old);
 	if (changed)
 		os_atomic_inc_long(&registry.generation);

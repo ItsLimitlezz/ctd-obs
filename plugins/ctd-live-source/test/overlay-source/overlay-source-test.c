@@ -522,13 +522,67 @@ static void test_decide(void)
 	/* nothing open, or a page of another overlay or canvas: the stand-in size */
 	ov_decide(OV_LINK_OK, &unsized, "tall", "", true, &none, &d);
 	CHECK(d.action == OV_ACT_CREATE && d.width == OV_DEFAULT_W && d.height == OV_DEFAULT_H && !d.sized);
-	const struct ov_applied elsewhere = opened("scoreboard", "", URL_A, 1080, 1920);
+	const struct ov_applied elsewhere = opened("scoreboard", "", URL_A2, 1080, 1920);
 	ov_decide(OV_LINK_OK, &unsized, "tall", "", true, &elsewhere, &d);
 	CHECK(d.action == OV_ACT_REPOINT && d.width == OV_DEFAULT_W && d.height == OV_DEFAULT_H);
-	const struct ov_applied other_canvas = opened("tall", "side", URL_A, 1080, 1920);
+	const struct ov_applied other_canvas = opened("tall", "side", URL_A2, 1080, 1920);
 	ov_decide(OV_LINK_OK, &unsized, "tall", "", true, &other_canvas, &d);
 	CHECK(d.width == OV_DEFAULT_W && d.height == OV_DEFAULT_H);
 	ov_list_free(&unsized);
+}
+
+/* an overlay on air is never taken away for a reason that isn't its own deletion */
+static void test_stays_on_air(void)
+{
+	struct ov_list list;
+	struct ov_decision d;
+	const struct ov_applied none = {0};
+	const struct ov_applied a = opened("scoreboard", "", URL_A, 1920, 1080);
+
+	/* the automatic canvas, then the same one chosen by name: the same page, also when Relay can't be asked next */
+	CHECK(parse(LIST, &list));
+	CHECK(!list.full);
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "landscape", true, &a, &d);
+	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_DRAWING);
+	ov_decide(OV_LINK_UNAVAILABLE, &list, "scoreboard", "landscape", true, &a, &d);
+	CHECK(d.action == OV_ACT_NONE && d.why == OV_WHY_RESTARTING_KEPT);
+	ov_decide(OV_LINK_NOT_CONNECTED, &list, "scoreboard", "landscape", true, &a, &d);
+	CHECK(d.action == OV_ACT_NONE);
+	ov_list_free(&list);
+
+	/* a full list without it: it may be past the end. One less, and it was deleted */
+	for (int count = OV_MAX_OVERLAYS - 1; count <= OV_MAX_OVERLAYS + 1; count++) {
+		char *json = malloc((size_t)count * 24 + 32);
+		size_t n = (size_t)sprintf(json, "{\"overlays\":[");
+		for (int i = 0; i < count; i++)
+			n += (size_t)sprintf(json + n, "%s{\"id\":\"o%d\"}", i ? "," : "", i);
+		sprintf(json + n, "]}");
+		CHECK(parse(json, &list));
+		free(json);
+		const bool full = count >= OV_MAX_OVERLAYS;
+		CHECK(list.full == full);
+		ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &a, &d);
+		CHECK(d.action == (full ? OV_ACT_NONE : OV_ACT_RELEASE));
+		CHECK(d.state == (full ? OV_STATE_DRAWING : OV_STATE_REMOVED));
+		ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &none, &d);
+		CHECK(d.action == OV_ACT_NONE && d.why == (full ? OV_WHY_NOT_LISTED : OV_WHY_REMOVED));
+		/* a page of another overlay than the settings name is closed all the same */
+		ov_decide(OV_LINK_OK, &list, "another", "", true, &a, &d);
+		CHECK(d.action == OV_ACT_RELEASE);
+		ov_list_free(&list);
+	}
+
+	/* a problem and no page to go with it: said, and the running page stays; nothing running: nothing opens */
+	CHECK(parse("{\"overlays\":[{\"id\":\"scoreboard\",\"problem\":\"Its template is missing.\",\"canvases\":[]}]}",
+		    &list));
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &a, &d);
+	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_PROBLEM && d.problem && d.width == 0);
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &none, &d);
+	CHECK(d.action == OV_ACT_NONE && d.state == OV_STATE_PROBLEM);
+	const struct ov_applied other = opened("lower-3rd", "", URL_A2, 1920, 1080);
+	ov_decide(OV_LINK_OK, &list, "scoreboard", "", true, &other, &d);
+	CHECK(d.action == OV_ACT_RELEASE);
+	ov_list_free(&list);
 }
 
 static void test_words(void)
@@ -624,6 +678,7 @@ int main(void)
 	test_answers();
 	test_poll();
 	test_decide();
+	test_stays_on_air();
 	test_words();
 	test_mask();
 	if (failures) {
