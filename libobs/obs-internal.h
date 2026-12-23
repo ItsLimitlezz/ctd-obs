@@ -436,6 +436,8 @@ struct obs_core_video {
 
 	pthread_mutex_t mixes_mutex;
 	DARRAY(struct obs_core_video_mix *) mixes;
+	/* CTD: the audio thread is waiting for mixes_mutex, or is behind and about to (obs-video.c, output_frames) */
+	volatile bool audio_wants_mixes;
 };
 
 extern void add_ready_encoder_group(obs_encoder_t *encoder);

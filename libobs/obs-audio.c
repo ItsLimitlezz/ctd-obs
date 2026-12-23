@@ -573,6 +573,9 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 	/* ------------------------------------------------ */
 	/* build audio render order */
 
+	/* CTD: tell the graphics thread that this thread wants the mutex it renders under (see output_frames in
+	 * obs-video.c for why) */
+	os_atomic_set_bool(&obs->video.audio_wants_mixes, true);
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t j = 0; j < obs->video.mixes.num; j++) {
 		struct obs_view *view = obs->video.mixes.array[j]->view;
@@ -604,6 +607,10 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 		pthread_mutex_unlock(&view->channels_mutex);
 	}
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
+	/* CTD: when the next audio tick is already due, this thread is behind and comes straight back for the mutex:
+	 * keep asking, so that it can catch up before the next frame is rendered */
+	if (os_gettime_ns() < end_ts_in + audio_frames_to_ns(sample_rate, AUDIO_OUTPUT_FRAMES))
+		os_atomic_set_bool(&obs->video.audio_wants_mixes, false);
 
 	pthread_mutex_lock(&data->audio_sources_mutex);
 

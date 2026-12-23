@@ -915,6 +915,27 @@ static inline void output_frame(struct obs_core_video_mix *video)
 
 static inline void output_frames(void)
 {
+	/* CTD: the audio thread goes first. Every audio tick (about 21 ms) takes mixes_mutex for a moment to read the
+	 * views; this thread holds it for the whole render. When rendering takes longer than a frame (software
+	 * rendering, a loaded machine) this thread unlocks and locks again at once, a mutex isn't fair, and the audio
+	 * thread hardly ever got in: audio fell further and further behind real time (minutes, on a server without a
+	 * graphics card), every output waited for that audio (video is held back until audio has passed it) and a
+	 * recording started then got no data at all. So wait here while the audio thread asks for the mutex or is
+	 * catching up: for as long as the last frame held the mutex, so that audio gets as much time as rendering
+	 * takes from it, and never less than 20 ms or more than a second. On a machine that keeps up, audio asks for
+	 * microseconds per tick and this loop does nothing. */
+	static uint64_t held_ns = 0; /* only the graphics thread comes here */
+	if (os_atomic_load_bool(&obs->video.audio_wants_mixes)) {
+		uint64_t wait_ns = held_ns > 1000000000ULL ? 1000000000ULL : held_ns;
+		if (wait_ns < 20000000ULL)
+			wait_ns = 20000000ULL;
+		const uint64_t give_up = os_gettime_ns() + wait_ns;
+		do {
+			os_sleep_ms(1);
+		} while (os_atomic_load_bool(&obs->video.audio_wants_mixes) && os_gettime_ns() < give_up);
+	}
+	const uint64_t lock_ns = os_gettime_ns();
+
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
 		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
@@ -929,6 +950,7 @@ static inline void output_frames(void)
 		}
 	}
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
+	held_ns = os_gettime_ns() - lock_ns; /* CTD */
 }
 
 #define NBSP "\xC2\xA0"
