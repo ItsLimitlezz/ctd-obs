@@ -32,7 +32,6 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QStringList>
-#include <QTextBrowser>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
@@ -51,6 +50,7 @@
 #include "../overlay-scenes.h"
 #include "../relay-encoder.h"
 #include "../show/show.h"
+#include "chat-emotes.hpp"
 #include "icons.hpp"
 #include "overlay-sources.hpp"
 #include "show-section.hpp"
@@ -861,7 +861,7 @@ public:
 		auto *chatBox = new QGroupBox(uiText("Relay.Chat"), this);
 		auto *chatLayout = new QVBoxLayout(chatBox);
 		chatLayout->setSpacing(8);
-		chat_ = new QTextBrowser(chatBox);
+		chat_ = new ctd::emotes::HtmlView(chatBox);
 		chat_->setOpenExternalLinks(true);
 		chat_->setMinimumHeight(100);
 		chatLayout->addWidget(chat_);
@@ -1092,8 +1092,11 @@ private:
 			if (lastOverlays_.changed(s.overlays))
 				showOverlays(s);
 		}
-		if (s.chat_seq != lastChatSeq_) {
+		/* emotes whose pictures have arrived turn from names into pictures */
+		const uint64_t emotes = ctd::emotes::Store::get().poll();
+		if (s.chat_seq != lastChatSeq_ || emotes != emotes_) {
 			lastChatSeq_ = s.chat_seq;
+			emotes_ = emotes;
 			showChat(s);
 		}
 		if (s.alerts_seq != lastAlertsSeq_) {
@@ -1599,9 +1602,33 @@ private:
 		addScenesByName_->setVisible(choice);
 	}
 
+	/* a message's text, its emotes as pictures */
+	QString messageHtml(obs_data_t *data)
+	{
+		std::vector<obs_data_t *> fragments;
+		std::vector<struct producer_part> parts;
+		ctd::loadParts(data, fragments, parts);
+		QString html;
+		if (producer_parts_match(obs_data_get_string(data, "text"), parts.data(), parts.size())) {
+			for (const struct producer_part &part : parts) {
+				char image[PRODUCER_IMAGE_MAX];
+				const QString text = QString::fromUtf8(part.text);
+				html += !text.isEmpty() && producer_emote_image(part.image, image, sizeof(image))
+						? chat_->html(QString::fromUtf8(image), text)
+						: text.toHtmlEscaped();
+			}
+		} else {
+			html = str(data, "text").toHtmlEscaped();
+		}
+		for (obs_data_t *fragment : fragments)
+			obs_data_release(fragment);
+		return html;
+	}
+
 	void showChat(const ms_snapshot &s)
 	{
 		QString html;
+		chat_->forget();
 		const size_t count = s.chat ? obs_data_array_count(s.chat) : 0;
 		/* the newest 200, as before the client kept 500 for the CTD Producer dock: this box is redrawn whole */
 		for (size_t i = count > 200 ? count - 200 : 0; i < count; i++) {
@@ -1626,8 +1653,7 @@ private:
 				html += QString("<div><span style='color:#8ba3af'>[%1]</span> <b style='color:%2'>%3</b>: "
 						"%4</div>")
 						.arg(str(data, "platform").toHtmlEscaped(), color.toHtmlEscaped(),
-						     str(user, "name").toHtmlEscaped(),
-						     str(data, "text").toHtmlEscaped());
+						     str(user, "name").toHtmlEscaped(), messageHtml(data));
 			}
 			obs_data_release(user);
 			obs_data_release(data);
@@ -2075,7 +2101,8 @@ private:
 	QComboBox *askCanvas_;
 	QPushButton *ask_;
 	QLabel *askStatus_;
-	QTextBrowser *chat_;
+	ctd::emotes::HtmlView *chat_;
+	uint64_t emotes_ = 0; /* the emote pictures the chat was last drawn with */
 	QString approveUrl_;
 	std::vector<DataRef> overlayData_;
 	/* what each list was last built from, held so its address can't be reused by a newer one */

@@ -98,6 +98,7 @@ target_sources(
     src/show/sync-flow.c
     src/show/sync.c
     src/show/tar.c
+    src/ui/chat-emotes.cpp
     src/ui/device-map-dialog.cpp
     src/ui/failover-dialog.cpp
     src/ui/feeds-dock.cpp

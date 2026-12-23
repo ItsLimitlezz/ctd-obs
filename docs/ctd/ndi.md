@@ -8,8 +8,8 @@ CTD OBS **sends** NDI. It doesn't receive it. You can send:
 - the vertical canvas ("CTD OBS Vertical")
 - any source, scene or group, each as its own NDI sender (the **NDI® Output** filter)
 
-It works on macOS and Windows, without putting anything system-wide on the machine and without being able to take a
-live show down with it. Juan, 2026-11-23: "our only role in this software is adding support to export NDI; we should be
+It works on macOS, Windows and Linux (x86_64, including CTD OBS Server: [Linux](#linux-and-ctd-obs-server)), without
+putting anything system-wide on the machine and without being able to take a live show down with it. Juan, 2026-11-23: "our only role in this software is adding support to export NDI; we should be
 able to select individual sources and send it out."
 
 **Why this design:** on 2026-11-22 Juan's NDI install (NDI Tools + Runtime + DistroAV, which also installed
@@ -200,7 +200,7 @@ OBS 33.0.1 and signed with the app like the other modules. It needs no Qt, curl 
 | `ndi-sender.cpp` | One NDI sender: the bounded video queue, the sender thread, audio, unique names |
 | `ndi-output.cpp` | The raw outputs that feed senders: `ctd_ndi_output` (program, vertical: video + audio) and `ctd_ndi_source_output` (a per-source sender's video) |
 | `ndi-filter.cpp` | **NDI® Output** (`ctd_ndi_filter`): the per-source sender |
-| `ndi-logic.cpp/.hpp` | Mode parsing, allow-list matching, path policy, SHA-256, the bounded queue, the sender slots, sender names and the run decision: no OBS, no NDI, unit-tested |
+| `ndi-logic.cpp/.hpp` | Mode parsing, allow-list matching, path policy, SHA-256, the bounded queue, the sender slots, sender names, the run decision, what makes a sender decide again, when senders may start around profile / collection switches, and what to do with the program / vertical sender: no OBS, no NDI, unit-tested |
 
 Nothing in it touches the main window, the preview, a main render callback, a display or a Qt widget. Its only
 frontend use is `obs_frontend_get_user_config` and frontend events.
@@ -213,13 +213,24 @@ frontend use is `obs_frontend_get_user_config` and frontend events.
 - **When it runs:** while NDI is on (and not paused), from when loading finishes until exit. Each can be ticked or
   unticked in Settings ▸ CTD ▸ NDI's outputs list (`[CTD] NDISendProgram`, default on; `[CTD] NDISendVertical`, default
   off).
-- **Vertical resolution:** like any active output, the vertical send holds the vertical canvas's resolution. Stop it
-  before changing the vertical size.
+- **Vertical resolution and the on/off switch:** libobs refuses to remake or remove a canvas's video while an output
+  uses it, and frees the old video when it does remake it. NDI isn't a live output that should block that, so the
+  vertical canvas asks NDI to let go first and tells it when it's done (procs `ctd_ndi_release_video(in ptr video)`
+  and `ctd_ndi_video_changed()`; `ctd_ndi_release_video` returns once the output has really let go):
+  - Changing the vertical size (its Settings window, `ctd_vertical_set_video`, the vendor request `set_size`) stops
+    "CTD OBS Vertical" for the change, and it starts again at the new size by itself.
+  - Switching the vertical canvas off stops it; switching it on starts it again.
+  - If libobs still refuses (something else uses the video), the size is **not** reported as set: the canvas keeps
+    its size and its video, the error names the outputs in the way, and NDI goes on sending.
+  - A sender is never left running on a video its canvas no longer has (`DecideCanvasSend`): it is restarted on the
+    video that exists now, or stopped.
 
 ### Per-source senders: the NDI® Output filter
 
 - **Adding one:** right-click any source, scene or group ▸ **Filters** ▸ **+** ▸ **NDI® Output**.
   - Its settings are the **NDI sender name** (empty: the source's name) and **Send the source's audio**.
+  - With an empty name, renaming the source renames the sender: it restarts under the new name within a moment. A
+    sender with a name of its own isn't touched by a rename.
   - It is saved with the scene collection like any filter.
   - Disabling the filter (the eye in Filters, or unticking it in Settings ▸ CTD ▸ NDI) stops the sender.
 - **When it runs:** only while all of these hold (`DecideSender`, unit-tested). Otherwise its canvas, output and NDI
@@ -244,8 +255,12 @@ frontend use is `obs_frontend_get_user_config` and frontend events.
 - **Audio:** `filter_audio` sends the source's own audio as it passes through, unchanged. Scenes and groups have no
   audio of their own in OBS, so their senders are video only.
 - **Threading:**
-  - `video_tick` (graphics thread) only notices that something may have changed (a signature of the inputs) and queues
-    the decision on the UI thread.
+  - `video_tick` (graphics thread) only notices that something may have changed (a signature of the inputs:
+    numbers only, `SenderSignature`) and queues the decision on the UI thread.
+  - A rename is noticed through the source's `rename` signal, connected while the filter is on that source
+    (`filter_add` / `filter_remove`); it only counts renames, and the count is part of the signature. The name itself
+    is read on the UI thread when deciding. libobs keeps a source's earlier names until the source is freed, so that
+    read is safe while another thread renames.
   - Canvases and outputs are created and destroyed only on the UI thread. A filter freed on another thread hands its
     canvas and output to the UI thread to free.
   - When a sender stops, the others re-check (a slot or a name may be free).
@@ -273,6 +288,11 @@ frontend use is `obs_frontend_get_user_config` and frontend events.
 - **Switches and updates:**
   - Every sender stops on `PROFILE_CHANGING` / `SCENE_COLLECTION_CHANGING` and starts again after the change. A new
     collection brings its own NDI Output filters.
+  - A switch that fails partway (a show profile whose files can't be moved into place, a profile or collection that
+    doesn't load) never gets its `CHANGED` event. So the app also says when its switch code has returned, however it
+    ended: every function that sends a `CHANGING` event holds an `OBSBasic::CtdSwitchScope`, and when the outermost
+    one ends, it calls the proc `ctd_ndi_switch_over()`. If a switch was left open, the senders start again then
+    (`SwitchGate`, unit-tested). Nothing starts while a switch is still running, or from exit on.
   - `OBSBasic::CtdAnyOutputActive` doesn't count `ctd_ndi_output` / `ctd_ndi_source_output`, so NDI never blocks a
     profile / collection switch or an update install.
 
@@ -339,6 +359,9 @@ with the maths in `ctd-memory-watchdog-logic.cpp` (unit-tested).
   - the bounded queue: never above capacity, drops the oldest, buffers returned
   - the sender slots (the cap of 8, released on stop, never above the cap under 16 competing threads)
   - sender names, the run decision (each condition alone stops a sender) and the canvas size
+  - a renamed source: the sender name used, and that a rename makes the sender decide again
+  - profile / collection switches: senders come back after one that failed, not while one runs, never after exit
+  - the program / vertical sender: never left on a video its canvas no longer has
   - the watchdog maths: rate, sustained growth, limit, re-arm, the 60 s log line
   - mode parsing, and safe mode / `--ctd-no-ndi` overriding it
 - **Builds:** Windows x64 and both macOS jobs build `ctd-ndi`.
@@ -347,8 +370,40 @@ with the maths in `ctd-memory-watchdog-logic.cpp` (unit-tested).
   - The Windows job's Check NDI packaging step requires `ctd-ndi.dll` in the zip and fails on any `Processing.NDI.*`.
   - The Smoke test checks the module's `@rpath` libraries.
   - The signing script signs it with every other Mach-O.
+- **Against real libobs:** `test/ctd-ndi/libobs/run.sh` (by hand; it needs a libobs built from this repository and
+  a display, so it isn't in CI). It runs the module's own rename callbacks and its own `StopSend`, cut out of the
+  sources, and checks what they rely on: `filter_add` / `filter_remove` and the `rename` signal (also from another
+  thread, and when the source is destroyed), and that `obs_canvas_reset_video` refuses while an output runs on the
+  canvas's video and works at once after `StopSend`. `test.cpp` says what it proves and what it doesn't.
 - **Soak test** on a real Mac: `test/ctd-ndi/ctd-ndi-soak.sh`, steps below. CI can't do it: GitHub's Macs can't start
   CTD OBS, and there's no NDI network.
+
+## Linux and CTD OBS Server
+
+Linux has the same rules, for x86_64 only (#134). CTD OBS Server is Relay Max's engine and also an application of its
+own, so both are covered. How to run it is in `server/README.md` ("NDI® send").
+
+- **The library:** NDI ships the Linux runtime only inside the NDI SDK for Linux
+  (`lib/x86_64-linux-gnu/libndi.so.6.4.0`, plus the `libndi.so.6` link). It isn't in CTD OBS or the image: same
+  licence finding as above. The user installs the SDK.
+- **Set up:** CTD OBS looks only at `$NDI_RUNTIME_DIR_V6/libndi.so.6` (the SDK's `lib/x86_64-linux-gnu`), then
+  `/usr/local/lib`, `/usr/lib/x86_64-linux-gnu` and `/usr/lib`. It hashes the file without loading it and accepts only
+  the allow-listed SHA-256 (NDI 6.4.0.2:
+  `802ed10b68ef73068e197009c31f9a5bfc5f54d8f9046fbc1c3d101a68e405e4`). It copies the file, with the SDK's
+  `licenses/libndi_licenses.txt`, to `~/.config/ctd-obs/plugin_config/ctd-ndi/runtime/<version>/` (in the image:
+  `/config/ctd-obs/…`), and loads only that copy. `/usr`, `/opt`, `/lib*`, `/bin`, `/sbin`, `/etc`, `/snap` and
+  Flatpak's folders are never load paths.
+- **It needs Avahi:** `libndi.so.6` links `libavahi-client.so.3` (the image already has `libavahi-client3`) and, for
+  mDNS discovery, talks to an Avahi daemon over D-Bus. The NDI Discovery Server works without it.
+- **No desktop needed:** the obs-websocket vendor `ctd-ndi` (`plugins/ctd-ndi/src/ndi-vendor.cpp`) does what
+  Settings ▸ CTD ▸ NDI does: `GetNdiStatus`, `SetNdiMode`, `SetupNdi`, `SetNdiPaused`, `GetNdiFilters`.
+  `CTD_OBS_NDI=send|off` sets the mode at launch (a later `SetNdiMode`, or OK in Settings, takes over from it), and `--ctd-no-ndi` still forces it off. In Relay Max,
+  Relay controls NDI from its web app. Standalone, CTD OBS Web does.
+- **Not done yet:**
+  - The memory watchdog on Linux reads `/proc/self/statm` (resident memory, no GPU memory). It logs its warning, but
+    when headless its dialog opens on a screen nobody sees. It should report through the log and `/healthz` instead,
+    and Relay can pause NDI with `SetNdiPaused`.
+  - A Linux soak test, standalone and in the Relay Max container, with the same pass rule as the Mac's.
 
 ## Soak test (Mac, before merge)
 

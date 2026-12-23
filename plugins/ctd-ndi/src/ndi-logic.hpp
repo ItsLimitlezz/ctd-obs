@@ -57,7 +57,7 @@ inline bool ModeSends(Mode mode)
  * Platforms and the allow-list
  * ---------------------------------------------------------------------- */
 
-enum class Platform { MacOS, Windows, Other };
+enum class Platform { MacOS, Windows, Linux, Other };
 
 constexpr Platform CurrentPlatform()
 {
@@ -65,6 +65,8 @@ constexpr Platform CurrentPlatform()
 	return Platform::MacOS;
 #elif defined(_WIN32)
 	return Platform::Windows;
+#elif defined(__linux__) && defined(__x86_64__)
+	return Platform::Linux;
 #else
 	return Platform::Other;
 #endif
@@ -93,7 +95,7 @@ int CompareVersions(const std::string &a, const std::string &b);
  * Path policy
  * ---------------------------------------------------------------------- */
 
-/* The library's file name: libndi.dylib / Processing.NDI.Lib.x64.dll */
+/* The library's file name: libndi.dylib / Processing.NDI.Lib.x64.dll / libndi.so.6 */
 const char *LibraryFileName(Platform platform);
 /* NDI's licence file that must travel with the library */
 const char *LicenseFileName(Platform platform);
@@ -101,11 +103,15 @@ const char *LicenseFileName(Platform platform);
 /* Where the official NDI 6 Runtime puts its library, in order. Only ever hashed and copied from, never loaded:
  *   macOS    /usr/local/lib/libndi.dylib, then <NDI_RUNTIME_DIR_V6>/libndi.dylib if that is set
  *   Windows  <NDI_RUNTIME_DIR_V6>\…dll if set, <programFiles>\NDI\NDI 6 Runtime\v6\…dll, <programFiles>\NDI\NDI 6 Runtime\…dll
+ *   Linux    <NDI_RUNTIME_DIR_V6>/libndi.so.6 if set, then /usr/local/lib/libndi.so.6,
+ *            /usr/lib/x86_64-linux-gnu/libndi.so.6, /usr/lib/libndi.so.6
  * The SHA-256 allow-list decides whether a file found there is accepted. */
 std::vector<std::string> RuntimeLibraryCandidates(Platform platform, const std::string &programFiles,
 						  const std::string &ndiRuntimeDirEnv);
 /* NDI's licence file in the same folder as a library */
 std::string LicensePathBeside(const std::string &libraryPath, Platform platform);
+/* Linux NDI SDK layout: <library folder>/../../licenses/libndi_licenses.txt. Empty on other platforms. */
+std::string SdkLicensePath(const std::string &libraryPath, Platform platform);
 
 /* CTD OBS's own copy: <runtimeRoot>/<version>/<library> (runtimeRoot is the module's config folder + "/runtime") */
 std::string PrivateLibraryPath(const std::string &runtimeRoot, const std::string &version, Platform platform);
@@ -118,6 +124,7 @@ std::string BundledLibraryPath(const std::string &bundleOrModuleDir, Platform pl
  *   macOS    /usr (/usr/lib, /usr/local/lib, Homebrew on Intel), /opt (Homebrew, MacPorts), /Library (NDI SDK, DAL, HAL,
  *            Frameworks), /System
  *   Windows  C:\Program Files\NDI, C:\Program Files (x86)\NDI, C:\Windows
+ *   Linux    /usr (/usr/lib, /usr/local/lib), /opt, /lib, /lib64, /lib32, /bin, /sbin, /etc, /snap, /var/lib/flatpak
  * plus the given extra roots (the real Program Files\NDI and Windows folders, NDI_RUNTIME_DIR_V6). Case-insensitive on
  * Windows, either slash. The app bundle (/Applications/…) and the user's own folders are not in it. */
 bool PathIsForbidden(const std::string &path, Platform platform, const std::vector<std::string> &extraForbiddenRoots);
@@ -337,6 +344,81 @@ enum class SenderState { Off, Paused, Disabled, Inactive, NoSize, BadName, NameT
 /* The first reason it can't run, in the order above, or Run */
 SenderState DecideSender(const SenderInputs &in);
 const char *SenderStateText(SenderState state);
+
+/* The name a per-source sender publishes under: its own name from the filter's settings, or, when that is blank (or
+ * cleans to nothing), the name of the source the filter is on. Cleaned either way; empty when neither is usable. */
+std::string SenderNameFor(const std::string &requestedName, const std::string &sourceName);
+
+/* Everything a per-source sender's decision depends on that can change without the filter being told. video_tick
+ * compares SenderSignature() of these with the one last decided on, every frame, so it holds only numbers: no strings
+ * are read or hashed there. */
+struct SenderSignatureInputs {
+	bool ndiOn = false;
+	bool paused = false;
+	uint64_t runGeneration = 0;
+	uint64_t settingsGeneration = 0;
+	/* counts renames of the source the filter is on (its "rename" signal): a sender with a blank name of its own
+	 * uses the source's name, so it has to be decided again after one */
+	uint64_t sourceNameGeneration = 0;
+	bool filterEnabled = false;
+	uint64_t sourceId = 0; /* which source the filter is on (its address), 0 for none */
+	bool sourceActive = false;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	bool hasVideo = false;
+};
+
+/* Never 0: 0 means "nothing decided yet" */
+uint64_t SenderSignature(const SenderSignatureInputs &in);
+
+/* -------------------------------------------------------------------------
+ * When senders may start: not while OBS is still loading, not during a profile
+ * or scene collection switch, not from exit on
+ * ---------------------------------------------------------------------- */
+
+/* OBS says when a switch starts (PROFILE_CHANGING / SCENE_COLLECTION_CHANGING) and when it has worked (the CHANGED
+ * events), but not when it fails partway: then no CHANGED ever comes. The CTD OBS app therefore also says when its
+ * switch code has returned, however it ended (SwitchOver; proc ctd_ndi_switch_over). UI thread only. */
+class SwitchGate {
+public:
+	enum class Event {
+		FinishedLoading, /* OBS_FRONTEND_EVENT_FINISHED_LOADING */
+		Changing,        /* a profile or scene collection switch starts: every sender stops */
+		Changed,         /* it worked */
+		SwitchOver,      /* the app's switch code has returned, however it ended; no other switch runs */
+		Exit,            /* OBS_FRONTEND_EVENT_EXIT, or the module unloads: final */
+	};
+
+	/* Returns true when the senders should be checked now: they were held back and may start again */
+	bool On(Event event);
+
+	/* A switch is under way (also before the first collection has loaded, and from exit on): no sender starts */
+	bool Switching() const { return switching; }
+	/* OBS has finished loading and isn't exiting: the program and vertical senders may exist */
+	bool Loaded() const { return loaded; }
+	bool Exited() const { return exited; }
+
+private:
+	bool switching = true;
+	bool loaded = false;
+	bool exited = false;
+};
+
+/* -------------------------------------------------------------------------
+ * The program and vertical senders
+ * ---------------------------------------------------------------------- */
+
+enum class CanvasSendAction {
+	None,    /* leave it as it is */
+	Stop,    /* stop it */
+	Start,   /* start it */
+	Restart, /* stop it, then start it on the video that exists now */
+};
+
+/* wanted: it should be sending. active: its output runs. sameVideo: the output runs on the video its canvas has now.
+ * A canvas whose video was remade (a new size) or removed has freed the old one, so an output still on the old one
+ * must never be left running: it is stopped, and started again if there is a video to send. */
+CanvasSendAction DecideCanvasSend(bool wanted, bool active, bool sameVideo, bool videoExists);
 
 /* The size a sender's canvas gets for a source of width x height: even, at least 2, at most 4096 per side, aspect kept
  * when it has to shrink. 0 x 0 for a source with no size. */

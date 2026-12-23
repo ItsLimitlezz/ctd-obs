@@ -25,6 +25,12 @@
     changed and queues the decision on the UI thread, where canvases and
     outputs are created and destroyed.
 
+    A sender with no name of its own uses its source's name, so it follows a
+    rename: the source's "rename" signal (connected while the filter is on
+    that source: filter_add / filter_remove) makes video_tick decide again,
+    and the sender restarts under the new name. video_tick itself never
+    reads a name.
+
     Copyright (C) 2026 CineTech Digital
 
     This program is free software: you can redistribute it and/or modify
@@ -64,6 +70,12 @@ struct NdiFilter {
 	std::atomic<bool> audio{true};
 	std::atomic<uint64_t> settingsGeneration{0};
 
+	/* counts renames of the source the filter is on (OnSourceRename, on the renaming thread) */
+	std::atomic<uint64_t> sourceNameGeneration{0};
+	/* the source whose "rename" signal is connected: set in filter_add, cleared in filter_remove, which libobs calls
+	 * while that source still exists (also when the source itself is being destroyed) */
+	obs_source_t *renameSource = nullptr;
+
 	/* video_tick → UI: the signature of the inputs last decided on, and whether a decision is queued */
 	std::atomic<uint64_t> decidedSignature{0};
 	std::atomic<bool> taskQueued{false};
@@ -88,29 +100,27 @@ static std::set<NdiFilter *> filters;
 
 /* ------------------------------------------------------------------------------------------------ helpers */
 
-static uint64_t Mix(uint64_t h, uint64_t v)
-{
-	return (h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2)));
-}
-
-/* Everything the decision depends on that can change without the filter being told */
+/* Everything the decision depends on that can change without the filter being told (SenderSignature, ndi-logic.cpp).
+ * Runs every frame on the graphics thread: numbers only. The source's name isn't read here; a rename is counted by
+ * OnSourceRename instead. */
 static uint64_t Signature(NdiFilter *f)
 {
 	obs_source_t *parent = obs_filter_get_parent(f->filter);
-	uint64_t h = 1469598103934665603ull;
-	h = Mix(h, Lib() && ModeSends(CurrentMode()) && !Switching());
-	h = Mix(h, Paused());
-	h = Mix(h, RunGeneration());
-	h = Mix(h, f->settingsGeneration.load());
-	h = Mix(h, obs_source_enabled(f->filter));
-	h = Mix(h, reinterpret_cast<uintptr_t>(parent));
+	SenderSignatureInputs in;
+	in.ndiOn = Lib() && ModeSends(CurrentMode()) && !Switching();
+	in.paused = Paused();
+	in.runGeneration = RunGeneration();
+	in.settingsGeneration = f->settingsGeneration.load();
+	in.sourceNameGeneration = f->sourceNameGeneration.load();
+	in.filterEnabled = obs_source_enabled(f->filter);
+	in.sourceId = reinterpret_cast<uintptr_t>(parent);
 	if (parent) {
-		h = Mix(h, obs_source_active(parent));
-		h = Mix(h, obs_source_get_width(parent));
-		h = Mix(h, obs_source_get_height(parent));
-		h = Mix(h, (obs_source_get_output_flags(parent) & OBS_SOURCE_VIDEO) != 0);
+		in.sourceActive = obs_source_active(parent);
+		in.width = obs_source_get_width(parent);
+		in.height = obs_source_get_height(parent);
+		in.hasVideo = (obs_source_get_output_flags(parent) & OBS_SOURCE_VIDEO) != 0;
 	}
-	return h | 1; /* never 0, the "nothing decided yet" value */
+	return SenderSignature(in);
 }
 
 static void SetState(NdiFilter *f, const std::string &state)
@@ -257,11 +267,10 @@ static void Reconcile(NdiFilter *f)
 			std::lock_guard<std::mutex> lock(f->settingsMutex);
 			name = f->requestedName;
 		}
-		if (CleanSenderName(name).empty() && parent) {
-			const char *parentName = obs_source_get_name(parent);
-			name = parentName ? parentName : "";
-		}
-		name = CleanSenderName(name);
+		/* libobs keeps a renamed source's earlier name strings until the source is freed (its rename cache), so
+		 * this pointer stays good even if another thread renames the source right now */
+		const char *parentName = parent ? obs_source_get_name(parent) : nullptr;
+		name = SenderNameFor(name, parentName ? parentName : "");
 
 		SenderInputs in;
 		in.ndiOn = Lib() && ModeSends(CurrentMode()) && !Switching();
@@ -438,6 +447,39 @@ static void *Create(obs_data_t *settings, obs_source_t *source)
 	return f;
 }
 
+/* The source this filter is on was renamed. Called by libobs on the thread that renames it, with the source's signal
+ * handler locked, so it only counts: video_tick sees the new count and queues the decision on the UI thread. */
+static void OnSourceRename(void *data, calldata_t *)
+{
+	static_cast<NdiFilter *>(data)->sourceNameGeneration++;
+}
+
+/* libobs: the filter was put on `source` (added, loaded with the scene collection, or copied / moved to it) */
+static void FilterAdd(void *data, obs_source_t *source)
+{
+	auto *f = static_cast<NdiFilter *>(data);
+	if (f->renameSource) {
+		/* libobs removes a filter from one source before adding it to another; never left connected to two */
+		signal_handler_disconnect(obs_source_get_signal_handler(f->renameSource), "rename", OnSourceRename, f);
+	}
+	f->renameSource = source;
+	if (source) {
+		signal_handler_connect(obs_source_get_signal_handler(source), "rename", OnSourceRename, f);
+	}
+	f->sourceNameGeneration++; /* another source, another name */
+}
+
+/* libobs: the filter is being taken off `source`, which still exists (also when it is the source that is going) */
+static void FilterRemove(void *data, obs_source_t *source)
+{
+	auto *f = static_cast<NdiFilter *>(data);
+	if (f->renameSource && f->renameSource == source) {
+		signal_handler_disconnect(obs_source_get_signal_handler(source), "rename", OnSourceRename, f);
+		f->renameSource = nullptr;
+	}
+	f->sourceNameGeneration++;
+}
+
 struct CleanupTask {
 	SenderResources resources;
 };
@@ -551,6 +593,8 @@ void RegisterFilter()
 	info.update = Update;
 	info.get_defaults = Defaults;
 	info.get_properties = Properties;
+	info.filter_add = FilterAdd;
+	info.filter_remove = FilterRemove;
 	info.video_tick = VideoTick;
 	info.video_render = VideoRender;
 	info.filter_audio = FilterAudio;

@@ -665,6 +665,10 @@ bool OBSBasic::CtdShowApply(const std::string &collectionPath, const std::string
 		profileName = (name && *name) ? name : stagedProfile.filename().u8string();
 	}
 
+	/* from here on a failure can come after PROFILE_CHANGING / SCENE_COLLECTION_CHANGING: NDI is told when this
+	 * function ends, so its senders come back also when the show wasn't applied (OBSBasic.hpp) */
+	CtdSwitchScope ctdSwitchScope;
+
 	ctdShowApplying = true;
 	struct ApplyingReset {
 		bool &flag;
