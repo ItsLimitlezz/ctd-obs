@@ -28,6 +28,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/mem.h>
+#include <libavutil/pixdesc.h>
 #include <libavutil/time.h>
 
 #include <limits.h>
@@ -70,6 +71,7 @@ struct ctd_engine {
 	/* set from any thread */
 	volatile long stopping;
 	volatile long reconnect_now;
+	int refused_format;      /* the AVPixelFormat the host last refused, already logged */
 	volatile long loss_mode; /* enum ctd_loss_mode */
 	volatile long hold_ms;
 	volatile long soft_correction;
@@ -795,10 +797,17 @@ static void check_sound(struct ctd_engine *e, const float *left, const float *ri
 
 static void hand_out_picture(struct ctd_engine *e, const AVFrame *picture, uint64_t timestamp)
 {
-	if (e->cb.video && e->cb.video(e->cb.opaque, picture, timestamp)) {
+	if (!e->cb.video)
+		return;
+	if (e->cb.video(e->cb.opaque, picture, timestamp)) {
 		note_media(e);
 		note_video_frame(e, picture->width, picture->height);
 		eng_inc_long(&e->video_frames);
+	} else if (e->refused_format != picture->format) { /* said once, not for every picture */
+		e->refused_format = picture->format;
+		const char *name = av_get_pix_fmt_name((enum AVPixelFormat)picture->format);
+		eng_log(e, CTD_LOG_WARNING, "the video can't be shown: its picture format is %s",
+			name ? name : "unknown");
 	}
 }
 

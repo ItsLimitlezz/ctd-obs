@@ -78,6 +78,9 @@ jobs:
             run: |
               sudo systemctl start avahi-daemon || true
               test/discovery/e2e/discovery-e2e.sh
+          - name: Picture formats (10-bit and HDR cameras)
+            packages: ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev
+            run: test/picture-format/picture-format-test.sh
           - name: Relay feed player, end to end
             packages: >-
               ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libcurl4-openssl-dev

@@ -207,6 +207,7 @@ bool rf_needs_person(enum rf_state state)
 	case RF_STATE_PROFILE_FORBIDDEN:
 	case RF_STATE_TOKEN_REFUSED:
 	case RF_STATE_UNSUPPORTED:
+	case RF_STATE_PICTURE:
 	case RF_STATE_IDLE:
 		return true;
 	default:
@@ -235,6 +236,7 @@ static const struct {
 	[RF_STATE_TOKEN_REFUSED] = {"token-refused", "CTD RELAY REFUSED THIS OBS", "RelayFeed.State.TokenRefused"},
 	[RF_STATE_UNSUPPORTED] = {"unsupported", "UPDATE CTD RELAY TO PLAY FEEDS", "RelayFeed.State.Unsupported"},
 	[RF_STATE_UNREACHABLE] = {"unreachable", "CANNOT REACH CTD RELAY * RETRYING", "RelayFeed.State.Unreachable"},
+	[RF_STATE_PICTURE] = {"picture-format", "VIDEO FORMAT NOT SUPPORTED", "RelayFeed.State.Picture"},
 };
 
 const char *rf_card_title(enum rf_state state)

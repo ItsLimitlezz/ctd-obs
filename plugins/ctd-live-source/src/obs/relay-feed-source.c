@@ -40,6 +40,7 @@
 #include "../multistream.h"
 #include "../supervised-core.h"
 #include "loss-card.h"
+#include "picture-format.h"
 #include "relay-feed-core.h"
 #include "sync-groups.h"
 
@@ -351,35 +352,19 @@ static void free_scaler(struct rf_source *ctx)
 	ctx->scale_logged_w = ctx->scale_logged_h = ctx->scale_logged_from_w = ctx->scale_logged_from_h = 0;
 }
 
-static enum video_format obs_format_from_av(enum AVPixelFormat format)
-{
-	switch (format) {
-	case AV_PIX_FMT_YUV420P:
-	case AV_PIX_FMT_YUVJ420P:
-		return VIDEO_FORMAT_I420;
-	case AV_PIX_FMT_NV12:
-		return VIDEO_FORMAT_NV12;
-	case AV_PIX_FMT_P010LE:
-		return VIDEO_FORMAT_P010;
-	case AV_PIX_FMT_YUV422P:
-	case AV_PIX_FMT_YUVJ422P:
-		return VIDEO_FORMAT_I422;
-	case AV_PIX_FMT_YUV444P:
-	case AV_PIX_FMT_YUVJ444P:
-		return VIDEO_FORMAT_I444;
-	case AV_PIX_FMT_BGRA:
-		return VIDEO_FORMAT_BGRA;
-	default:
-		return VIDEO_FORMAT_NONE;
-	}
-}
-
 static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns)
 {
 	struct rf_source *ctx = opaque;
-	const enum video_format format = obs_format_from_av(picture->format);
-	if (format == VIDEO_FORMAT_NONE)
+	struct ctd_picture_format is;
+	if (!ctd_picture_format(picture, &is)) {
+		/* the engine logs which format it is; the card says it, also over a camera that was fine before */
+		set_state(ctx, RF_STATE_PICTURE, NULL);
+		if (!ctx->card_sent_ns)
+			show_card(ctx);
 		return false;
+	}
+	if (get_state(ctx) == RF_STATE_PICTURE)
+		set_state(ctx, RF_STATE_LIVE, NULL);
 	os_atomic_set_long(&ctx->feed_cx, (long)picture->width);
 	os_atomic_set_long(&ctx->feed_cy, (long)picture->height);
 	/* scale to the canvas: before OBS copies it, so OBS (and llvmpipe) only ever handle the smaller picture */
@@ -394,7 +379,9 @@ static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestam
 		free_scaler(ctx);
 	}
 	struct obs_source_frame out = {0};
-	out.format = format;
+	out.format = is.format;
+	out.trc = is.trc;
+	out.max_luminance = is.max_luminance;
 	out.width = (uint32_t)picture->width;
 	out.height = (uint32_t)picture->height;
 	out.timestamp = timestamp_ns;
@@ -403,7 +390,7 @@ static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestam
 		out.linesize[p] = (uint32_t)abs(picture->linesize[p]);
 	}
 	const bool full = picture->color_range == AVCOL_RANGE_JPEG;
-	video_format_get_parameters_for_format(VIDEO_CS_DEFAULT, full ? VIDEO_RANGE_FULL : VIDEO_RANGE_PARTIAL, format,
+	video_format_get_parameters_for_format(is.space, full ? VIDEO_RANGE_FULL : VIDEO_RANGE_PARTIAL, is.format,
 					       out.color_matrix, out.color_range_min, out.color_range_max);
 	out.full_range = full;
 	ctx->card_sent_ns = 0;
