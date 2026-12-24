@@ -97,9 +97,21 @@ static struct result play(double decode_ms, int slow_s, double slow_ms, int stal
 /* The seconds held() counts, and a stall after 3 s: nothing for this long, then all of it at once */
 static int from_s = 60, to_s = 120;
 static double stall_ms;
-/* From 15 s on every picture comes this much later (a slower network); the lag of its own a picture gets, the most */
-static double slower_ms, most_lag_ms;
+/* From 15 s on every picture comes this much later (a slower network), until until_s; the lag of its own a picture gets,
+ * the most, and the most from lag_from_s on */
+static double slower_ms, most_lag_ms, late_lag_ms, until_s = 1e9, lag_from_s;
+/* this much of the time after 15 s, in turns of 2 s */
+static double slower_part = 1.0;
+static int fps = 30;
+static int flushed; /* how often OBS threw away what it held, after from_s */
+#define OBS_HOLDS 30 /* MAX_ASYNC_FRAMES in obs-source.c */
 static bool with_lag = true, together;
+
+static bool slower(int i)
+{
+	const double s = (double)i / fps - 15.0;
+	return s >= 0.0 && s < until_s - 15.0 && s / 2.0 - (int)(s / 2.0) < slower_part;
+}
 
 /* Ticks without a new picture in the last minute, for a camera whose clock starts with its first picture (no sound).
  * jitter_ms: each is up to this much later; every key_every-th takes key_ms more. Worst of a few phases.
@@ -108,14 +120,16 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 {
 	int worst = 0;
 	*lead_ms = 0.0;
-	most_lag_ms = 0.0;
+	most_lag_ms = late_lag_ms = 0.0;
+	flushed = 0;
+	const int64_t frame = 1000 * MS / fps;
 	for (int phase = 0; phase < 33; phase++) {
 		struct av_lead lead;
 		uint64_t queue[64];
-		static int64_t ready[4096], stamp[4096];
+		static int64_t ready[8192], stamp[8192];
 		size_t queued = 0;
 		unsigned random = 12345u + (unsigned)phase;
-		const int count = to_s * 30;
+		const int count = to_s * fps;
 		const int64_t start = 1000000 * MS;
 		int next = 0, none = 0;
 		av_lead_reset(&lead);
@@ -123,8 +137,8 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 			random = random * 1103515245u + 12345u;
 			const double extra = (double)(random >> 16 & 1023) / 1023.0 * jitter_ms +
 					     (key_every && i && i % key_every == 0 ? key_ms : 0.0) +
-					     (i >= 15 * 30 ? slower_ms : 0.0);
-			const int64_t t = start + i * FRAME;
+					     (slower(i) ? slower_ms : 0.0);
+			const int64_t t = start + i * frame;
 			int64_t now = t + (int64_t)(extra * (double)MS);
 			const int64_t stall = start + 3000 * MS, over = stall + (int64_t)(stall_ms * (double)MS);
 			if (now > stall && now < over)
@@ -132,7 +146,7 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 			if (i && now < ready[i - 1])
 				now = ready[i - 1];
 			if (lead.rate != 0.0)
-				av_lead_step(&lead, (double)FRAME / 1e9);
+				av_lead_step(&lead, (double)frame / 1e9);
 			if (with_lead)
 				av_lead_picture(&lead, (uint64_t)now, (double)(now - t) - lead.lead_ns);
 			ready[i] = now;
@@ -142,11 +156,21 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 				stamp[i] += (int64_t)lag;
 				if (lag / 1e6 > most_lag_ms)
 					most_lag_ms = lag / 1e6;
+				if (i >= lag_from_s * fps && lag / 1e6 > late_lag_ms)
+					late_lag_ms = lag / 1e6;
 			}
 		}
-		for (int64_t tick = start + phase * MS; tick < start + (count - 15) * FRAME; tick += FRAME) {
-			while (next < count && ready[next] <= tick && queued < 64)
-				queue[queued++] = (uint64_t)stamp[next++];
+		for (int64_t tick = start + phase * MS; tick < start + (count - 15) * frame; tick += FRAME) {
+			while (next < count && ready[next] <= tick) {
+				if (queued < OBS_HOLDS) {
+					queue[queued++] = (uint64_t)stamp[next++];
+					continue;
+				}
+				queued = 0;
+				next++;
+				if (tick > start + from_s * 1000 * MS)
+					flushed++;
+			}
 			const size_t due = async_timed_due(at, queue, queued, (uint64_t)tick, FRAME / 2);
 			if (!due && tick > start + from_s * 1000 * MS)
 				none++;
@@ -160,6 +184,23 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 			*lead_ms = lead.lead_ns / 1e6;
 	}
 	return worst;
+}
+
+/* Pictures that are ready 95 ms early, then a second of them 800 ms late, then a few 50 ms late and early again: the lag
+ * this long after the last late one */
+static double left_after(double seconds)
+{
+	struct av_lead l;
+	uint64_t now = 1000000 * MS;
+	double lag = 0.0;
+	av_lead_reset(&l);
+	for (int i = 0; i < 20 * 30 + 38 + (int)(seconds * 30); i++, now += FRAME) {
+		const int k = i - 20 * 30;
+		const double late_ms = k < 0 || k >= 38 ? -95 : k < 30 ? 800 : 50;
+		av_lead_picture(&l, now, late_ms * 1e6);
+		lag = av_lead_lag(&l, now, 0.0, false);
+	}
+	return lag / 1e6;
 }
 
 int main(void)
@@ -210,9 +251,54 @@ int main(void)
 	together = false;
 	held(3, 240, 120, true, &lead);
 	check(most_lag_ms <= 20, "one slow keyframe doesn't put the others behind the sound", most_lag_ms);
-	slower_ms = 1500;
+
+	check(left_after(0) == 300, "a stall of a camera whose pictures come early: they are shown later",
+	      left_after(0));
+	check(left_after(2) == 0, "  and nothing of it is left after 2 s", left_after(2));
+
+	/* a network that stalls for a second, and one that stays slow: over RTMP everything comes later, nothing is lost */
+	to_s = 40;
+	for (fps = 30; fps <= 60; fps += 30) {
+		slower_ms = 900;
+		double back_ms = 0;
+		for (until_s = 16; until_s < 16.5; until_s += 0.05) {
+			lag_from_s = until_s + 2.9; /* the last late picture comes after 0.9 s */
+			held(20, 0, 0, true, &lead);
+			if (late_lag_ms > back_ms)
+				back_ms = late_lag_ms;
+		}
+		check(most_lag_ms >= 200, "900 ms slower for a second: the pictures are shown later", most_lag_ms);
+		check(back_ms <= 10, "  and with the sound again 2 s after the last late one", back_ms);
+
+		slower_ms = 400;
+		until_s = 1e9;
+		from_s = 20;
+		n = held(20, 0, 0, true, &lead);
+		check(n <= 12, "400 ms slower for good: hardly any held after 5 s", n);
+		check(flushed == 0, "  OBS throws none away", flushed);
+		check(most_lag_ms >= 350 && most_lag_ms <= 420, "  they are shown later by as much", most_lag_ms);
+		until_s = 25;
+		lag_from_s = 28;
+		from_s = 24;
+		n = held(20, 0, 0, true, &lead);
+		check(late_lag_ms <= 10, "  fast again: with the sound 3 s later", late_lag_ms);
+		check(n <= 3 && flushed == 0, "  no picture held, OBS throws none away", n);
+
+		slower_ms = 1500;
+		until_s = 25;
+		from_s = 27;
+		held(3, 0, 0, true, &lead);
+		check(most_lag_ms > 350 && most_lag_ms <= 27000.0 / fps, "never more than 27 pictures behind",
+		      most_lag_ms);
+		check(flushed == 0, "  what OBS can hold when it is fast again", flushed);
+	}
+	fps = 30;
+	until_s = 1e9;
+	slower_part = 0.6;
+	slower_ms = 600;
 	held(3, 0, 0, true, &lead);
-	check(most_lag_ms > 0 && most_lag_ms <= 300, "never more than 300 ms behind its time", most_lag_ms);
+	check(most_lag_ms <= 300, "slow only now and then: not more than 300 ms", most_lag_ms);
+	slower_part = 1.0;
 	slower_ms = 60;
 	from_s = 60;
 	to_s = 120;

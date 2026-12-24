@@ -73,9 +73,13 @@ group's cameras stay together.
 When a phone's network gets slower during a show, the sound needs up to half a minute to follow. Until then all pictures
 are shown later by the same amount (the lag), so they move evenly instead of stuttering; the lag shrinks as the sound
 catches up. It takes three groups of 8 pictures in a row that came late, so a slow keyframe or a single stall doesn't
-start it, and it is at most 300 ms. In a sync group it only starts when every picture comes too late: that camera is then
-behind the others by as much. The log says "lip sync: pictures come later now; they are shown 110 ms after their time
-until the sound has followed". Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
+start it, and it is at most 300 ms. When every group of a whole look (3 s) came later than that, as over RTMP on a
+network that stays slow, it goes up to what they all needed: at most 1 s, and with the delay above at most 27 pictures
+(900 ms at 30 fps, 450 ms at 60 fps), because OBS drops everything it holds at 30. As soon as two groups in a row need
+at least 100 ms less, after a stall or when the network is fast again, it goes back by 10 ms a picture. In a sync group
+it only starts when every picture comes too late: that camera is then behind the others by as much. The log says "lip
+sync: pictures come later now; they are shown 110 ms after their time until the sound has followed". Tested by `test/lip-sync` and
+`test/relay-feed/e2e/clock-steps-e2e.sh`.
 
 ## 10-bit and HDR cameras
 

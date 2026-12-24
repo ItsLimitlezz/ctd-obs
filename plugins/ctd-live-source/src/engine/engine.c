@@ -470,7 +470,7 @@ static uint64_t lag_for_picture(struct ctd_engine *e, struct live_clock *clock)
 {
 	const double before = clock->lead.lag_ns;
 	const double lag = av_lead_lag(&clock->lead, now_ns(e), e->video_delay_ns, eng_load_bool(&e->grouped));
-	if (lag >= 40e6 && before < 40e6)
+	if ((lag >= 40e6 && before < 40e6) || (lag > AV_LEAD_MAX_NS && before <= AV_LEAD_MAX_NS))
 		eng_log(e, CTD_LOG_INFO, "lip sync: pictures come later now; they are shown %.0f ms after their time%s",
 			lag / 1e6, e->no_audio || e->no_audio_track ? "" : " until the sound has followed");
 	return (uint64_t)lag;
