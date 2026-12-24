@@ -8,7 +8,8 @@
  * the picture must not wait for a keyframe.
  *
  * Each track gets a shift that keeps its timestamps even across such a step. A step forward takes the shift back
- * first, so a network that goes back and forth doesn't add delay with every report. What the two shifts differ by is
+ * first, so a network that goes back and forth doesn't add delay with every report. Packets that got lost leave a step
+ * forward as well: then the next one comes in its own time, while after a correction it seems to come early. What the two shifts differ by is
  * what the reports say about the sound and the picture belonging together: once every report due has come, the picture
  * is moved there by at most a tenth of a frame per frame, so nothing jumps and the sound is never touched.
  *
@@ -41,6 +42,7 @@ struct clock_steps {
 		int64_t last_ns;     /* the last timestamp as it came */
 		int64_t interval_ns; /* between two packets */
 		int64_t shift_ns;    /* added to every timestamp */
+		int64_t late_ns;     /* arrival minus shifted timestamp, averaged over some 16 packets */
 		bool behind;         /* picture: stepped back, and not yet well past where it was (before_ns) */
 		int64_t before_ns;
 	} track[2];
@@ -63,6 +65,11 @@ static inline void clock_steps_wait(struct clock_steps *s, uint64_t now)
 		s->settled_ns = now + CLOCK_STEP_SETTLE;
 }
 
+static inline void clock_steps_arrived(struct clock_step_track *t, int64_t dts_ns, uint64_t now)
+{
+	t->late_ns += ((int64_t)now - dts_ns - t->shift_ns - t->late_ns) / 16;
+}
+
 /* Every packet's decode timestamp as it came. True: it went back, and that is only a correction: play on. *step_ns:
  * the correction taken here (either way), 0 for none. duration_ns: the packet's, 0 when unknown. */
 static inline bool clock_steps_take(struct clock_steps *s, int track, int64_t dts_ns, int64_t duration_ns,
@@ -73,6 +80,7 @@ static inline bool clock_steps_take(struct clock_steps *s, int track, int64_t dt
 	if (!t->seen) {
 		t->seen = true;
 		t->last_ns = dts_ns;
+		t->late_ns = (int64_t)now - dts_ns;
 		return false;
 	}
 	const int64_t delta = dts_ns - t->last_ns;
@@ -91,14 +99,17 @@ static inline bool clock_steps_take(struct clock_steps *s, int track, int64_t dt
 	}
 	if (delta >= 0) {
 		const int64_t ahead = delta - even;
+		const int64_t early = t->late_ns - ((int64_t)now - dts_ns - t->shift_ns);
 		t->last_ns = dts_ns;
-		if (ahead > CLOCK_STEP_FORWARD_MIN_NS && delta <= CLOCK_STEP_FORWARD_MAX_NS && t->shift_ns > 0) {
+		if (ahead > CLOCK_STEP_FORWARD_MIN_NS && delta <= CLOCK_STEP_FORWARD_MAX_NS && t->shift_ns > 0 &&
+		    early > ahead / 2) {
 			*step_ns = ahead < t->shift_ns ? ahead : t->shift_ns;
 			t->shift_ns -= *step_ns;
 			clock_steps_wait(s, now);
 		} else if (delta > 0 && delta <= 200000000ll) {
 			t->interval_ns = delta;
 		}
+		clock_steps_arrived(t, dts_ns, now);
 		return false;
 	}
 	if (delta < -CLOCK_STEP_MAX_NS || (track == CLOCK_STEP_VIDEO && keyframe))
@@ -108,6 +119,7 @@ static inline bool clock_steps_take(struct clock_steps *s, int track, int64_t dt
 	t->behind = track == CLOCK_STEP_VIDEO;
 	t->before_ns = t->last_ns;
 	t->last_ns = dts_ns;
+	clock_steps_arrived(t, dts_ns, now);
 	clock_steps_wait(s, now);
 	return true;
 }

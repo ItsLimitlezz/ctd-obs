@@ -50,7 +50,8 @@ HLS").
 MediaMTX sends a sender report per track right after the connection and every 10 s, and FFmpeg moves the track's
 timestamps to it. After a phone's network got better they step back, the sound's and the picture's seconds apart. Nothing
 is missing in the stream, so the engine plays on (`src/engine/clock-steps.h`): each track keeps its timestamps even, a
-later step forward takes that back first (no delay adds up), and once both reports are due the picture is moved to where
+later step forward takes that back first (no delay adds up; lost packets, which leave a step forward too, are told apart by
+when the next one arrives), and once both reports are due the picture is moved to where
 it belongs with the sound, by a tenth of a frame per frame. The log says "the server corrected the video's clock by
 -375 ms: playing on". A step back of more than 2 s, or one on a video keyframe, still starts over. Tested by
 `test/clock-steps` (the rule) and `test/relay-feed/e2e/clock-steps-e2e.sh` (the engine against MediaMTX, with moved

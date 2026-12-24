@@ -133,6 +133,26 @@ static void test_back_and_forth(void)
 	check(r.ahead_max_ns <= 310 * MS, "back and forth: the delay doesn't add up");
 }
 
+static void test_lost_sound(void)
+{
+	/* after a correction: ten packets that never come leave their hole, also when the next ones come in bursts */
+	struct clock_steps s;
+	int64_t step, out = 0, hole = 0;
+	clock_steps_reset(&s, 0);
+	for (int i = 0; i < 1000; i++) {
+		if (i >= 600 && i < 610)
+			continue;
+		const int64_t raw = i * SOUND - (i >= 300 ? 363 * MS : 0);
+		const uint64_t now = (uint64_t)(1000 * MS + i * SOUND + (3 - i % 4) * SOUND);
+		clock_steps_take(&s, CLOCK_STEP_AUDIO, raw, SOUND, true, now, &step);
+		const int64_t shifted = raw + clock_steps_shift(&s, CLOCK_STEP_AUDIO, true, now);
+		if (i && shifted - out - SOUND > hole)
+			hole = shifted - out - SOUND;
+		out = shifted;
+	}
+	check(hole == 10 * SOUND, "lost sound after a correction stays a hole");
+}
+
 static void test_not_taken(void)
 {
 	const struct step far[] = {{CLOCK_STEP_VIDEO, 10000, -5000}};
@@ -188,6 +208,7 @@ int main(void)
 	test_running();
 	test_every_report();
 	test_back_and_forth();
+	test_lost_sound();
 	test_not_taken();
 	test_picture_only();
 	test_b_frames();
