@@ -192,6 +192,11 @@ int rf_wait_ms(enum rf_state state, unsigned failures, int retry_after_s)
 	return ms;
 }
 
+bool rf_card_wanted(enum rf_state state, uint64_t live_ms)
+{
+	return state != RF_STATE_LIVE || live_ms >= RF_NO_PICTURE_MS;
+}
+
 bool rf_needs_person(enum rf_state state)
 {
 	switch (state) {

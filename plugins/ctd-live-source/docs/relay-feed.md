@@ -47,7 +47,9 @@ HLS").
 
 ## When it can't play
 
-The picture shows a card (the CTD brand, like the CTD Live source's) with what is wrong, over the feed's name. The
+The picture shows a card (the CTD brand, like the CTD Live source's) with what is wrong, over the feed's name. Once the
+feed is live the card isn't drawn again and the first picture takes its place (`rf_card_wanted`); only a feed without a
+picture for 10 s (sound only) gets a card that says LIVE. The
 source's properties explain it in a sentence. After a failed attempt the source asks Relay once itself (libcurl,
 `http_probe_get`), because FFmpeg keeps only the HTTP status of Relay's answer and the person needs to know which
 404 it was.

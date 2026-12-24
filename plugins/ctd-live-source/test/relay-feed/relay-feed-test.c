@@ -123,6 +123,17 @@ static void test_titles(void)
 	}
 }
 
+static void test_card_wanted(void)
+{
+	/* live, its first picture still on the way (the sound came first): no "LIVE" card among the camera's pictures */
+	CHECK(!rf_card_wanted(RF_STATE_LIVE, 0) && !rf_card_wanted(RF_STATE_LIVE, 2000));
+	/* sound only: the card says so in the end */
+	CHECK(rf_card_wanted(RF_STATE_LIVE, RF_NO_PICTURE_MS));
+	/* every other state has its card at once */
+	for (int s = 0; s < RF_STATE_COUNT; s++)
+		CHECK(rf_card_wanted((enum rf_state)s, 0) == (s != RF_STATE_LIVE));
+}
+
 static void test_list_state(void)
 {
 	/* GetFeeds: the CTD Live source's words, so one list reads the same for both kinds */
@@ -349,6 +360,7 @@ int main(void)
 	test_classify();
 	test_wait();
 	test_titles();
+	test_card_wanted();
 	test_list_state();
 	test_feedback();
 	test_rtsp();

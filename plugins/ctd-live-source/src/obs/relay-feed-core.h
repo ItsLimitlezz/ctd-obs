@@ -14,6 +14,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -151,6 +152,11 @@ bool rf_needs_person(enum rf_state state);
 const char *rf_card_title(enum rf_state state);
 /* The locale key of the one-line explanation (data/locale/en-US.ini, "RelayFeed.State.*") */
 const char *rf_state_text_key(enum rf_state state);
+/* Whether a card that is up may be drawn (again) in this state. Not once the feed is live: its first picture takes the
+ * card's place, and a card sent just before it could land among the camera's first pictures. A feed that has been
+ * live for RF_NO_PICTURE_MS without one only has sound: then the card says LIVE. */
+#define RF_NO_PICTURE_MS 10000
+bool rf_card_wanted(enum rf_state state, uint64_t live_ms);
 /* For the log: "live", "need-video", ... */
 const char *rf_state_name(enum rf_state state);
 

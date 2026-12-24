@@ -94,6 +94,7 @@ struct rf_source {
 	struct loss_card card;
 	enum rf_state card_state;
 	uint64_t card_sent_ns;
+	uint64_t live_ns; /* when the state last became live */
 	unsigned probe_failures;
 	struct rf_lane lane; /* RTSP or HLS */
 	long online_seen;    /* ms_feeds_online() last looked at */
@@ -182,7 +183,9 @@ static void set_state(struct rf_source *ctx, enum rf_state state, const char *de
 		return;
 	rf_log(ctx, state == RF_STATE_LIVE || state == RF_STATE_CONNECTING ? LOG_INFO : LOG_WARNING, "%s → %s",
 	       rf_state_name(old), rf_state_name(state));
-	if (ctx->card_sent_ns)
+	if (state == RF_STATE_LIVE)
+		ctx->live_ns = os_gettime_ns();
+	if (ctx->card_sent_ns && rf_card_wanted(state, 0))
 		show_card(ctx); /* the card is up: redraw it with the new title */
 	obs_source_update_properties(ctx->source);
 }
@@ -466,7 +469,8 @@ static void engine_tick(void *opaque)
 {
 	struct rf_source *ctx = opaque;
 	const uint64_t now = os_gettime_ns();
-	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS)
+	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS &&
+	    rf_card_wanted(get_state(ctx), (now - ctx->live_ns) / 1000000))
 		show_card(ctx);
 	/* the connection changed (paired, reconnected, a permission approved): ask again now, not at the next retry */
 	const long generation = ms_access_generation();
