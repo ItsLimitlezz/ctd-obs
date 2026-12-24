@@ -87,6 +87,37 @@ struct delay_sound *delay_pop_sound(struct delay_queue *q, uint64_t due_ns)
 	return s;
 }
 
+void delay_queue_cut(struct delay_queue *q, uint64_t pictures_ns, uint64_t sounds_ns)
+{
+	struct delay_picture **p = &q->pictures;
+	q->pictures_tail = NULL;
+	while (*p) {
+		struct delay_picture *picture = *p;
+		if (picture->timestamp_ns < pictures_ns) {
+			q->pictures_tail = picture;
+			p = &picture->next;
+			continue;
+		}
+		*p = picture->next;
+		q->picture_count--;
+		q->picture_bytes -= picture->bytes;
+		delay_picture_free(picture);
+	}
+	struct delay_sound **s = &q->sounds;
+	q->sounds_tail = NULL;
+	while (*s) {
+		struct delay_sound *sound = *s;
+		if (sound->timestamp_ns < sounds_ns) {
+			q->sounds_tail = sound;
+			s = &sound->next;
+			continue;
+		}
+		*s = sound->next;
+		q->sound_bytes -= (size_t)sound->frames * 2 * sizeof(float);
+		delay_sound_free(sound);
+	}
+}
+
 void delay_picture_free(struct delay_picture *p)
 {
 	if (!p)

@@ -88,7 +88,8 @@ the earlier v2 spec so existing notes stay valid.
   `AV_PKT_FLAG_KEY`. Audio may play immediately.
 
 ### 4.3 Live clock with soft correction
-- **R4.** Keep v1's hard snap at the drift cap as the safety net.
+- **R4.** Keep v1's hard snap at the drift cap as the safety net. Over RTSP a camera whose network stays 0.7 s
+  slower or more (OBS soon drops its sound) moves later before that, and back when the network is fast again (`src/engine/far-behind.h`).
 - **R5.** Soft correction inside the cap. Lateness = `now - (pts + offset)`, as a ~2 s moving average. The lateness
   just after (re)connect is the **target**. While the average stays within ±(drift cap / 2) of the target, steer back:
   audio with `swr_set_compensation` up to ±0.5% (inaudible); video by re-basing the offset in steps of at most 2 ms

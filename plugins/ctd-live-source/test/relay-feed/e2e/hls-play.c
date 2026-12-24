@@ -7,6 +7,8 @@
  *   back> size=<w>x<h> state=<last engine state> attempts=<open_url calls>
  * Exit 0 when it played (video and audio frames arrived), 1 otherwise.
  *
+ * unheard_ms=<how much sound was handed out so late that OBS drops it (960 ms)> behind_ms=<how late the last sound came>
+ *
  * An rtsp:// URL (a Relay rtspReadUrl, supervised-e2e.sh) is checked with rf_rtsp_check as the CTD Relay Feed source
  * does and read over RTSP/TCP, its password in the URL's user info (TOKEN is ignored then).
  *
@@ -39,6 +41,7 @@ static long still_max_ns, back, unready, unready_of;
 static uint64_t first_picture_ns, sound_end_ts;
 static uint64_t moved_ns; /* lip sync moved the sound */
 static long holes;
+static double unheard_ms, behind_ms;
 static enum ctd_feed_state last_state;
 static int silent_port; /* "wake": a server that never answers */
 static uint64_t second_attempt_ns;
@@ -48,6 +51,14 @@ static uint64_t now_ns(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* A picture's or a sound's time is before the last one's */
+static void went_back(const char *what, uint64_t last_ts, uint64_t timestamp_ns)
+{
+	back++;
+	fprintf(stderr, "player: a %s went back in time by %.1f ms, %.0f ms after its time\n", what,
+		(double)(last_ts - timestamp_ns) / 1e6, ((double)now_ns() - (double)timestamp_ns) / 1e6);
 }
 
 static bool on_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns)
@@ -66,7 +77,7 @@ static bool on_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns
 			unready++;
 	}
 	if (timestamp_ns < last_video_ts)
-		back++;
+		went_back("picture", last_video_ts, timestamp_ns);
 	last_video_ts = timestamp_ns;
 	if (early > early_max_ns && video_frames > 30) /* after the start */
 		early_max_ns = early;
@@ -80,8 +91,12 @@ static void on_audio(void *opaque, const float *const planes[2], int frames, uin
 {
 	(void)opaque;
 	(void)planes;
-	if (timestamp_ns < last_audio_ts)
-		back++;
+	behind_ms = ((double)now_ns() - (double)timestamp_ns) / 1e6;
+	if (behind_ms > 960.0)
+		unheard_ms += (double)frames / 48.0;
+	if (timestamp_ns + 21333333 <
+	    last_audio_ts) /* a server moves its clock by less than one sound: OBS joins them */
+		went_back("sound", last_audio_ts, timestamp_ns);
 	last_audio_ts = timestamp_ns;
 	if (sound_end_ts && timestamp_ns > sound_end_ts + 5000000 && moved_ns && now_ns() - moved_ns < 500000000ull)
 		holes++;
@@ -195,9 +210,9 @@ int main(int argc, char **argv)
 	if (wake)
 		printf("woken_ms=%ld ",
 		       second_attempt_ns > woken_ns ? (long)((second_attempt_ns - woken_ns) / 1000000) : -1L);
-	printf("video=%ld audio=%ld early_max_ms=%ld still_max_ms=%ld unready=%ld holes=%ld back=%ld size=%ldx%ld state=%s attempts=%ld\n",
+	printf("video=%ld audio=%ld early_max_ms=%ld still_max_ms=%ld unready=%ld holes=%ld back=%ld unheard_ms=%.0f behind_ms=%.0f size=%ldx%ld state=%s attempts=%ld\n",
 	       video_frames, audio_frames, early_max_ns / 1000000, still_max_ns / 1000000,
-	       unready_of ? unready * 100 / unready_of : -1, holes, back, width, height,
+	       unready_of ? unready * 100 / unready_of : -1, holes, back, unheard_ms, behind_ms, width, height,
 	       ctd_feed_state_name(last_state), attempts);
 	return video_frames > 0 && audio_frames > 0 ? 0 : 1;
 }
