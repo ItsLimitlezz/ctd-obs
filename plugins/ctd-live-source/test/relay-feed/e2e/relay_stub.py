@@ -22,7 +22,7 @@ docs/relay-pro/MAX-INTEGRATION.md, "For Lucia: the built-in connection as built"
   PUT /apps/ctd-obs-server: 200; any other app id: 409 app_owned; POST /apps/ctd-obs-server/events: 200;
     PUT /apps/{id}/obs-websocket (OBS's WebSocket share): counted in "obs_websocket", there must be none;
   GET /events: Server-Sent Events, pings, and one guest.feeds.changed (no address in it, as Relay's events) a second
-    after the first stream opens; GET /events/poll: an empty page;
+    after the first stream opens, then a guest.feed.status that says c4n8w1p6zd came online; GET /events/poll: an empty page;
   GET /video/overlays (the Overlay source's list; only with STUB_OVERLAY_KEY_A and _B set, else 404 like a Relay
     without the route): the list with key A on port 41001 until the first stream has sent video.overlays.changed
     (2 s after it opens, and only to a stream that named it in ?types=, as Relay sends it), then twice 503
@@ -155,6 +155,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(("id: e1\nevent: guest.feeds.changed\ndata: %s\n\n" % json.dumps(event)).encode())
                     with lock:
                         stats["events_sent"] += 1
+                elif first and tick == 3:
+                    event = {"id": "e1b", "type": "guest.feed.status", "src": {"profile": profile},
+                             "data": {"slot": "c4n8w1p6zd", "name": "Remote cam 2", "online": True}}
+                    self.wfile.write(("id: e1b\nevent: guest.feed.status\ndata: %s\n\n" % json.dumps(event)).encode())
                 elif first and tick == 4 and named and all(OVERLAY_KEYS):
                     # no content, and about no single profile
                     event = {"id": "e2", "type": "video.overlays.changed"}

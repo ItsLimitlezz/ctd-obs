@@ -109,13 +109,39 @@ enum rf_state {
 enum rf_state rf_classify(long http_code, const char *code);
 
 /* It was HLS's turn (rf_use_rtsp) and `probed` is what Relay's answer to the probe means: this same attempt goes over
- * RTSP after all when the feed is there and only HLS can't carry it (HEVC, AV1). It plays at once then, instead of the
- * card and its long wait. */
-bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed);
+ * RTSP after all when the feed is there. Always when only HLS can't carry it (HEVC, AV1); otherwise until RTSP has
+ * failed RF_RTSP_TRIES times in a row while Relay said the feed was online (rtsp_fails), and then HLS plays it. */
+bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed, unsigned rtsp_fails);
 
 /* How long to wait before asking again, in ms: bounded (never under 500 ms, never over 60 s), growing with the
  * failures in a row where retrying sooner can't help, and at least Retry-After when Relay sent one. */
 int rf_wait_ms(enum rf_state state, unsigned failures, int retry_after_s);
+
+/*
+ * What a source remembers between its attempts, so that a feed with an rtspReadUrl plays over RTSP whenever it starts,
+ * and HLS only plays it when RTSP doesn't work. All zero is a new player; one thread only.
+ *   n = rf_lane_next(&lane, failures, started);       every attempt starts with this
+ *   if (rf_lane_rtsp(&lane, has_rtsp, n)) ...         RTSP's turn
+ *   else if (n > 0) rf_lane_answer(&lane, ...)        HLS's turn: what Relay's answer to the probe means
+ */
+struct rf_lane {
+	unsigned base;        /* the player's failures when the camera started: the count begins again there */
+	bool asked;           /* Relay has answered a probe since */
+	enum rf_state probed; /* and what its last answer meant */
+	unsigned tries;       /* attempts that failed since Relay says the feed is online */
+	unsigned rtsp_fails;  /* those of them over RTSP */
+	bool over_rtsp;       /* this attempt goes over RTSP */
+};
+/* failures: the player's failed attempts in a row. started: Relay just said the feed came online, or the source reads
+ * another feed now. Returns the failures that count (0: a first try). */
+unsigned rf_lane_next(struct rf_lane *lane, unsigned failures, bool started);
+bool rf_lane_rtsp(struct rf_lane *lane, bool has_rtsp, unsigned n);
+/* True: this attempt goes over RTSP after all */
+bool rf_lane_answer(struct rf_lane *lane, bool has_rtsp, enum rf_state probed);
+/* Relay's last answer was a reason not to play (offline, no permission): an RTSP try keeps that card */
+bool rf_lane_away(const struct rf_lane *lane);
+/* The wait after this attempt if it fails, in ms */
+int rf_lane_wait_ms(const struct rf_lane *lane, unsigned n);
 
 /* The state can only change by someone doing something (approve a permission, change the feed, update Relay):
  * the source asks rarely and says what to do. */

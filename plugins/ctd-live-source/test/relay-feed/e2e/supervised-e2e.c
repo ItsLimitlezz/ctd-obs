@@ -149,6 +149,19 @@ int main(int argc, char **argv)
 	printf("reask=%s rtsp_after_event=%s\n", reasked ? "yes" : "no", after_event ? "yes" : "no");
 	bfree(after_event);
 
+	/* then guest.feed.status: the second extra feed came online, and only that one (the first one already was) */
+	long came = 0;
+	for (int i = 0; i < 30 && !came; i++) {
+		came = ms_feed_online_at(want_profile, "guest/c4n8w1p6zd");
+		if (!came)
+			os_sleep_ms(100);
+	}
+	printf("camera_started=%s only_that_one=%s\n", came > 0 && came == ms_feeds_online() ? "yes" : "no",
+	       ms_feed_online_at(want_profile, "guest/q7m2x9k4tb") == 0 &&
+			       ms_feed_online_at("show-a", "guest/c4n8w1p6zd") == 0
+		       ? "yes"
+		       : "no");
+
 	/* nothing a person or a page asks changes the managed connection */
 	char *server_before = bstrdup(s.server);
 	ms_set_server("192.0.2.1:30080");

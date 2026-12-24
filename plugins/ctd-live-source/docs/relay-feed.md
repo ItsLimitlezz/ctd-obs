@@ -36,8 +36,9 @@ it changes nothing.
 | Own feeds | The profile's own `landscape` and `vertical` are in `GET /status` (shown online) **without** `rtspReadUrl`: they are this OBS's outputs, and Relay refuses reading them. Never in a scene (the feedback check, and the first-run collection uses extra feeds only). |
 | Accepted | `rtsp://` only, host exactly `127.0.0.1` or `[::1]`, optional port, a path; nothing else (`rf_rtsp_check`). Anything else is ignored and the source stays on HLS. Not SRT: srtla_rec makes remote SRT senders look like 127.0.0.1, so SRT "on loopback" proves nothing. |
 | How it plays | Through the same engine (its open_url mode), FFmpeg's RTSP demuxer with `rtsp_transport=tcp` (never UDP) and a 5 s socket timeout. The password travels in the URL's user info, which the engine strips from anything it logs. Pacing, decoders, audio repair, the card and sync groups are the same as for HLS. |
-| When | Each attempt (`rf_use_rtsp`): RTSP for the first 3 attempts in a row; after that HLS and RTSP take turns, so an HLS attempt (with its probe) can still say why a feed doesn't play (offline, no permission). When its probe says HEVC or AV1 (`feed_codec`), the camera is there and only HLS can't carry it: the same attempt goes over RTSP (`rf_rtsp_instead`), with no card and no 30 s wait. A session that played starts again with RTSP. |
-| Fallback | HLS, exactly as above, whenever there is no acceptable `rtspReadUrl` or it's HLS's turn. |
+| When | RTSP for the first 3 attempts in a row (`rf_use_rtsp`); after that HLS and RTSP take turns, so an HLS attempt (with its probe) can say why a feed doesn't play (offline, no permission). When its probe says the feed is there (2xx, `410 live_ended`, or `feed_codec`: HEVC or AV1, which HLS can't carry), the same attempt goes over RTSP (`rf_rtsp_instead`). A session that played starts again with RTSP. |
+| Fallback | HLS, exactly as above, whenever there is no acceptable `rtspReadUrl`, or when RTSP has failed 3 times in a row while Relay said the feed was online (`struct rf_lane`). HEVC and AV1 stay on RTSP. |
+| A camera that starts later | When Relay's list says an extra feed came online (`guest.feed.status`, or the list itself), the sources showing that feed try at once, over RTSP first (`ms_feeds_online`, `ms_feed_online_at`: a counter of its own, not `ms_access_generation`). Without the event they look at least every 10 s. While Relay says "offline", the RTSP tries in between keep the FEED OFFLINE card. |
 | Secrets | The address carries a read password: never logged, shown, saved in the source's settings or put in a scene collection. Read from the client's listing at every attempt. |
 | Events | Relay's events carry no address. A `guest.feed.status` event keeps the listing's `rtspReadUrl` until the next listing (every minute). In supervised mode `guest.feeds.changed` (and `system.reset`, and a new event stream) asks for the list again instead of taking it from the event, and asks for the outputs' addresses again too. |
 
@@ -54,7 +55,7 @@ source's properties explain it in a sentence. After a failed attempt the source 
 | Relay's answer | Card | It tries again |
 |---|---|---|
 | `403 missing_scope` | ALLOW VIDEO IN CTD RELAY | every 30 s, and at once when the permission is approved |
-| `404 feed_offline` | FEED OFFLINE * WAITING | after 2, 4, 8, then every 10 s |
+| `404 feed_offline` | FEED OFFLINE * WAITING | after 2, 4, 8, then every 10 s, and at once when Relay says an extra feed came online |
 | `409 feed_codec` (HEVC/AV1) | HEVC/AV1 * SEND H.264 TO PLAY (Relay's message in the properties) | every 30 s |
 | `429 viewer_cap` | TOO MANY VIEWERS * RETRYING | after 5 s or `Retry-After`, whichever is longer |
 | `503 live_off` | WATCHING FEEDS IS OFF ON CTD RELAY | every 30 s |

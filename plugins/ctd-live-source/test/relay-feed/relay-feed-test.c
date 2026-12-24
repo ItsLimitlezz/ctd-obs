@@ -158,6 +158,96 @@ static void test_feedback(void)
 	CHECK(!rf_is_feedback("default", &land, "", "landscape"));         /* this OBS sends nowhere */
 }
 
+struct played {
+	bool rtsp;
+	int at_ms;           /* since the camera started */
+	int flips;           /* RTSP tries that would have replaced the "offline" card before that */
+	int longest_wait_ms; /* while it was online */
+};
+
+/* The source's attempts against a virtual clock (engine_open_url and the player's wait): the camera starts at start_ms.
+ * Until then RTSP fails at once and Relay says offline; from then on RTSP plays unless rtsp_broken, and HLS plays.
+ * event: Relay says that it came online, which ends the wait. */
+static struct played play(int start_ms, bool has_rtsp, bool rtsp_broken, bool event)
+{
+	struct rf_lane lane = {0};
+	struct played r = {false, -1, 0, 0};
+	unsigned failures = 0, offline = 0;
+	bool started = false, told = false;
+	for (int t = 0, tries = 0; tries < 1000; tries++) {
+		const bool there = t >= start_ms;
+		const unsigned n = rf_lane_next(&lane, failures, started);
+		if (started)
+			offline = 0;
+		started = false;
+		bool rtsp = rf_lane_rtsp(&lane, has_rtsp, n), go = true;
+		int wait = 0;
+		if (rtsp && !there && offline && !rf_lane_away(&lane))
+			r.flips++;
+		if (!rtsp && n > 0) {
+			const enum rf_state probed = there ? RF_STATE_CONNECTING : RF_STATE_OFFLINE;
+			rtsp = rf_lane_answer(&lane, has_rtsp, probed);
+			go = there;
+			if (!go)
+				wait = rf_wait_ms(probed, ++offline, 0);
+		}
+		if (go) {
+			if (there && (!rtsp || !rtsp_broken)) {
+				r.rtsp = rtsp;
+				r.at_ms = t - start_ms;
+				return r;
+			}
+			wait = rf_lane_wait_ms(&lane, n);
+		}
+		if (there && wait > r.longest_wait_ms)
+			r.longest_wait_ms = wait;
+		failures++;
+		t += wait;
+		if (event && !told && t >= start_ms) {
+			t = there ? t : start_ms;
+			started = told = true;
+		}
+	}
+	return r;
+}
+
+/* A camera that starts long after OBS, whenever that is within the source's waits */
+static void test_late_camera(void)
+{
+	for (int start = 0; start < 180000; start += 50) {
+		/* told by Relay: over RTSP at once */
+		struct played r = play(start, true, false, true);
+		CHECK(r.rtsp && r.at_ms == 0 && r.flips == 0);
+		/* not told: still over RTSP, at the next look (10 s at most) */
+		r = play(start, true, false, false);
+		CHECK(r.rtsp && r.at_ms >= 0 && r.at_ms <= 10000 && r.flips == 0);
+		/* RTSP doesn't work: HLS plays it, without long waits in between */
+		r = play(start, true, true, true);
+		CHECK(!r.rtsp && r.at_ms > 0 && r.at_ms <= 20000 && r.longest_wait_ms <= 4000);
+		r = play(start, true, true, false);
+		CHECK(!r.rtsp && r.at_ms >= 0 && r.at_ms <= 30000);
+		/* no rtspReadUrl: HLS */
+		r = play(start, false, false, true);
+		CHECK(!r.rtsp && r.at_ms == 0);
+	}
+
+	/* a session that played starts again with RTSP and an empty count */
+	struct rf_lane lane = {0};
+	rf_lane_next(&lane, 0, false);
+	rf_lane_answer(&lane, true, RF_STATE_OFFLINE);
+	CHECK(rf_lane_away(&lane));
+	CHECK(rf_lane_next(&lane, 7, false) == 7);
+	CHECK(rf_lane_next(&lane, 0, false) == 0 && !rf_lane_away(&lane) && rf_lane_rtsp(&lane, true, 0));
+	/* online, then away: what failed before doesn't count when it comes back */
+	for (unsigned f = 1; f < 10; f++) {
+		rf_lane_next(&lane, f, false);
+		rf_lane_answer(&lane, true, RF_STATE_CONNECTING);
+	}
+	CHECK(!rf_lane_answer(&lane, true, RF_STATE_CONNECTING));
+	CHECK(!rf_lane_answer(&lane, true, RF_STATE_OFFLINE));
+	CHECK(rf_lane_answer(&lane, true, RF_STATE_CONNECTING));
+}
+
 static void test_rtsp(void)
 {
 	/* no rtspReadUrl: always HLS */
@@ -166,12 +256,17 @@ static void test_rtsp(void)
 	CHECK(rf_use_rtsp(true, 0) && rf_use_rtsp(true, 1) && rf_use_rtsp(true, 2));
 	CHECK(!rf_use_rtsp(true, 3) && rf_use_rtsp(true, 4) && !rf_use_rtsp(true, 5) && rf_use_rtsp(true, 6));
 
-	/* on HLS's turn: a camera that is there but sends HEVC plays over RTSP at once, and only that; every other answer
-	 * keeps its card and its wait, and without an rtspReadUrl the codec card is right */
-	CHECK(rf_rtsp_instead(true, rf_classify(409, "feed_codec")));
-	CHECK(!rf_rtsp_instead(false, RF_STATE_CODEC));
-	for (int s = 0; s < RF_STATE_COUNT; s++)
-		CHECK(rf_rtsp_instead(true, (enum rf_state)s) == (s == RF_STATE_CODEC));
+	/* on HLS's turn: a camera that is there plays over RTSP at once; every other answer keeps its card and its wait,
+	 * and without an rtspReadUrl it's always HLS (or the codec card) */
+	CHECK(rf_rtsp_instead(true, rf_classify(409, "feed_codec"), 0));
+	CHECK(rf_rtsp_instead(true, rf_classify(200, NULL), 0));
+	for (int s = 0; s < RF_STATE_COUNT; s++) {
+		const bool there = s == RF_STATE_CODEC || s == RF_STATE_CONNECTING || s == RF_STATE_RECONNECTING;
+		CHECK(rf_rtsp_instead(true, (enum rf_state)s, 0) == there);
+		CHECK(!rf_rtsp_instead(false, (enum rf_state)s, 0));
+		/* RTSP failed three times while Relay said it's online: HLS, which can't carry HEVC */
+		CHECK(rf_rtsp_instead(true, (enum rf_state)s, RF_RTSP_TRIES) == (s == RF_STATE_CODEC));
+	}
 
 	char shown[256];
 	CHECK(rf_rtsp_check("rtsp://ctdobs:s3cretPass@127.0.0.1:8554/live/show/guest/q7m2x9k4tb", shown,
@@ -257,6 +352,7 @@ int main(void)
 	test_list_state();
 	test_feedback();
 	test_rtsp();
+	test_late_camera();
 	test_fit();
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

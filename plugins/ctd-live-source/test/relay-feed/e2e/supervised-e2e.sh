@@ -105,6 +105,7 @@ check "rtspReadUrl accepted, shown without its password" "rtsp_read=yes shown=rt
 check "a feed without rtspReadUrl (absent, not null) stays on HLS" "rtsp_read_absent=yes" "$out"
 check "the profile's own inputs are listed without rtspReadUrl" "own_rtsp_absent=yes own_listed=2" "$out"
 check "guest.feeds.changed over SSE asks again; the feed keeps its rtspReadUrl" "reask=yes rtsp_after_event=yes" "$out"
+check "guest.feed.status: a camera that started wakes the sources that show it, and only those" "camera_started=yes only_that_one=yes" "$out"
 check "the URL as Relay gave it at this start" "server=http://127.0.0.1:$PORT/api/v1" "$out"
 check "first-run plan: one camera per extra feed, Wide" "plan=Camera 1=guest/q7m2x9k4tb,Camera 2=guest/c4n8w1p6zd wide=yes" "$out"
 check "Send stream: landscape to loopback SRT, vertical unset (null srtUrl)" "stream=ok landscape=srt://127.0.0.1:8890 vertical=unset" "$out"

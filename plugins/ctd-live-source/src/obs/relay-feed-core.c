@@ -288,9 +288,63 @@ bool rf_use_rtsp(bool has_rtsp, unsigned failures)
 	return (failures - RF_RTSP_TRIES) % 2 == 1;
 }
 
-bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed)
+/* Relay's answer says the feed is there: it plays (2xx), its HLS stream just ended (410), or HLS can't carry it */
+static bool online(enum rf_state probed)
 {
-	return has_rtsp && probed == RF_STATE_CODEC;
+	return probed == RF_STATE_CONNECTING || probed == RF_STATE_RECONNECTING || probed == RF_STATE_CODEC;
+}
+
+bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed, unsigned rtsp_fails)
+{
+	if (!has_rtsp || !online(probed))
+		return false;
+	return probed == RF_STATE_CODEC || rtsp_fails < RF_RTSP_TRIES;
+}
+
+unsigned rf_lane_next(struct rf_lane *lane, unsigned failures, bool started)
+{
+	if (started || failures == 0) {
+		memset(lane, 0, sizeof(*lane));
+		lane->base = failures;
+	} else if (lane->asked && online(lane->probed)) {
+		lane->tries++;
+		if (lane->over_rtsp)
+			lane->rtsp_fails++;
+	}
+	lane->over_rtsp = false;
+	return failures - lane->base;
+}
+
+bool rf_lane_rtsp(struct rf_lane *lane, bool has_rtsp, unsigned n)
+{
+	lane->over_rtsp = rf_use_rtsp(has_rtsp, n);
+	return lane->over_rtsp;
+}
+
+bool rf_lane_answer(struct rf_lane *lane, bool has_rtsp, enum rf_state probed)
+{
+	if (!lane->asked || online(lane->probed) != online(probed))
+		lane->tries = lane->rtsp_fails = 0;
+	lane->asked = true;
+	lane->probed = probed;
+	lane->over_rtsp = rf_rtsp_instead(has_rtsp, probed, lane->rtsp_fails);
+	return lane->over_rtsp;
+}
+
+bool rf_lane_away(const struct rf_lane *lane)
+{
+	return lane->asked && !online(lane->probed);
+}
+
+int rf_lane_wait_ms(const struct rf_lane *lane, unsigned n)
+{
+	/* online: however long it was away before, the next try goes soon */
+	if (lane->asked && online(lane->probed))
+		return rf_wait_ms(RF_STATE_CONNECTING, lane->tries + 1, 0);
+	const int ms = rf_wait_ms(RF_STATE_CONNECTING, n + 1, 0);
+	/* offline: it may start any moment, so never longer than after an offline answer */
+	const int offline_ms = rf_wait_ms(RF_STATE_OFFLINE, n + 1, 0);
+	return lane->asked && lane->probed == RF_STATE_OFFLINE && ms > offline_ms ? offline_ms : ms;
 }
 
 bool rf_rtsp_check(const char *rtsp_read_url, char *shown, size_t shown_size)

@@ -167,6 +167,12 @@ bool ms_api_access(char **api_base, char **token, char **profile_id);
  * callers that keep their own connection, such as the CTD Relay Feed source's player. */
 long ms_access_generation(void);
 
+/* An extra feed came online in CTD Relay's list (an event, or the list itself): ms_feeds_online goes up, a cheap check
+ * for the CTD Relay Feed source's player, and ms_feed_online_at gives its value when this feed ("guest/<slot>") last
+ * did (0: not since OBS started). */
+long ms_feeds_online(void);
+long ms_feed_online_at(const char *profile_id, const char *feed);
+
 /* Supervised mode: the connection is Relay Pro's (docs/supervised.md). Fixed for OBS's whole run. */
 bool ms_managed(void);
 

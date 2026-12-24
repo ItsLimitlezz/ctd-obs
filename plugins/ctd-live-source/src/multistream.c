@@ -219,7 +219,9 @@ static struct {
 	char *upgrade_message;
 	/* §18: every profile's extra feeds, by profile id */
 	obs_data_t *guest_feeds;
-	bool guest_feeds_dirty; /* guest.feeds.changed, or a reset */
+	bool guest_feeds_dirty;     /* guest.feeds.changed, or a reset */
+	volatile long feeds_online; /* ms_feeds_online */
+	obs_data_t *feed_online_at; /* "profile/slot": feeds_online when that feed last came online */
 	/* supervised: video.overlays.changed, or a new event stream */
 	bool video_overlays_dirty;
 
@@ -1224,10 +1226,52 @@ static void poll_upgrade(const char *base, const char *token, const char *upgrad
 
 /* ------------------------------------------------- extra feeds (§18) --- */
 
+static bool feed_is_online(obs_data_array_t *items, const char *slot)
+{
+	bool online = false;
+	for (size_t i = 0; items && i < obs_data_array_count(items) && !online; i++) {
+		obs_data_t *item = obs_data_array_item(items, i);
+		online = strcmp(obs_data_get_string(item, "slot"), slot) == 0 && obs_data_get_bool(item, "online");
+		obs_data_release(item);
+	}
+	return online;
+}
+
+/* call with the mutex held, before `list` replaces profile's list: the feeds that are online in it and weren't. The
+ * first list of a profile says nothing about when its feeds started. */
+static void note_feeds_online(const char *profile, obs_data_t *list)
+{
+	obs_data_t *old = ms.guest_feeds ? obs_data_get_obj(ms.guest_feeds, profile) : NULL;
+	if (!old)
+		return;
+	obs_data_array_t *before = obs_data_get_array(old, "guestFeeds");
+	obs_data_array_t *now = obs_data_get_array(list, "guestFeeds");
+	for (size_t i = 0; now && i < obs_data_array_count(now); i++) {
+		obs_data_t *item = obs_data_array_item(now, i);
+		const char *slot = obs_data_get_string(item, "slot");
+		if (*slot && obs_data_get_bool(item, "online") && !feed_is_online(before, slot)) {
+			struct dstr key = {0};
+			dstr_printf(&key, "%s/%s", profile, slot);
+			if (!ms.feed_online_at)
+				ms.feed_online_at = obs_data_create();
+			/* the feed's own first: whoever sees the counter go up finds it */
+			obs_data_set_int(ms.feed_online_at, key.array, os_atomic_load_long(&ms.feeds_online) + 1);
+			os_atomic_inc_long(&ms.feeds_online);
+			dstr_free(&key);
+		}
+		obs_data_release(item);
+	}
+	obs_data_array_release(now);
+	obs_data_array_release(before);
+	obs_data_release(old);
+}
+
 /* call with the mutex held: ms.guest_feeds[profile] = list (NULL removes it). Copy on write: snapshots share the old
  * object, which never changes once handed out. */
 static void set_guest_list(const char *profile, obs_data_t *list)
 {
+	if (list)
+		note_feeds_online(profile, list);
 	obs_data_t *copy = clone_data(ms.guest_feeds);
 	if (list) {
 		obs_data_t *mine = clone_data(list);
@@ -2813,6 +2857,7 @@ void ms_shutdown(void)
 	set_string(&ms.overlay_message, NULL);
 	clear_access_state();
 	release_data(&ms.guest_feeds);
+	release_data(&ms.feed_online_at);
 	set_string(&ms.server, NULL);
 	set_string(&ms.token, NULL);
 	set_string(&ms.profile_id, NULL);
@@ -2931,6 +2976,24 @@ char *ms_feed_rtsp_read_url(const char *profile_id, const char *feed)
 long ms_access_generation(void)
 {
 	return os_atomic_load_long(&ms.access_generation);
+}
+
+long ms_feeds_online(void)
+{
+	return os_atomic_load_long(&ms.feeds_online);
+}
+
+long ms_feed_online_at(const char *profile_id, const char *feed)
+{
+	if (!os_atomic_load_bool(&ms.alive) || !safe_id(profile_id) || !feed || strncmp(feed, "guest/", 6) != 0)
+		return 0;
+	struct dstr key = {0};
+	dstr_printf(&key, "%s/%s", profile_id, feed + 6);
+	pthread_mutex_lock(&ms.mutex);
+	const long at = ms.feed_online_at ? (long)obs_data_get_int(ms.feed_online_at, key.array) : 0;
+	pthread_mutex_unlock(&ms.mutex);
+	dstr_free(&key);
+	return at;
 }
 
 void ms_request_scopes(const char *scopes, const char *reason)

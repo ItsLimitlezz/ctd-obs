@@ -50,6 +50,10 @@ check "probe unreachable" "http=0 code= retry_after=0 state=unreachable" "$("$WO
 # the player: 12 s of the extra feed, token in the header only, paced
 out="$("$WORK/hls-play" "$BASE/guest-feeds/q7m2x9k4tb/live.m3u8" "$TOKEN" 12)" || true
 echo "     player: $out"
+# the camera started in the middle of an attempt: the next one goes at once, not after that attempt's 15 s wait
+wake="$("$WORK/hls-play" "$BASE/guest-feeds/q7m2x9k4tb/live.m3u8" "$TOKEN" 4 wake 2>/dev/null)" || true
+woken="$(sed -n 's/.*woken_ms=\(-\{0,1\}[0-9]*\).*/\1/p' <<<"$wake")"
+[ "${woken:--1}" -ge 0 ] && [ "$woken" -le 1500 ] && echo "ok   player woken in the middle of an attempt: next one after $woken ms" || { echo "FAIL player not woken: $wake"; fail=1; }
 kill -TERM "$STUB"; wait "$STUB" 2>/dev/null || true; STUB=
 stats="$(cat "$WORK/stats.json")"
 echo "     relay stub: $stats"
