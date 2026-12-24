@@ -168,6 +168,7 @@ struct ctd_engine {
 	volatile long group_delay_ms;   /* S9 to S14: the sync group's delay, on top of both */
 	volatile long group_jump_video; /* the first lock: apply it at once */
 	volatile long group_jump_audio;
+	volatile long grouped; /* in a sync group */
 	/* owned by the worker */
 	struct delay_queue delay;
 	double video_delay_ns;         /* applied: moves toward the setting a frame at a time */
@@ -371,6 +372,7 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 	/* the lead is no drift: everything runs early by it, on purpose */
 	const int64_t drift = *lateness + (int64_t)clock->lead.lead_ns;
 	if (drift > drift_cap_ns || drift < -drift_cap_ns) {
+		*lateness = drift; /* what the log says */
 		/* Fell behind (or the stream clock jumped): snap to live. The target stays; the average starts again. */
 		clock->offset_ns = (int64_t)now - pts_ns;
 		mapped = (int64_t)now;
@@ -445,8 +447,11 @@ static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int6
 static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp, bool sound)
 {
 	const uint64_t now = now_ns(e);
-	const double late = (double)((int64_t)now - (int64_t)timestamp) - e->video_delay_ns;
+	/* without the video delay: a sync group moves that one by the times it sees here, which must not move with it */
+	const double late = (double)((int64_t)now - (int64_t)timestamp);
 	const int64_t jump = (int64_t)av_lead_picture(&clock->lead, now, late);
+	if (eng_load_bool(&e->grouped))
+		clock->lead.rate = 0.0; /* the group's cameras would drift apart */
 	if (!jump)
 		return 0;
 	live_clock_move(clock, (double)jump);
@@ -2133,6 +2138,11 @@ void ctd_engine_set_group_delay(struct ctd_engine *e, int ms, bool jump)
 		eng_store_bool(&e->group_jump_video, true);
 		eng_store_bool(&e->group_jump_audio, true);
 	}
+}
+
+void ctd_engine_set_grouped(struct ctd_engine *e, bool grouped)
+{
+	eng_store_bool(&e->grouped, grouped);
 }
 
 void ctd_engine_start_sync_check(struct ctd_engine *e)

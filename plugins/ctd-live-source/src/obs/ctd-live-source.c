@@ -557,6 +557,7 @@ static void start_worker(struct ctd_source *ctx)
 				    (int)os_atomic_load_long(&ctx->rate_override));
 	ctd_engine_set_timecode(engine, (int)os_atomic_load_long(&ctx->timecode_source));
 	ctd_engine_set_group_delay(engine, (int)os_atomic_load_long(&ctx->sync_delay_ms), false); /* S13 */
+	ctd_engine_set_grouped(engine, os_atomic_load_long(&ctx->sync_state) >= 0);
 	ctd_engine_set_delay(engine, (int)os_atomic_load_long(&ctx->video_delay_ms),
 			     (int)os_atomic_load_long(&ctx->audio_delay_ms),
 			     (int)os_atomic_load_long(&ctx->delay_cap_mb));
@@ -1675,6 +1676,7 @@ static void proc_set_sync(void *data, calldata_t *cd)
 		WITH_ENGINE(ctx, ctd_engine_set_group_delay(ctx->engine, (int)delay_ms, jump));
 	}
 	os_atomic_set_long(&ctx->sync_state, (long)calldata_int(cd, "state"));
+	WITH_ENGINE(ctx, ctd_engine_set_grouped(ctx->engine, os_atomic_load_long(&ctx->sync_state) >= 0));
 	os_atomic_set_long(&ctx->sync_offset_x10, (long)lround(calldata_float(cd, "offset_ms") * 10.0));
 	os_atomic_set_bool(&ctx->sync_reference, calldata_bool(cd, "reference"));
 }

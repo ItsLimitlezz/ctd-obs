@@ -231,6 +231,9 @@ void ctd_engine_set_delay(struct ctd_engine *engine, int video_ms, int audio_ms,
 /* Any thread, S9 to S14: the sync group's delay (0 to 5000 ms), on top of both delays. jump: the first lock, applied
  * at once even on air (the picture holds, the audio gap is filled with faded silence); otherwise it ramps like S1. */
 void ctd_engine_set_group_delay(struct ctd_engine *engine, int ms, bool jump);
+/* Any thread: in a sync group or not. The group measures by this source's clock, so lip sync's lead then only moves in
+ * a clock's first seconds, not slowly afterwards (av-lead.h). */
+void ctd_engine_set_grouped(struct ctd_engine *engine, bool grouped);
 /* Any thread, S16: a 10 s sync check while the sync clip plays in front of the camera; the answer is in the stats. */
 void ctd_engine_start_sync_check(struct ctd_engine *engine);
 /* Any thread, S4: the timecode input (enum ctd_timecode_source). An LTC channel is taken out of the program audio: the

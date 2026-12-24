@@ -90,6 +90,7 @@ struct rf_source {
 	/* F6 timecode sync */
 	volatile long timecode_source; /* enum ctd_timecode_source: none or SEI */
 	volatile long sync_delay_ms;   /* the group delay handed out last (carried to every new player) */
+	volatile bool grouped;         /* in a sync group */
 
 	/* engine thread only */
 	struct loss_card card;
@@ -683,6 +684,7 @@ static void *worker_thread(void *opaque)
 		/* F6: a set_sync or settings change between create_engine and here found no player: catch up */
 		ctd_engine_set_timecode(engine, (int)os_atomic_load_long(&ctx->timecode_source));
 		ctd_engine_set_group_delay(engine, (int)os_atomic_load_long(&ctx->sync_delay_ms), true);
+		ctd_engine_set_grouped(engine, os_atomic_load_bool(&ctx->grouped));
 		ctd_engine_set_delay(engine, 0, 0, cap_mb);
 		pthread_mutex_unlock(&ctx->engine_mutex);
 		/* hidden (or destroyed) between the check and here: hide found no player to stop, so look again */
@@ -922,10 +924,16 @@ static void proc_get_sync(void *data, calldata_t *cd)
 }
 
 /* "void set_sync(...)": the manager's word for this round: the group delay, applied when apply is set (at once when
- * jump is) */
+ * jump is), and the state (-1: in no group) */
 static void proc_set_sync(void *data, calldata_t *cd)
 {
 	struct rf_source *ctx = data;
+	const bool grouped = calldata_int(cd, "state") >= 0;
+	os_atomic_set_bool(&ctx->grouped, grouped);
+	pthread_mutex_lock(&ctx->engine_mutex);
+	if (ctx->engine)
+		ctd_engine_set_grouped(ctx->engine, grouped);
+	pthread_mutex_unlock(&ctx->engine_mutex);
 	if (!calldata_bool(cd, "apply"))
 		return;
 	const long delay_ms = (long)calldata_int(cd, "delay_ms");

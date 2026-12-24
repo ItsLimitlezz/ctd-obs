@@ -240,6 +240,7 @@ int run_group(int argc, char **argv)
 		if (!engines[i])
 			return 1;
 		ctd_engine_set_timecode(engines[i], timecode);
+		ctd_engine_set_grouped(engines[i], true);
 		sync_member_join(&group, i, 0);
 #ifdef _WIN32
 		threads[i] = (HANDLE)_beginthreadex(NULL, 0, member_thread, engines[i], 0, NULL);

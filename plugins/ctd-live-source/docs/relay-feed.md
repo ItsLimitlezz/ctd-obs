@@ -65,7 +65,8 @@ its first picture had, and grows it with every gap. A picture is ready later tha
 the engine moves both tracks later until the pictures are ready 25 ms before their time (`src/engine/av-lead.h`): at once
 in the first 8 s, with a short hole in the sound; after that by at most 3 ms a second, the sound stretched with it; at
 most 300 ms. The log says "lip sync: pictures were ready 60 ms after the sound; both play 85 ms later". A camera without
-sound gets the same reserve, so no picture misses its time. Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
+sound gets the same reserve, so no picture misses its time. In a timecode sync group it only
+moves in the first 8 s, so the group's cameras stay together. Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
 
 ## 10-bit and HDR cameras
 
