@@ -166,6 +166,13 @@ static void test_rtsp(void)
 	CHECK(rf_use_rtsp(true, 0) && rf_use_rtsp(true, 1) && rf_use_rtsp(true, 2));
 	CHECK(!rf_use_rtsp(true, 3) && rf_use_rtsp(true, 4) && !rf_use_rtsp(true, 5) && rf_use_rtsp(true, 6));
 
+	/* on HLS's turn: a camera that is there but sends HEVC plays over RTSP at once, and only that; every other answer
+	 * keeps its card and its wait, and without an rtspReadUrl the codec card is right */
+	CHECK(rf_rtsp_instead(true, rf_classify(409, "feed_codec")));
+	CHECK(!rf_rtsp_instead(false, RF_STATE_CODEC));
+	for (int s = 0; s < RF_STATE_COUNT; s++)
+		CHECK(rf_rtsp_instead(true, (enum rf_state)s) == (s == RF_STATE_CODEC));
+
 	char shown[256];
 	CHECK(rf_rtsp_check("rtsp://ctdobs:s3cretPass@127.0.0.1:8554/live/show/guest/q7m2x9k4tb", shown,
 			    sizeof(shown)));

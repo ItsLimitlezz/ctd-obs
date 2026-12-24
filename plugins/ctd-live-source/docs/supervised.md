@@ -359,7 +359,7 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
   only, never RTMP; one output present and one null; Relay's `srtUrlReason` as the reason), the default-collection
   plan (feeds → scenes; never the program feeds), the waiting source's rule (fill, wait, finish, forget: never
   over a person's choice, never on air) and the grid.
-- `test/relay-feed`: `rf_use_rtsp`, `rf_rtsp_check`.
+- `test/relay-feed`: `rf_use_rtsp`, `rf_rtsp_instead`, `rf_rtsp_check`.
 - `test/relay-feed/e2e/supervised-e2e.sh` (CI job in "Relay Feed Tests"): the real `src/multistream.c` with Relay
   Pro's environment against `relay_stub.py`, which answers as Relay Pro Max answers the built-in token: a 401, the
   token file replaced (temp file and rename), the re-read; registration as `ctd-obs-server` only (any other id 409);

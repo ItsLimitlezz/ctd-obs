@@ -108,6 +108,11 @@ enum rf_state {
  * NULL/empty. 2xx is RF_STATE_CONNECTING (go ahead and play). */
 enum rf_state rf_classify(long http_code, const char *code);
 
+/* It was HLS's turn (rf_use_rtsp) and `probed` is what Relay's answer to the probe means: this same attempt goes over
+ * RTSP after all when the feed is there and only HLS can't carry it (HEVC, AV1). It plays at once then, instead of the
+ * card and its long wait. */
+bool rf_rtsp_instead(bool has_rtsp, enum rf_state probed);
+
 /* How long to wait before asking again, in ms: bounded (never under 500 ms, never over 60 s), growing with the
  * failures in a row where retrying sooner can't help, and at least Retry-After when Relay sent one. */
 int rf_wait_ms(enum rf_state state, unsigned failures, int retry_after_s);
