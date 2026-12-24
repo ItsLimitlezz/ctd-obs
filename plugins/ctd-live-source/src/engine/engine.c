@@ -145,7 +145,8 @@ struct ctd_engine {
 	float hold[2][240];
 	int hold_count;
 	uint64_t hold_ts;
-	float *work[2]; /* the chunk after the channel mode */
+	int64_t lead_hole_ns; /* lip sync moved the sound later by this much: silence goes there */
+	float *work[2];       /* the chunk after the channel mode */
 	int work_capacity;
 	long seen_resyncs; /* a snap starts a new audio timeline: nothing to fill across it */
 	volatile long gaps_filled;
@@ -367,7 +368,9 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 	int64_t mapped = pts_ns + clock->offset_ns;
 	*lateness = (int64_t)now - mapped;
 
-	if (*lateness > drift_cap_ns || *lateness < -drift_cap_ns) {
+	/* the lead is no drift: everything runs early by it, on purpose */
+	const int64_t drift = *lateness + (int64_t)clock->lead.lead_ns;
+	if (drift > drift_cap_ns || drift < -drift_cap_ns) {
 		/* Fell behind (or the stream clock jumped): snap to live. The target stays; the average starts again. */
 		clock->offset_ns = (int64_t)now - pts_ns;
 		mapped = (int64_t)now;
@@ -447,6 +450,7 @@ static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, 
 	if (!jump)
 		return 0;
 	live_clock_move(clock, (double)jump);
+	e->lead_hole_ns += jump;
 	e->late_video_ns -= (double)jump; /* A3 compares the two */
 	e->late_audio_ns -= (double)jump;
 	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready %.0f ms after the sound; both play %.0f ms later",
@@ -1098,10 +1102,19 @@ static void emit_audio(struct ctd_engine *e, const float *const in[2], int frame
 	if (!apply_channels(e, in, frames))
 		return;
 	float *left = e->work[0], *right = e->work[1];
+	const int64_t lead_hole = new_timeline ? 0 : e->lead_hole_ns;
+	e->lead_hole_ns = 0;
 	if (!eng_load_bool(&e->fill_gaps)) {
 		if (e->hold_count)
 			output_audio(e, e->hold[0], e->hold[1], e->hold_count, e->hold_ts);
 		e->hold_count = 0;
+		/* lip sync's hole is filled in any case: OBS closes one under 70 ms, and only the picture would be later */
+		static const float quiet[4800] = {0};
+		for (int64_t missing = (int64_t)((double)lead_hole / ns_per_sample + 0.5); missing > 0;) {
+			const int n = missing < 4800 ? (int)missing : 4800;
+			output_audio(e, quiet, quiet, n, ts - (uint64_t)((double)missing * ns_per_sample));
+			missing -= n;
+		}
 		output_audio(e, left, right, frames, ts);
 		return;
 	}

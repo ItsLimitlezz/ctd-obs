@@ -23,6 +23,10 @@ gcc -std=gnu11 -O1 -Wall -Wextra -I"$E" -I"$ROOT/src/obs" -o "$WORK/hls-play" "$
 	"$ROOT/src/obs/relay-feed-core.c" $(pkg-config --cflags --libs libavformat libavcodec libavutil libswresample) \
 	-lpthread -lm
 
+gcc -std=gnu11 -O1 -Wall -Wextra -I"$E" -o "$WORK/lead-cap" "$HERE/lead-cap-test.c" "$E/audio-norm.c" "$E/hw-decode.c" \
+	"$E/delay-queue.c" "$E/ltc.c" "$E/sync-group.c" "$E/tc-text.c" \
+	$(pkg-config --cflags --libs libavformat libavcodec libavutil libswresample) -lpthread -lm
+
 cat >"$WORK/mediamtx.yml" <<YML
 logLevel: warn
 logDestinations: [stdout]
@@ -52,14 +56,15 @@ python3 -I "$HERE/report_steps.py" "$STEPS_PORT" "$RTSP_PORT" \
 	audio:3:-363 video:5:-375 audio:8:-111 video:9:-21 audio:10:300 video:11:300 &
 STEPS=$!
 sleep 0.5
-# the same camera without corrections, at the same time: lip sync
-"$WORK/hls-play" "rtsp://127.0.0.1:$RTSP_PORT/cam" unused 12 >"$WORK/sync.out" 2>"$WORK/sync.log" &
+# the same camera without corrections, at the same time: lip sync, also with "fill gaps" off
+"$WORK/hls-play" "rtsp://127.0.0.1:$RTSP_PORT/cam" unused 12 nofill >"$WORK/sync.out" 2>"$WORK/sync.log" &
 SYNC=$!
 play="$("$WORK/hls-play" "rtsp://127.0.0.1:$STEPS_PORT/cam" unused 14 2>"$WORK/play.log")" || true
 echo "     player: $play"
 grep -e corrected -e discontinuity -e drift -e 'lip sync' "$WORK/play.log" | sed 's/^/     /' || true
 
 fail=0
+cap="$("$WORK/lead-cap")" && echo "ok   lip sync: with a drift cap of 100 ms the clock doesn't start over ($cap)" || { echo "FAIL lip sync with a drift cap of 100 ms: $cap"; fail=1; }
 taken="$(grep -c "the server corrected" "$WORK/play.log" || true)"
 # MediaMTX may make one of its own as well, right after the connection
 [ "$taken" -ge 5 ] && echo "ok   $taken corrections seen, 5 of them ours" || { echo "FAIL only $taken of our 5 corrections seen"; fail=1; }
@@ -74,4 +79,6 @@ echo "     player without corrections: $sync"
 grep -e 'lip sync' "$WORK/sync.log" | sed 's/^/     /' || true
 unready=$(sed -n 's/.*unready=\([-0-9]*\).*/\1/p' <<<"$sync")
 [ "${unready:--1}" -ge 0 ] && [ "$unready" -le 20 ] && echo "ok   lip sync: the pictures were ready in time ($unready % not)" || { echo "FAIL lip sync: ${unready:-?} % of the pictures came after their time"; fail=1; }
+# OBS closes a hole under 70 ms: the sound would stay where it was and only the picture move
+[[ "$sync" == *" holes=0 "* ]] && echo "ok   lip sync: the sound moved with the picture, without a hole" || { echo "FAIL lip sync: a hole in the sound's times"; fail=1; }
 exit $fail
