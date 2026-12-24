@@ -20,6 +20,7 @@
 #include "engine.h"
 #include "eng-atomic.h"
 #include "audio-norm.h"
+#include "clock-steps.h"
 #include "delay-queue.h"
 #include "hw-decode.h"
 #include "ltc.h"
@@ -1455,13 +1456,39 @@ struct timeline {
 	int64_t last_dts_ns; /* AV_NOPTS_VALUE until the first packet */
 };
 
+static bool new_parameters(const AVPacket *packet)
+{
+	return av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, NULL) ||
+	       av_packet_get_side_data(packet, AV_PKT_DATA_PARAM_CHANGE, NULL);
+}
+
+/* RTSP: a sender report moved this track's timestamps back (clock-steps.h). Nothing is missing in the stream, so it
+ * plays on: no flush, no new clock, no waiting for a keyframe. */
+static bool only_corrected(struct ctd_engine *e, struct clock_steps *steps, struct timeline *timeline, int track,
+			   const AVPacket *packet, AVRational time_base)
+{
+	const int64_t dts = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
+	if (dts == AV_NOPTS_VALUE || new_parameters(packet))
+		return false;
+	const int64_t dts_ns = av_rescale_q(dts, time_base, ns_base);
+	const int64_t duration_ns = packet->duration > 0 ? av_rescale_q(packet->duration, time_base, ns_base) : 0;
+	int64_t step_ns;
+	const bool corrected = clock_steps_take(steps, track, dts_ns, duration_ns, packet->flags & AV_PKT_FLAG_KEY,
+						now_ns(e), &step_ns);
+	if (corrected)
+		timeline->last_dts_ns = dts_ns;
+	if (step_ns)
+		eng_log(e, CTD_LOG_INFO, "the server corrected the %s's clock by %+lld ms: playing on",
+			track == CLOCK_STEP_AUDIO ? "audio" : "video", (long long)(step_ns / 1000000));
+	return corrected;
+}
+
 /* Why this packet is a discontinuity, or NULL: a jump of more than 1 s forward or any jump backward in the decode
  * timeline (a publisher restart, a MediaMTX alwaysAvailable slate switch), or new codec parameters. */
 static const char *discontinuity(struct timeline *timeline, const AVPacket *packet, AVRational time_base)
 {
 	const char *why = NULL;
-	if (av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, NULL) ||
-	    av_packet_get_side_data(packet, AV_PKT_DATA_PARAM_CHANGE, NULL))
+	if (new_parameters(packet))
 		why = "codec parameters changed";
 
 	const int64_t dts = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
@@ -1496,6 +1523,7 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 	int video_index = -1, audio_index = -1;
 	struct live_clock clock = {0};
 	struct timeline timelines[2] = {{AV_NOPTS_VALUE}, {AV_NOPTS_VALUE}}; /* video, audio */
+	struct clock_steps steps;                                            /* RTSP only */
 	bool need_keyframe = true;                                           /* SPEC R3 */
 	struct audio_norm norm = {0};                                        /* SPEC R7 to R9 */
 	bool connected = false;
@@ -1632,6 +1660,7 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 	eng_store_long(&e->frozen_ms, 0);
 	eng_store_long(&e->picture_grid_ready, 0); /* a new session: no picture of it yet */
 	connected = true;
+	clock_steps_reset(&steps, now_ns(e));
 
 	while (!stopping(e) && !eng_load_bool(&e->reconnect_now)) {
 		/* every read gets a fresh stall deadline */
@@ -1653,7 +1682,10 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 		const int track = packet->stream_index == video_index   ? 0
 				  : packet->stream_index == audio_index ? 1
 									: -1;
-		const char *why = track >= 0 ? discontinuity(&timelines[track], packet, stream->time_base) : NULL;
+		const char *why = NULL;
+		if (track >= 0 &&
+		    !(rtsp && only_corrected(e, &steps, &timelines[track], track, packet, stream->time_base)))
+			why = discontinuity(&timelines[track], packet, stream->time_base);
 		if (why) {
 			eng_log(e, CTD_LOG_INFO, "discontinuity on the %s (%s): flushing the decoders, new clock",
 				track ? "audio" : "video", why);
@@ -1664,8 +1696,17 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 			clock.established = false;
 			need_keyframe = true;
 			timelines[1 - track].last_dts_ns = AV_NOPTS_VALUE;
+			clock_steps_reset(&steps, now_ns(e));
 			eng_inc_long(&e->discontinuities);
 			reset_timecode(e);
+		}
+		if (rtsp && track >= 0) {
+			const int64_t shift = av_rescale_q(clock_steps_shift(&steps, track, vdec && adec, now_ns(e)),
+							   ns_base, stream->time_base);
+			if (packet->pts != AV_NOPTS_VALUE)
+				packet->pts += shift;
+			if (packet->dts != AV_NOPTS_VALUE)
+				packet->dts += shift;
 		}
 		/* SPEC R3: video starts at a keyframe, so the picture never begins as a smear; audio plays at once */
 		if (packet->stream_index == video_index && need_keyframe) {

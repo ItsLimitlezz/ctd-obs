@@ -82,7 +82,8 @@ the earlier v2 spec so existing notes stay valid.
   audio. Never assume one output frame per input packet.
 - **R2.** A discontinuity is a PTS jump of more than 1 s forward or any jump backward, a codec parameter change, or a
   MediaMTX `alwaysAvailable` slate switch. On one: flush both decoders (`avcodec_flush_buffers`), re-establish the
-  live clock (v1 F12), and wait for a keyframe (R3). No reconnect.
+  live clock (v1 F12), and wait for a keyframe (R3). No reconnect. Over RTSP, a step back of up to 2 s that isn't on a
+  video keyframe is the server correcting the track's clock, not a discontinuity: play on (`src/engine/clock-steps.h`).
 - **R3.** Keyframe gating: after connect, reconnect or a discontinuity, drop video packets until one flagged
   `AV_PKT_FLAG_KEY`. Audio may play immediately.
 

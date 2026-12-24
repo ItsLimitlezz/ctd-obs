@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""An RTSP server whose sender reports move a track's clock while it plays (clock-steps-e2e.sh).
+
+  report_steps.py PORT UPSTREAM_PORT TRACK:SECONDS:MS...
+
+Passes one RTSP/TCP connection on to the server on UPSTREAM_PORT (127.0.0.1). SECONDS after the first media packet it
+sends TRACK's (audio or video) last RTCP sender report again, its wall clock time moved by MS more; that track's later
+reports are moved too. FFmpeg moves the track's timestamps with it, as with a phone whose network got better. A
+picture's step never comes on a keyframe (one every 120 pictures). Tracks are the channels in SDP order: video, audio.
+"""
+import socket
+import struct
+import sys
+import threading
+import time
+
+
+def pump(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def moved(report, ms):
+    ntp = struct.unpack_from(">Q", report, 8)[0] + (ms * (1 << 32)) // 1000
+    return report[:8] + struct.pack(">Q", ntp % (1 << 64)) + report[16:]
+
+
+def is_key(rtp):
+    kind = rtp[12] & 31
+    return kind == 5 or (kind == 28 and rtp[13] & 31 == 5)
+
+
+def main():
+    steps = [(("video", "audio").index(t), float(s), int(ms)) for t, s, ms in (a.split(":") for a in sys.argv[3:])]
+    listener = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+    client, _ = listener.accept()
+    server = socket.create_connection(("127.0.0.1", int(sys.argv[2])))
+    threading.Thread(target=pump, args=(client, server), daemon=True).start()
+    stream = server.makefile("rb")
+    last, by, since_key, first = {}, [0, 0], 99, None
+    try:
+        while head := stream.read(1):
+            if head != b"$":  # an answer: its lines, then its body
+                line = head + stream.readline()
+                length = 0
+                while line:
+                    client.sendall(line)
+                    if line.lower().startswith(b"content-length:"):
+                        length = int(line.split(b":")[1])
+                    if line == b"\r\n":
+                        break
+                    line = stream.readline()
+                client.sendall(stream.read(length))
+                continue
+            channel, size = struct.unpack(">BH", stream.read(3))
+            data = stream.read(size)
+            track, report = channel // 2, channel % 2 == 1
+            if report and data[1] == 200:
+                last[track] = data
+                data = moved(data, by[track])
+            client.sendall(b"$" + struct.pack(">BH", channel, len(data)) + data)
+            if report:
+                continue
+            first = first or time.monotonic()
+            if track == 0 and data[1] & 128:  # a picture's last packet
+                since_key = 0 if is_key(data) else since_key + 1
+            for step in [s for s in steps if s[0] == track and track in last]:
+                if time.monotonic() - first < step[1] or (track == 0 and not 2 <= since_key <= 100):
+                    continue
+                steps.remove(step)
+                by[track] += step[2]
+                data = moved(last[track], by[track])
+                client.sendall(b"$" + struct.pack(">BH", channel + 1, len(data)) + data)
+                break
+    except (OSError, struct.error):
+        pass
+
+
+main()

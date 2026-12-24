@@ -2,7 +2,8 @@
  * hls-e2e.sh's player: the CTD Live engine in its open_url mode (what the CTD Relay Feed source uses) against
  * relay_stub.py. Plays URL for SECONDS with "Authorization: Bearer TOKEN", then prints what it got:
  *   video=<frames> audio=<frames> early_max_ms=<how far ahead of its time a picture was handed out, at most>
- *   size=<w>x<h> state=<last engine state> attempts=<open_url calls>
+ *   still_max_ms=<the longest time between two pictures, after the first 30> back=<pictures and sounds whose time went
+ *   back> size=<w>x<h> state=<last engine state> attempts=<open_url calls>
  * Exit 0 when it played (video and audio frames arrived), 1 otherwise.
  *
  * An rtsp:// URL (a Relay rtspReadUrl, supervised-e2e.sh) is checked with rf_rtsp_check as the CTD Relay Feed source
@@ -29,6 +30,8 @@
 
 static const char *url_arg, *token_arg;
 static long video_frames, audio_frames, early_max_ns, width, height, attempts;
+static uint64_t last_picture_ns, last_video_ts, last_audio_ts;
+static long still_max_ns, back;
 static enum ctd_feed_state last_state;
 static int silent_port; /* "wake": a server that never answers */
 static uint64_t second_attempt_ns;
@@ -43,7 +46,14 @@ static uint64_t now_ns(void)
 static bool on_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns)
 {
 	(void)opaque;
-	const int64_t early = (int64_t)timestamp_ns - (int64_t)now_ns();
+	const uint64_t now = now_ns();
+	const int64_t early = (int64_t)timestamp_ns - (int64_t)now;
+	if (video_frames > 30 && (long)(now - last_picture_ns) > still_max_ns)
+		still_max_ns = (long)(now - last_picture_ns);
+	last_picture_ns = now;
+	if (timestamp_ns < last_video_ts)
+		back++;
+	last_video_ts = timestamp_ns;
 	if (early > early_max_ns && video_frames > 30) /* after the start */
 		early_max_ns = early;
 	video_frames++;
@@ -56,7 +66,9 @@ static void on_audio(void *opaque, const float *const planes[2], int frames, uin
 {
 	(void)opaque;
 	(void)planes;
-	(void)timestamp_ns;
+	if (timestamp_ns < last_audio_ts)
+		back++;
+	last_audio_ts = timestamp_ns;
 	audio_frames += frames;
 }
 
@@ -162,7 +174,8 @@ int main(int argc, char **argv)
 	if (wake)
 		printf("woken_ms=%ld ",
 		       second_attempt_ns > woken_ns ? (long)((second_attempt_ns - woken_ns) / 1000000) : -1L);
-	printf("video=%ld audio=%ld early_max_ms=%ld size=%ldx%ld state=%s attempts=%ld\n", video_frames, audio_frames,
-	       early_max_ns / 1000000, width, height, ctd_feed_state_name(last_state), attempts);
+	printf("video=%ld audio=%ld early_max_ms=%ld still_max_ms=%ld back=%ld size=%ldx%ld state=%s attempts=%ld\n",
+	       video_frames, audio_frames, early_max_ns / 1000000, still_max_ns / 1000000, back, width, height,
+	       ctd_feed_state_name(last_state), attempts);
 	return video_frames > 0 && audio_frames > 0 ? 0 : 1;
 }
