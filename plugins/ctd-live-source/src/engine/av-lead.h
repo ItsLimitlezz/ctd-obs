@@ -36,6 +36,9 @@
 #define AV_LEAD_LAG_OVER_NS   100e6 /* the lag covers pictures this much later than the least late */
 #define AV_LEAD_LAG_LONG_NS   1000e6 /* the most when a whole look needed more than AV_LEAD_MAX_NS, */
 #define AV_LEAD_LAG_PICTURES 27 /* and with the lead at most this many pictures: OBS drops all it holds at 30 */
+#define AV_LEAD_LAG_AGAIN_NS  10000000000ull /* up again this soon after a quick way back: the network swings, */
+#define AV_LEAD_LAG_CALM_NS   30000000000ull /* and for this long only a whole look brings it back, */
+#define AV_LEAD_LAG_REAL_NS   50e6 /* when it was at least this much, both ways */
 
 struct av_lead {
 	uint64_t first_ns; /* the first picture on this clock; 0: none yet */
@@ -56,6 +59,8 @@ struct av_lead {
 	double lag_long;  /* and of the last whole one: the most the lag may be, when more than AV_LEAD_MAX_NS */
 	uint64_t lag_look_ns;
 	int lag_seen;
+	uint64_t lag_back_ns; /* the last quick way back */
+	uint64_t lag_calm_ns; /* no quick way back before this */
 	/* the pictures of one look */
 	uint64_t look_ns;
 	int seen, unready;
@@ -235,10 +240,14 @@ static inline double av_lead_lag(struct av_lead *l, uint64_t now, double room_ns
 		need = cap;
 	if (need > l->lag_most)
 		l->lag_most = need;
-	/* a stall is over, or the network is fast again: two groups that need much less will do, no whole look */
+	/* A stall is over, or the network is fast again: two groups that need much less will do, no whole look. Not on a
+	 * network that swings: every way up again costs a few held pictures. */
 	const double two = (l->seconds[0] > l->seconds[1] ? l->seconds[0] : l->seconds[1]) + AV_LEAD_READY_NS - room_ns;
-	if (two + AV_LEAD_LAG_OVER_NS < l->lag_goal) {
-		l->lag_goal = two > 0.0 ? two : 0.0;
+	if (l->lag_goal > 0.0 && two + AV_LEAD_LAG_OVER_NS < l->lag_goal && now >= l->lag_calm_ns) {
+		const double goal = two > 0.0 ? two : 0.0;
+		if (l->lag_goal - goal >= AV_LEAD_LAG_REAL_NS)
+			l->lag_back_ns = now;
+		l->lag_goal = goal;
 		l->lag_long = 0.0;
 		av_lead_lag_look(l, now, l->lag_goal);
 		return l->lag_ns;
@@ -253,6 +262,9 @@ static inline double av_lead_lag(struct av_lead *l, uint64_t now, double room_ns
 	}
 	if (whole || need > l->lag_ns) {
 		l->lag_goal = l->lag_most;
+		if (l->lag_goal - l->lag_ns >= AV_LEAD_LAG_REAL_NS && l->lag_back_ns &&
+		    now - l->lag_back_ns < AV_LEAD_LAG_AGAIN_NS)
+			l->lag_calm_ns = now + AV_LEAD_LAG_CALM_NS;
 		if (l->lag_ns < l->lag_goal)
 			l->lag_ns = l->lag_goal;
 		av_lead_lag_look(l, now, 0.0);

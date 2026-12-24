@@ -100,8 +100,8 @@ static double stall_ms;
 /* From 15 s on every picture comes this much later (a slower network), until until_s; the lag of its own a picture gets,
  * the most, and the most from lag_from_s on */
 static double slower_ms, most_lag_ms, late_lag_ms, until_s = 1e9, lag_from_s;
-/* this much of the time after 15 s, in turns of 2 s */
-static double slower_part = 1.0;
+/* this much of the time after 15 s, in turns of turn_s */
+static double slower_part = 1.0, turn_s = 2.0;
 static int fps = 30;
 static int flushed; /* how often OBS threw away what it held, after from_s */
 #define OBS_HOLDS 30 /* MAX_ASYNC_FRAMES in obs-source.c */
@@ -110,7 +110,7 @@ static bool with_lag = true, together;
 static bool slower(int i)
 {
 	const double s = (double)i / fps - 15.0;
-	return s >= 0.0 && s < until_s - 15.0 && s / 2.0 - (int)(s / 2.0) < slower_part;
+	return s >= 0.0 && s < until_s - 15.0 && s / turn_s - (int)(s / turn_s) < slower_part;
 }
 
 /* Ticks without a new picture in the last minute, for a camera whose clock starts with its first picture (no sound).
@@ -186,9 +186,9 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 	return worst;
 }
 
-/* Pictures that are ready 95 ms early, then a second of them 800 ms late, then a few 50 ms late and early again: the lag
+/* Pictures that are ready early_ms early, then a second of them 800 ms late, then a few 50 ms late and early again: the lag
  * this long after the last late one */
-static double left_after(double seconds)
+static double left_after(double early_ms, double seconds)
 {
 	struct av_lead l;
 	uint64_t now = 1000000 * MS;
@@ -196,7 +196,7 @@ static double left_after(double seconds)
 	av_lead_reset(&l);
 	for (int i = 0; i < 20 * 30 + 38 + (int)(seconds * 30); i++, now += FRAME) {
 		const int k = i - 20 * 30;
-		const double late_ms = k < 0 || k >= 38 ? -95 : k < 30 ? 800 : 50;
+		const double late_ms = k < 0 || k >= 38 ? -early_ms : k < 30 ? 800 : 50;
 		av_lead_picture(&l, now, late_ms * 1e6);
 		lag = av_lead_lag(&l, now, 0.0, false);
 	}
@@ -252,9 +252,11 @@ int main(void)
 	held(3, 240, 120, true, &lead);
 	check(most_lag_ms <= 20, "one slow keyframe doesn't put the others behind the sound", most_lag_ms);
 
-	check(left_after(0) == 300, "a stall of a camera whose pictures come early: they are shown later",
-	      left_after(0));
-	check(left_after(2) == 0, "  and nothing of it is left after 2 s", left_after(2));
+	for (int early = 95; early <= 155; early += 60) {
+		check(left_after(early, 0) == 300,
+		      "a stall of a camera whose pictures come early: they are shown later", left_after(early, 0));
+		check(left_after(early, 2) == 0, "  and nothing of it is left after 2 s", left_after(early, 2));
+	}
 
 	/* a network that stalls for a second, and one that stays slow: over RTMP everything comes later, nothing is lost */
 	to_s = 40;
@@ -298,6 +300,13 @@ int main(void)
 	slower_ms = 600;
 	held(3, 0, 0, true, &lead);
 	check(most_lag_ms <= 300, "slow only now and then: not more than 300 ms", most_lag_ms);
+	/* 2 s slow, 2 s fast: going back in every fast stretch costs a hiccup at every slow one */
+	slower_part = 0.5;
+	turn_s = 4;
+	slower_ms = 300;
+	from_s = 15;
+	n = held(10, 0, 0, true, &lead);
+	check(n <= 45, "a network that swings: a hiccup once or twice, not every time", n);
 	slower_part = 1.0;
 	slower_ms = 60;
 	from_s = 60;
