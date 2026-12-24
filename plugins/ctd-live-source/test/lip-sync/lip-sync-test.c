@@ -94,8 +94,70 @@ static struct result play(double decode_ms, int slow_s, double slow_ms, int stal
 	return r;
 }
 
+/* Ticks without a new picture in the last minute, for a camera whose clock starts with its first picture (no sound).
+ * jitter_ms: each is up to this much later; every key_every-th takes key_ms more. Worst of a few phases. */
+static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, double *lead_ms)
+{
+	int worst = 0;
+	for (int phase = 0; phase < 33; phase++) {
+		struct av_lead lead;
+		uint64_t queue[64];
+		static int64_t ready[4096], stamp[4096];
+		size_t queued = 0;
+		unsigned random = 12345u + (unsigned)phase;
+		const int count = 120 * 30;
+		const int64_t start = 1000000 * MS;
+		int next = 0, none = 0;
+		av_lead_reset(&lead);
+		for (int i = 0; i < count; i++) {
+			random = random * 1103515245u + 12345u;
+			const double extra = (double)(random >> 16 & 1023) / 1023.0 * jitter_ms +
+					     (key_every && i && i % key_every == 0 ? key_ms : 0.0);
+			const int64_t t = start + i * FRAME;
+			int64_t now = t + (int64_t)(extra * (double)MS);
+			if (i && now < ready[i - 1])
+				now = ready[i - 1];
+			if (lead.rate != 0.0)
+				av_lead_step(&lead, (double)FRAME / 1e9);
+			if (with_lead)
+				av_lead_picture(&lead, (uint64_t)now, (double)(now - t) - lead.lead_ns);
+			ready[i] = now;
+			stamp[i] = t + (int64_t)lead.lead_ns;
+		}
+		for (int64_t tick = start + phase * MS; tick < start + (count - 15) * FRAME; tick += FRAME) {
+			while (next < count && ready[next] <= tick && queued < 64)
+				queue[queued++] = (uint64_t)stamp[next++];
+			const size_t due = async_timed_due(at, queue, queued, (uint64_t)tick, FRAME / 2);
+			if (!due && tick > start + (count - 1800) * FRAME)
+				none++;
+			queued -= due;
+			for (size_t k = 0; k < queued; k++)
+				queue[k] = queue[k + due];
+		}
+		if (none > worst)
+			worst = none;
+		*lead_ms = lead.lead_ns / 1e6;
+	}
+	return worst;
+}
+
 int main(void)
 {
+	double lead;
+	int n = held(3, 0, 0, false, &lead);
+	check(n > 20, "(the test sees the fault: no sound, no lead, pictures held)", n);
+	n = held(3, 0, 0, true, &lead);
+	check(n <= 1, "a camera without sound: none held", n);
+	n = held(15, 0, 0, true, &lead);
+	check(n <= 1, "  nor with 15 ms of jitter", n);
+	n = held(3, 60, 90, true, &lead);
+	check(n <= 2, "a keyframe every 2 s that takes 90 ms more: room is made for it", n);
+	check(lead >= 85 && lead <= 140, "  as much as it takes", lead);
+	n = held(3, 240, 90, true, &lead);
+	check(n <= 2, "  also one every 8 s", n);
+	n = held(3, 900, 90, true, &lead);
+	check(lead <= 60, "one slow picture every 30 s adds no delay", lead);
+
 	for (int phase = 1; phase < 33; phase += 7) {
 		const struct result r = play(60, 0, 0, 0, 30, phase * MS);
 		check(r.worst_ms <= 20, "pictures 60 ms behind the sound: shown at their time", r.worst_ms);

@@ -6,12 +6,15 @@
  * shown when it is there. So both tracks are moved later, the lead, until the pictures are ready before their time.
  *
  * In the first seconds of a new clock the lead is set at once (the sound has a short hole); after that it only moves
- * slowly, and the sound is stretched with it. It never moves by itself below what the clock started with.
+ * slowly, and the sound is stretched with it. It never moves by itself below what the clock started with. A camera
+ * without sound gets a lead as well: OBS shows pictures at their times, and one that is ready just then is held or
+ * skipped.
  *
  * Worker thread only. ns; "late" is when a picture was ready, minus its time.
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -22,6 +25,7 @@
 #define AV_LEAD_START_NS      8000000000ull /* a RTSP server's first clock corrections are over by then */
 #define AV_LEAD_START_FRAMES  8
 #define AV_LEAD_LOOK_NS       3000000000ull
+#define AV_LEAD_LOOKS         4 /* a keyframe up to 9 s apart is seen as coming back */
 #define AV_LEAD_UP_NS_PER_S   3e6 /* 0.3 % */
 #define AV_LEAD_DOWN_NS_PER_S 1e6
 #define AV_LEAD_FAR_NS 80e6 /* this much too early: down as fast as up */
@@ -37,12 +41,16 @@ struct av_lead {
 	uint64_t look_ns;
 	int seen, unready;
 	double most;
+	/* the looks before it */
+	int looks, since_unready;
+	double before[AV_LEAD_LOOKS - 1];
 };
 
 /* A new clock */
 static inline void av_lead_reset(struct av_lead *l)
 {
 	memset(l, 0, sizeof(*l));
+	l->since_unready = AV_LEAD_LOOKS;
 }
 
 static inline void av_lead_look(struct av_lead *l, uint64_t now)
@@ -52,6 +60,10 @@ static inline void av_lead_look(struct av_lead *l, uint64_t now)
 	l->most = -1e18;
 	l->frames = 0;
 	l->least = 1e18;
+	l->looks = 0;
+	l->since_unready = AV_LEAD_LOOKS;
+	for (int i = 0; i < AV_LEAD_LOOKS - 1; i++)
+		l->before[i] = -1e18;
 }
 
 /* Every picture. Returns how far to move the clock at once, 0 for not. */
@@ -86,11 +98,23 @@ static inline double av_lead_picture(struct av_lead *l, uint64_t now, double lat
 	if (late_ns > l->most)
 		l->most = late_ns;
 	if (now - l->look_ns >= AV_LEAD_LOOK_NS) {
-		l->rate = l->unready * 10 > l->seen ? AV_LEAD_UP_NS_PER_S
-			  : l->most < -AV_LEAD_MARGIN_NS - AV_LEAD_SPARE_NS && l->lead_ns > 0.0
-				  ? (l->most < -AV_LEAD_MARGIN_NS - AV_LEAD_FAR_NS ? -AV_LEAD_UP_NS_PER_S
-										   : -AV_LEAD_DOWN_NS_PER_S)
-				  : 0.0;
+		/* many, or a few that come back look after look: a slow keyframe every few seconds */
+		const bool often = l->unready * 10 > l->seen || (l->unready && l->since_unready < AV_LEAD_LOOKS);
+		l->since_unready = l->unready ? 1 : l->since_unready + 1;
+		/* room to spare only when the slowest picture of all the last looks says so */
+		double most = l->most;
+		for (int i = AV_LEAD_LOOKS - 2; i >= 0; i--) {
+			if (l->before[i] > most)
+				most = l->before[i];
+			l->before[i] = i ? l->before[i - 1] : l->most;
+		}
+		l->rate = 0.0;
+		if (often)
+			l->rate = AV_LEAD_UP_NS_PER_S;
+		else if (++l->looks >= AV_LEAD_LOOKS && l->lead_ns > 0.0 &&
+			 most < -AV_LEAD_MARGIN_NS - AV_LEAD_SPARE_NS)
+			l->rate = most < -AV_LEAD_MARGIN_NS - AV_LEAD_FAR_NS ? -AV_LEAD_UP_NS_PER_S
+									     : -AV_LEAD_DOWN_NS_PER_S;
 		l->look_ns = now;
 		l->seen = l->unready = 0;
 		l->most = -1e18;

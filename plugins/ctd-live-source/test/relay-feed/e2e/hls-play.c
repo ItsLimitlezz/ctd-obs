@@ -11,7 +11,7 @@
  * does and read over RTSP/TCP, its password in the URL's user info (TOKEN is ignored then).
  *
  * With a fourth argument, "nofill", gaps in the sound aren't filled. holes=<times a sound didn't start where the one
- * before it ended>.
+ * before it ended, within half a second after lip sync moved it; a server correcting its clock forward leaves one too>.
  *
  * With a fourth argument, "wake", the first attempt goes to a server that never answers and asks for a 15 s wait, and
  * ctd_engine_reconnect_now comes in the middle of it (CTD Relay says that the camera started). woken_ms=<how long
@@ -37,6 +37,7 @@ static long video_frames, audio_frames, early_max_ns, width, height, attempts;
 static uint64_t last_picture_ns, last_video_ts, last_audio_ts;
 static long still_max_ns, back, unready, unready_of;
 static uint64_t first_picture_ns, sound_end_ts;
+static uint64_t moved_ns; /* lip sync moved the sound */
 static long holes;
 static enum ctd_feed_state last_state;
 static int silent_port; /* "wake": a server that never answers */
@@ -82,7 +83,7 @@ static void on_audio(void *opaque, const float *const planes[2], int frames, uin
 	if (timestamp_ns < last_audio_ts)
 		back++;
 	last_audio_ts = timestamp_ns;
-	if (sound_end_ts && timestamp_ns > sound_end_ts + 5000000)
+	if (sound_end_ts && timestamp_ns > sound_end_ts + 5000000 && moved_ns && now_ns() - moved_ns < 500000000ull)
 		holes++;
 	sound_end_ts = timestamp_ns + (uint64_t)frames * 1000000000ull / 48000;
 	audio_frames += frames;
@@ -97,6 +98,8 @@ static void on_state(void *opaque, enum ctd_feed_state state)
 static void on_log(void *opaque, enum ctd_log_level level, const char *message)
 {
 	(void)opaque;
+	if (strstr(message, "lip sync:"))
+		moved_ns = now_ns();
 	if (level <= CTD_LOG_INFO)
 		fprintf(stderr, "engine: %s\n", message);
 }

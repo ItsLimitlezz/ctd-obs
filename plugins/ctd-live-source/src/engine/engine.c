@@ -442,7 +442,7 @@ static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int6
 
 /* Lip sync (av-lead.h): when pictures are ready after their time, sound and picture both move later. Returns by how
  * much, for this picture. */
-static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp)
+static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp, bool sound)
 {
 	const uint64_t now = now_ns(e);
 	const double late = (double)((int64_t)now - (int64_t)timestamp) - e->video_delay_ns;
@@ -450,11 +450,13 @@ static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, 
 	if (!jump)
 		return 0;
 	live_clock_move(clock, (double)jump);
-	e->lead_hole_ns += jump;
+	if (sound)
+		e->lead_hole_ns += jump;
 	e->late_video_ns -= (double)jump; /* A3 compares the two */
 	e->late_audio_ns -= (double)jump;
-	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready %.0f ms after the sound; both play %.0f ms later",
-		(late < 0 ? 0 : late) / 1e6, clock->lead.lead_ns / 1e6);
+	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready %.0f ms after %s; %s %.0f ms later",
+		(late < 0 ? 0 : late) / 1e6, sound ? "the sound" : "their time", sound ? "both play" : "they play",
+		clock->lead.lead_ns / 1e6);
 	return jump;
 }
 
@@ -1817,8 +1819,7 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 				measure_picture(e, picture);
 				const int64_t pts_ns = frame_time_ns(frame, packet->dts, stream->time_base);
 				uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
-				if (adec)
-					timestamp += (uint64_t)lead_for_picture(e, &clock, timestamp);
+				timestamp += (uint64_t)lead_for_picture(e, &clock, timestamp, adec != NULL);
 				note_lateness(&e->late_video_ns, &e->late_video_set, now_ns(e), timestamp); /* A3 */
 				read_sei_timecode(e, frame, pts_ns, timestamp);                             /* S4 */
 				check_picture(e, picture, timestamp);                                       /* S16 */
