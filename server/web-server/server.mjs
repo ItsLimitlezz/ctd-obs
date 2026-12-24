@@ -6,6 +6,7 @@
 //                            fpsTarget (the configured rate; fps is what OBS really draws)
 //                            (false: outputs.vertical is "off")}
 //   GET  <base>/…            the page (server/web/), only with a valid identity header in supervised mode
+//                            (index.html is marked then, <html data-by-relay>: it never shows its sign-in form)
 //   GET  <base>/config.json  {supervised, basePath}: the page skips its own sign-in when supervised
 //   WS   <base>/ws           obs-websocket on loopback; in supervised mode this server answers obs-websocket's
 //                            sign-in challenge itself with the password from CTD_OBS_WS_PASSWORD_FILE, so the page
@@ -57,6 +58,10 @@ const SECURITY_HEADERS = {
     "default-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'self'",
   'cache-control': 'no-store',
 };
+
+// index.html under Relay Max: marked, so that it shows no sign-in form while its scripts load, and titled as there
+// (js/core/words.js). html.supervised is the page's own: only once config.json has answered.
+const byRelay = (html) => html.replace('<html lang="en">', '<html lang="en" data-by-relay>').replace('<title>CTD OBS Web</title>', '<title>OBS</title>');
 
 const log = (level, message) => process.stdout.write(`${JSON.stringify({ level, msg: message, at: new Date().toISOString() })}\n`);
 
@@ -620,7 +625,8 @@ export function createWebServer(opts = {}) {
     try {
       const st = await stat(file);
       if (st.isDirectory()) file = join(file, 'index.html');
-      const body = await readFile(file);
+      let body = await readFile(file);
+      if (checkIdentity && file === join(webRoot, 'index.html')) body = byRelay(body.toString('utf8'));
       return send(res, 200, req.method === 'HEAD' ? '' : body, TYPES[extname(file)] || 'application/octet-stream');
     } catch {
       return send(res, 404, 'Not found');

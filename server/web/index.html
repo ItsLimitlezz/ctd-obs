@@ -7,6 +7,8 @@
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#04070c" />
     <title>CTD OBS Web</title>
+    <!-- first: loads the page again when one of its files can't be loaded -->
+    <script src="js/boot.js"></script>
     <!-- every URL is relative, so the page works at / and under /obs/ (supervised mode) -->
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="css/tokens.css" />
@@ -49,6 +51,8 @@
     </div>
 
     <main id="signin" class="signin">
+      <!-- shown instead of the form while the page loads under Relay Max (html[data-by-relay], css/shell.css) -->
+      <p class="opening" role="status">Opening video…</p>
       <form id="signin-form" class="card signin-card">
         <img class="signin-mark" src="assets/ctd-wordmark.svg" alt="" width="84" height="33" />
         <h1 class="display">Sign in to CTD OBS</h1>

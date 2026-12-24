@@ -115,6 +115,18 @@
   border-image: var(--gradient-obs) 1;
   border-image-slice: 1 0 0 0;
 }
+/* Under Relay Max the server marks the page (html[data-by-relay], server/web-server/server.mjs). Until the scripts run
+   and config.json has answered (html.supervised), it only says that it's opening: no password form, no "CTD OBS". */
+.opening {
+  display: none;
+  color: var(--color-text-dim);
+}
+html[data-by-relay]:not(.supervised) .opening {
+  display: block;
+}
+html[data-by-relay]:not(.supervised) :is(.topbar, .signin-card, .foot) {
+  display: none;
+}
 .signin-mark {
   height: 33px;
   width: auto;

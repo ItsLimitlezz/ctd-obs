@@ -224,6 +224,12 @@ server. Every panel needs checks there. Tests never stream to a real audience.
 Under Relay Max (`config.json` → `supervised: true`, served at `/obs/`), CTD OBS Web wears Relay Pro's header,
 menu and look, so `/obs/` and Relay's pages read as one product. Standalone CTD OBS Web (its own port) is unchanged.
 
+- **Opening:** the server marks `index.html` with `<html data-by-relay>`. Until `config.json` has answered, the page
+  only says "Opening video…": no sign-in form and no "CTD OBS". `html.supervised` is set by the page's scripts once
+  `config.json` said so, and `body.signed-in` once OBS is there; Relay's Studio waits for those two, so their meaning
+  stays. Only a 404 on `config.json` means standalone (on a marked page not even that); any other failure is asked
+  again every 2 s. `js/boot.js` loads the page again when one of its scripts or stylesheets can't be loaded, once that
+  file answers again.
 - **Shell:** `js/shell/relay-shell.js` asks `GET /api/pro/shell`, at the origin's root and with Relay's session cookie
   (CTD OBS Web's server never sees it). The contract is Relay-Pro `docs/relay-pro/STUDIO.md` → "One interface".
 - **Header:** with an answer, the page draws Relay's header: brand, the menu (`obs` marked current), the account menu
