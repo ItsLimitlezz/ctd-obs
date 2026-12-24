@@ -92,6 +92,11 @@ jobs:
               libobs-dev
             mediamtx: true
             run: test/relay-feed/e2e/supervised-e2e.sh
+          - name: RTSP clock corrections, end to end
+            packages: >-
+              ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev libswresample-dev
+            mediamtx: true
+            run: test/relay-feed/e2e/clock-steps-e2e.sh
           - name: Nextcloud uploads, end to end
             packages: libcurl4-openssl-dev
             run: test/nextcloud/e2e/nc-e2e.sh

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# An RTSP server that corrects the tracks' clocks while a camera plays (src/engine/clock-steps.h), on Linux, without OBS:
+#   ffmpeg → MediaMTX → report_steps.py (moves the sender reports, as MediaMTX's do when a phone's network gets
+#   better) → the engine over RTSP/TCP (hls-play).
+# The picture must go on: not stand still until the next keyframe, 4 s apart here.
+# Needs what supervised-e2e.sh needs (no libobs, no libcurl).
+#   test/relay-feed/e2e/clock-steps-e2e.sh
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+WORK="$(mktemp -d)"
+RTSP_PORT="${RTSP_PORT:-18992}"
+STEPS_PORT="${STEPS_PORT:-18993}"
+MEDIAMTX="${MEDIAMTX:-$(command -v mediamtx || true)}"
+[ -x "$MEDIAMTX" ] || { echo "FAIL MediaMTX not found: set MEDIAMTX or put mediamtx on the PATH"; exit 1; }
+trap 'kill ${FF:-} ${MTX:-} ${STEPS:-} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
+
+E="$ROOT/src/engine"
+gcc -std=gnu11 -O1 -Wall -Wextra -I"$E" -I"$ROOT/src/obs" -o "$WORK/hls-play" "$HERE/hls-play.c" "$E/engine.c" \
+	"$E/audio-norm.c" "$E/hw-decode.c" "$E/delay-queue.c" "$E/ltc.c" "$E/sync-group.c" "$E/tc-text.c" \
+	"$ROOT/src/obs/relay-feed-core.c" $(pkg-config --cflags --libs libavformat libavcodec libavutil libswresample) \
+	-lpthread -lm
+
+cat >"$WORK/mediamtx.yml" <<YML
+logLevel: warn
+logDestinations: [stdout]
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+rtsp: true
+rtspAddress: 127.0.0.1:$RTSP_PORT
+protocols: [tcp]
+paths:
+  all_others:
+YML
+"$MEDIAMTX" "$WORK/mediamtx.yml" >"$WORK/mediamtx.log" 2>&1 &
+MTX=$!
+sleep 1
+ffmpeg -loglevel error -re -f lavfi -i "testsrc2=size=1280x720:rate=30" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+	-c:v libx264 -preset veryfast -tune zerolatency -g 120 -pix_fmt yuv420p -c:a aac -b:a 128k -t 60 -f rtsp \
+	-rtsp_transport tcp "rtsp://127.0.0.1:$RTSP_PORT/cam" 2>"$WORK/ffmpeg.log" &
+FF=$!
+sleep 2
+# the steps of a phone on an improving network, then the network gets worse again; a picture's step under one frame
+# (-21) is no step back
+python3 -I "$HERE/report_steps.py" "$STEPS_PORT" "$RTSP_PORT" \
+	audio:3:-363 video:5:-375 audio:8:-111 video:9:-21 audio:10:300 video:11:300 &
+STEPS=$!
+sleep 0.5
+play="$("$WORK/hls-play" "rtsp://127.0.0.1:$STEPS_PORT/cam" unused 14 2>"$WORK/play.log")" || true
+echo "     player: $play"
+grep -e corrected -e discontinuity -e drift "$WORK/play.log" | sed 's/^/     /' || true
+
+fail=0
+taken="$(grep -c "the server corrected" "$WORK/play.log" || true)"
+# MediaMTX may make one of its own as well, right after the connection
+[ "$taken" -ge 5 ] && echo "ok   $taken corrections seen, 5 of them ours" || { echo "FAIL only $taken of our 5 corrections seen"; fail=1; }
+grep -q discontinuity "$WORK/play.log" && { echo "FAIL the decoders were flushed"; fail=1; } || echo "ok   no decoder flushed"
+still=$(sed -n 's/.*still_max_ms=\([0-9]*\).*/\1/p' <<<"$play")
+[ "${still:-9999}" -le 700 ] && echo "ok   the picture never stood still for more than $still ms" || { echo "FAIL the picture stood still for ${still:-?} ms"; fail=1; }
+[[ "$play" == *" back=0 "* ]] && echo "ok   no picture or sound went back in time" || { echo "FAIL a picture or sound went back in time"; fail=1; }
+exit $fail
