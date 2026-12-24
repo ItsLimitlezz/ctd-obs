@@ -7,7 +7,11 @@ Passes one RTSP/TCP connection on to the server on UPSTREAM_PORT (127.0.0.1). SE
 sends TRACK's (audio or video) last RTCP sender report again, its wall clock time moved by MS more; that track's later
 reports are moved too. FFmpeg moves the track's timestamps with it, as with a phone whose network got better. A
 picture's step never comes on a keyframe (one every 120 pictures). Tracks are the channels in SDP order: video, audio.
+
+slow:SECONDS:MS instead makes the network slower from then on: everything comes MS later, and up to 20 ms unevenly.
 """
+import queue
+import random
 import socket
 import struct
 import sys
@@ -28,6 +32,16 @@ def pump(a, b):
             pass
 
 
+def send_later(out, waiting):
+    try:
+        while True:
+            due, data = waiting.get()
+            time.sleep(max(0.0, due - time.monotonic()))
+            out.sendall(data)
+    except OSError:
+        pass
+
+
 def moved(report, ms):
     ntp = struct.unpack_from(">Q", report, 8)[0] + (ms * (1 << 32)) // 1000
     return report[:8] + struct.pack(">Q", ntp % (1 << 64)) + report[16:]
@@ -39,12 +53,17 @@ def is_key(rtp):
 
 
 def main():
-    steps = [(("video", "audio").index(t), float(s), int(ms)) for t, s, ms in (a.split(":") for a in sys.argv[3:])]
+    args = [a for a in sys.argv[3:] if not a.startswith("slow:")]
+    slow = [a.split(":")[1:] for a in sys.argv[3:] if a.startswith("slow:")]
+    slow_from, slow_s = (float(slow[0][0]), int(slow[0][1]) / 1000) if slow else (1e9, 0.0)
+    steps = [(("video", "audio").index(t), float(s), int(ms)) for t, s, ms in (a.split(":") for a in args)]
     listener = socket.create_server(("127.0.0.1", int(sys.argv[1])))
     client, _ = listener.accept()
     server = socket.create_connection(("127.0.0.1", int(sys.argv[2])))
     threading.Thread(target=pump, args=(client, server), daemon=True).start()
     stream = server.makefile("rb")
+    waiting = queue.Queue()
+    threading.Thread(target=send_later, args=(client, waiting), daemon=True).start()
     last, by, since_key, first = {}, [0, 0], 99, None
     try:
         while head := stream.read(1):
@@ -66,7 +85,9 @@ def main():
             if report and data[1] == 200:
                 last[track] = data
                 data = moved(data, by[track])
-            client.sendall(b"$" + struct.pack(">BH", channel, len(data)) + data)
+            now = time.monotonic()
+            late = slow_s + random.random() * 0.02 if first and now - first >= slow_from else 0.0
+            waiting.put((now + late, b"$" + struct.pack(">BH", channel, len(data)) + data))
             if report:
                 continue
             first = first or time.monotonic()
@@ -78,7 +99,7 @@ def main():
                 steps.remove(step)
                 by[track] += step[2]
                 data = moved(last[track], by[track])
-                client.sendall(b"$" + struct.pack(">BH", channel + 1, len(data)) + data)
+                waiting.put((now + late, b"$" + struct.pack(">BH", channel + 1, len(data)) + data))
                 break
     except (OSError, struct.error):
         pass

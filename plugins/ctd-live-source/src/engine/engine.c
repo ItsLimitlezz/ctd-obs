@@ -20,6 +20,7 @@
 #include "engine.h"
 #include "eng-atomic.h"
 #include "audio-norm.h"
+#include "av-lead.h"
 #include "clock-steps.h"
 #include "delay-queue.h"
 #include "hw-decode.h"
@@ -144,7 +145,8 @@ struct ctd_engine {
 	float hold[2][240];
 	int hold_count;
 	uint64_t hold_ts;
-	float *work[2]; /* the chunk after the channel mode */
+	int64_t lead_hole_ns; /* lip sync moved the sound later by this much: silence goes there */
+	float *work[2];       /* the chunk after the channel mode */
 	int work_capacity;
 	long seen_resyncs; /* a snap starts a new audio timeline: nothing to fill across it */
 	volatile long gaps_filled;
@@ -166,6 +168,7 @@ struct ctd_engine {
 	volatile long group_delay_ms;   /* S9 to S14: the sync group's delay, on top of both */
 	volatile long group_jump_video; /* the first lock: apply it at once */
 	volatile long group_jump_audio;
+	volatile long grouped; /* in a sync group */
 	/* owned by the worker */
 	struct delay_queue delay;
 	double video_delay_ns;         /* applied: moves toward the setting a frame at a time */
@@ -333,7 +336,16 @@ struct live_clock {
 	bool target_set;
 	double target_ns;
 	double correction_ns_per_s; /* the offset's current rate of change; positive slows playback down */
+	struct av_lead lead;        /* later by as long as the pictures take (av-lead.h) */
 };
+
+/* Everything later by ns: the lateness it measures, and the target, move with it */
+static void live_clock_move(struct live_clock *clock, double ns)
+{
+	clock->offset_ns += (int64_t)ns;
+	clock->average_ns -= ns;
+	clock->target_ns -= ns;
+}
 
 /* Maps pts onto the clock. *lateness is how late the frame was before any snap; *resynced says it snapped. */
 static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t pts_ns, int64_t drift_cap_ns,
@@ -350,13 +362,17 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->average_set = false;
 		clock->target_set = false;
 		clock->correction_ns_per_s = 0.0;
+		av_lead_reset(&clock->lead);
 		return now;
 	}
 
 	int64_t mapped = pts_ns + clock->offset_ns;
 	*lateness = (int64_t)now - mapped;
 
-	if (*lateness > drift_cap_ns || *lateness < -drift_cap_ns) {
+	/* the lead is no drift: everything runs early by it, on purpose */
+	const int64_t drift = *lateness + (int64_t)clock->lead.lead_ns;
+	if (drift > drift_cap_ns || drift < -drift_cap_ns) {
+		*lateness = drift; /* what the log says */
 		/* Fell behind (or the stream clock jumped): snap to live. The target stays; the average starts again. */
 		clock->offset_ns = (int64_t)now - pts_ns;
 		mapped = (int64_t)now;
@@ -364,6 +380,7 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->average_set = false;
 		clock->correction_ns_per_s = 0.0;
 		clock->last_ns = now;
+		av_lead_reset(&clock->lead);
 		return (uint64_t)mapped;
 	}
 
@@ -398,6 +415,11 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 			clock->average_ns -= step; /* the offset moved: so did the lateness it measures */
 		}
 	}
+	if (clock->soft && clock->lead.rate != 0.0) {
+		const double rate = clock->lead.rate;
+		live_clock_move(clock, av_lead_step(&clock->lead, dt));
+		clock->correction_ns_per_s += rate;
+	}
 	return (uint64_t)mapped;
 }
 
@@ -418,6 +440,40 @@ static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int6
 	eng_store_long(&e->target_ms, clock->target_set ? (long)(clock->target_ns / 1e6) : LONG_MIN);
 	eng_store_long(&e->correction_ppm, (long)(clock->correction_ns_per_s / 1e3)); /* ns/s → parts per million */
 	return timestamp;
+}
+
+/* Lip sync (av-lead.h): when pictures are ready after their time, sound and picture both move later. Returns by how
+ * much, for this picture. */
+static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp, bool sound)
+{
+	const uint64_t now = now_ns(e);
+	/* without the video delay: a sync group moves that one by the times it sees here, which must not move with it */
+	const double late = (double)((int64_t)now - (int64_t)timestamp);
+	const int64_t jump = (int64_t)av_lead_picture(&clock->lead, now, late);
+	if (eng_load_bool(&e->grouped))
+		clock->lead.rate = 0.0; /* the group's cameras would drift apart */
+	if (!jump)
+		return 0;
+	live_clock_move(clock, (double)jump);
+	if (sound)
+		e->lead_hole_ns += jump;
+	e->late_video_ns -= (double)jump; /* A3 compares the two */
+	e->late_audio_ns -= (double)jump;
+	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready too late; %s %.0f ms later (%.0f ms more than before)",
+		sound ? "sound and picture play" : "they play", clock->lead.lead_ns / 1e6, (double)jump / 1e6);
+	return jump;
+}
+
+/* How much later than its time this picture is shown, after lead_for_picture: pictures that come too late are shown
+ * evenly until the sound has followed. */
+static uint64_t lag_for_picture(struct ctd_engine *e, struct live_clock *clock)
+{
+	const double before = clock->lead.lag_ns;
+	const double lag = av_lead_lag(&clock->lead, now_ns(e), e->video_delay_ns, eng_load_bool(&e->grouped));
+	if (lag >= 40e6 && before < 40e6)
+		eng_log(e, CTD_LOG_INFO, "lip sync: pictures come later now; they are shown %.0f ms after their time%s",
+			lag / 1e6, e->no_audio || e->no_audio_track ? "" : " until the sound has followed");
+	return (uint64_t)lag;
 }
 
 /* ------------------------------------------------------------ signal loss -- */
@@ -1064,10 +1120,19 @@ static void emit_audio(struct ctd_engine *e, const float *const in[2], int frame
 	if (!apply_channels(e, in, frames))
 		return;
 	float *left = e->work[0], *right = e->work[1];
+	const int64_t lead_hole = new_timeline ? 0 : e->lead_hole_ns;
+	e->lead_hole_ns = 0;
 	if (!eng_load_bool(&e->fill_gaps)) {
 		if (e->hold_count)
 			output_audio(e, e->hold[0], e->hold[1], e->hold_count, e->hold_ts);
 		e->hold_count = 0;
+		/* lip sync's hole is filled in any case: OBS closes one under 70 ms, and only the picture would be later */
+		static const float quiet[4800] = {0};
+		for (int64_t missing = (int64_t)((double)lead_hole / ns_per_sample + 0.5); missing > 0;) {
+			const int n = missing < 4800 ? (int)missing : 4800;
+			output_audio(e, quiet, quiet, n, ts - (uint64_t)((double)missing * ns_per_sample));
+			missing -= n;
+		}
 		output_audio(e, left, right, frames, ts);
 		return;
 	}
@@ -1769,11 +1834,13 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 				decode_ns += now_ns(e) - t;
 				measure_picture(e, picture);
 				const int64_t pts_ns = frame_time_ns(frame, packet->dts, stream->time_base);
-				const uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
+				uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
+				timestamp += (uint64_t)lead_for_picture(e, &clock, timestamp, adec != NULL);
 				note_lateness(&e->late_video_ns, &e->late_video_set, now_ns(e), timestamp); /* A3 */
 				read_sei_timecode(e, frame, pts_ns, timestamp);                             /* S4 */
 				check_picture(e, picture, timestamp);                                       /* S16 */
-				put_picture(e, picture, timestamp, mapped); /* now, or after the delay (S1) */
+				/* now, or after the delay (S1); only OBS sees the lag */
+				put_picture(e, picture, timestamp + lag_for_picture(e, &clock), mapped);
 				av_frame_unref(frame);
 				av_frame_unref(gpu_copy);
 			}
@@ -2083,6 +2150,11 @@ void ctd_engine_set_group_delay(struct ctd_engine *e, int ms, bool jump)
 		eng_store_bool(&e->group_jump_video, true);
 		eng_store_bool(&e->group_jump_audio, true);
 	}
+}
+
+void ctd_engine_set_grouped(struct ctd_engine *e, bool grouped)
+{
+	eng_store_bool(&e->grouped, grouped);
 }
 
 void ctd_engine_start_sync_check(struct ctd_engine *e)

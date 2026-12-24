@@ -57,6 +57,26 @@ it belongs with the sound, by a tenth of a frame per frame. The log says "the se
 `test/clock-steps` (the rule) and `test/relay-feed/e2e/clock-steps-e2e.sh` (the engine against MediaMTX, with moved
 sender reports).
 
+## Lip sync
+
+OBS places sound exactly at its timestamps. Pictures it shows at theirs only for sources that ask for it
+(`obs_source_set_async_timed`, a CTD addition to libobs, used by both camera sources); any other source keeps the delay
+its first picture had, and grows it with every gap. A picture is ready later than its sound (frame threads, decoding), so
+the engine moves both tracks later until the pictures are ready 25 ms before their time (`src/engine/av-lead.h`): at once
+in the first 8 s, with a short hole in the sound; after that by at most 3 ms a second, the sound stretched with it; at
+most 300 ms. The log says "lip sync: pictures were ready too late; sound and picture play 85 ms later (85 ms more than
+before)". A camera without sound gets the same reserve, so no picture misses its time. Pictures that arrive unevenly get
+enough room for the late ones within the first second or two, mostly with a second, smaller hole in the sound; one stall
+of the network just after the start adds nothing. In a timecode sync group the delay only moves in the first 8 s, so the
+group's cameras stay together.
+
+When a phone's network gets slower during a show, the sound needs up to half a minute to follow. Until then all pictures
+are shown later by the same amount (the lag), so they move evenly instead of stuttering; the lag shrinks as the sound
+catches up. It takes three groups of 8 pictures in a row that came late, so a slow keyframe or a single stall doesn't
+start it, and it is at most 300 ms. In a sync group it only starts when every picture comes too late: that camera is then
+behind the others by as much. The log says "lip sync: pictures come later now; they are shown 110 ms after their time
+until the sound has followed". Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
+
 ## 10-bit and HDR cameras
 
 A phone with HDR on sends 10-bit H.265 (HLG, or PQ). `src/obs/picture-format.c` tells OBS the pixel format (P010 from a

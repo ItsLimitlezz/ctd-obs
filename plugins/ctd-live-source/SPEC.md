@@ -93,6 +93,8 @@ the earlier v2 spec so existing notes stay valid.
   just after (re)connect is the **target**. While the average stays within ±(drift cap / 2) of the target, steer back:
   audio with `swr_set_compensation` up to ±0.5% (inaudible); video by re-basing the offset in steps of at most 2 ms
   per second. A hard snap should then only happen after a real network event.
+  Pictures are ready later than their sound, by the decoder's delay: both tracks are moved later by that much, once in
+  a clock's first seconds, then at most 3 ms per second (`src/engine/av-lead.h`), so N4 holds.
 - **R6.** Current lateness, target and compensation ratio appear in the stats.
 
 ### 4.4 Audio normalization (always on)
