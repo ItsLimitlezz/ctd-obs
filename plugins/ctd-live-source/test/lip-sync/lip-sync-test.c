@@ -94,18 +94,24 @@ static struct result play(double decode_ms, int slow_s, double slow_ms, int stal
 	return r;
 }
 
+/* The seconds held() counts, and a stall after 3 s: nothing for this long, then all of it at once */
+static int from_s = 60, to_s = 120;
+static double stall_ms;
+
 /* Ticks without a new picture in the last minute, for a camera whose clock starts with its first picture (no sound).
- * jitter_ms: each is up to this much later; every key_every-th takes key_ms more. Worst of a few phases. */
+ * jitter_ms: each is up to this much later; every key_every-th takes key_ms more. Worst of a few phases.
+ * lead_ms: the most lead there was at to_s. */
 static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, double *lead_ms)
 {
 	int worst = 0;
+	*lead_ms = 0.0;
 	for (int phase = 0; phase < 33; phase++) {
 		struct av_lead lead;
 		uint64_t queue[64];
 		static int64_t ready[4096], stamp[4096];
 		size_t queued = 0;
 		unsigned random = 12345u + (unsigned)phase;
-		const int count = 120 * 30;
+		const int count = to_s * 30;
 		const int64_t start = 1000000 * MS;
 		int next = 0, none = 0;
 		av_lead_reset(&lead);
@@ -115,6 +121,9 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 					     (key_every && i && i % key_every == 0 ? key_ms : 0.0);
 			const int64_t t = start + i * FRAME;
 			int64_t now = t + (int64_t)(extra * (double)MS);
+			const int64_t stall = start + 3000 * MS, over = stall + (int64_t)(stall_ms * (double)MS);
+			if (now > stall && now < over)
+				now = over;
 			if (i && now < ready[i - 1])
 				now = ready[i - 1];
 			if (lead.rate != 0.0)
@@ -128,7 +137,7 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 			while (next < count && ready[next] <= tick && queued < 64)
 				queue[queued++] = (uint64_t)stamp[next++];
 			const size_t due = async_timed_due(at, queue, queued, (uint64_t)tick, FRAME / 2);
-			if (!due && tick > start + (count - 1800) * FRAME)
+			if (!due && tick > start + from_s * 1000 * MS)
 				none++;
 			queued -= due;
 			for (size_t k = 0; k < queued; k++)
@@ -136,7 +145,8 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 		}
 		if (none > worst)
 			worst = none;
-		*lead_ms = lead.lead_ns / 1e6;
+		if (lead.lead_ns / 1e6 > *lead_ms)
+			*lead_ms = lead.lead_ns / 1e6;
 	}
 	return worst;
 }
@@ -157,6 +167,16 @@ int main(void)
 	check(n <= 2, "  also one every 8 s", n);
 	n = held(3, 900, 90, true, &lead);
 	check(lead <= 60, "one slow picture every 30 s adds no delay", lead);
+
+	from_s = 2;
+	to_s = 10;
+	n = held(33, 0, 0, true, &lead);
+	check(n <= 3, "pictures up to 33 ms uneven: smooth from 2 s after the start", n);
+	for (stall_ms = 150; stall_ms <= 750; stall_ms += 100) {
+		held(3, 0, 0, true, &lead);
+		check(lead <= 60, "a stall just after the start adds no delay", lead);
+	}
+	stall_ms = 0;
 
 	for (int phase = 1; phase < 33; phase += 7) {
 		const struct result r = play(60, 0, 0, 0, 30, phase * MS);

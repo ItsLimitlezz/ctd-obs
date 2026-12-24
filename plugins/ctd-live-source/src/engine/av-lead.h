@@ -23,7 +23,9 @@
 #define AV_LEAD_SPARE_NS      20e6         /* more than this too early for a whole look: less lead */
 #define AV_LEAD_MAX_NS        300e6
 #define AV_LEAD_START_NS      8000000000ull /* a RTSP server's first clock corrections are over by then */
-#define AV_LEAD_START_FRAMES  8
+#define AV_LEAD_START_FRAMES  8            /* a group: this many pictures, */
+#define AV_LEAD_START_SPAN_NS 200000000ull /* and at least this long */
+#define AV_LEAD_START_GROUPS  3
 #define AV_LEAD_LOOK_NS       3000000000ull
 #define AV_LEAD_LOOKS         4 /* a keyframe up to 9 s apart is seen as coming back */
 #define AV_LEAD_UP_NS_PER_S   3e6 /* 0.3 % */
@@ -34,9 +36,13 @@ struct av_lead {
 	uint64_t first_ns; /* the first picture on this clock; 0: none yet */
 	double lead_ns;
 	double rate; /* ns a second, from the last look */
-	/* the pictures of one jump decision */
+	/* the group of pictures of one jump decision */
 	int frames;
-	double least;
+	uint64_t group_ns;
+	double least, latest, second; /* second: the second latest */
+	/* the second latest of the groups before it */
+	int groups;
+	double seconds[AV_LEAD_START_GROUPS - 1];
 	/* the pictures of one look */
 	uint64_t look_ns;
 	int seen, unready;
@@ -59,11 +65,53 @@ static inline void av_lead_look(struct av_lead *l, uint64_t now)
 	l->seen = l->unready = 0;
 	l->most = -1e18;
 	l->frames = 0;
-	l->least = 1e18;
 	l->looks = 0;
 	l->since_unready = AV_LEAD_LOOKS;
 	for (int i = 0; i < AV_LEAD_LOOKS - 1; i++)
 		l->before[i] = -1e18;
+}
+
+/* The first seconds, every picture: how far to move the clock at once, 0 for not.
+ * All pictures of a group late: that is what the camera takes. Pictures that come unevenly need more, room for the late
+ * ones: as much as the second latest of three groups in a row. One slow keyframe is a group's latest only, and a stall
+ * of the network, with everything it held back coming at once, is in two groups at most. */
+static inline double av_lead_start(struct av_lead *l, uint64_t now, double late_ns)
+{
+	if (!l->frames++) {
+		l->group_ns = now;
+		l->least = 1e18;
+		l->latest = l->second = -1e18;
+	}
+	if (late_ns < l->least)
+		l->least = late_ns;
+	if (late_ns > l->latest) {
+		l->second = l->latest;
+		l->latest = late_ns;
+	} else if (late_ns > l->second) {
+		l->second = late_ns;
+	}
+	if (l->frames < AV_LEAD_START_FRAMES || now - l->group_ns < AV_LEAD_START_SPAN_NS)
+		return 0.0;
+	l->frames = 0;
+	double uneven = l->second;
+	for (int i = AV_LEAD_START_GROUPS - 2; i >= 0; i--) {
+		if (l->seconds[i] < uneven)
+			uneven = l->seconds[i];
+		l->seconds[i] = i ? l->seconds[i - 1] : l->second;
+	}
+	const double take = ++l->groups >= AV_LEAD_START_GROUPS && uneven > l->least ? uneven : l->least;
+	double jump = take > AV_LEAD_SLACK_NS - AV_LEAD_MARGIN_NS ? take + AV_LEAD_MARGIN_NS : 0.0;
+	if (jump > AV_LEAD_MAX_NS - l->lead_ns)
+		jump = AV_LEAD_MAX_NS - l->lead_ns;
+	if (jump <= 0.0)
+		return 0.0;
+	/* what was measured before moves with the clock */
+	for (int i = 0; i < AV_LEAD_START_GROUPS - 1; i++)
+		l->seconds[i] -= jump;
+	l->lead_ns += jump;
+	l->rate = 0.0;
+	av_lead_look(l, now);
+	return jump;
 }
 
 /* Every picture. Returns how far to move the clock at once, 0 for not. */
@@ -74,23 +122,9 @@ static inline double av_lead_picture(struct av_lead *l, uint64_t now, double lat
 		av_lead_look(l, now);
 	}
 	if (now - l->first_ns < AV_LEAD_START_NS) {
-		if (late_ns < l->least)
-			l->least = late_ns;
-		if (++l->frames == AV_LEAD_START_FRAMES) {
-			/* the least late of them: one slow keyframe is not what the camera takes */
-			double jump = l->least > AV_LEAD_SLACK_NS - AV_LEAD_MARGIN_NS ? l->least + AV_LEAD_MARGIN_NS
-										      : 0.0;
-			l->frames = 0;
-			l->least = 1e18;
-			if (jump > AV_LEAD_MAX_NS - l->lead_ns)
-				jump = AV_LEAD_MAX_NS - l->lead_ns;
-			if (jump > 0.0) {
-				l->lead_ns += jump;
-				l->rate = 0.0;
-				av_lead_look(l, now);
-				return jump;
-			}
-		}
+		const double jump = av_lead_start(l, now, late_ns);
+		if (jump > 0.0)
+			return jump;
 	}
 	l->seen++;
 	if (late_ns > -AV_LEAD_MARGIN_NS)

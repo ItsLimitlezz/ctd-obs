@@ -459,9 +459,8 @@ static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, 
 		e->lead_hole_ns += jump;
 	e->late_video_ns -= (double)jump; /* A3 compares the two */
 	e->late_audio_ns -= (double)jump;
-	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready %.0f ms after %s; %s %.0f ms later",
-		(late < 0 ? 0 : late) / 1e6, sound ? "the sound" : "their time", sound ? "both play" : "they play",
-		clock->lead.lead_ns / 1e6);
+	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready too late; %s %.0f ms later (%.0f ms more than before)",
+		sound ? "sound and picture play" : "they play", clock->lead.lead_ns / 1e6, (double)jump / 1e6);
 	return jump;
 }
 
