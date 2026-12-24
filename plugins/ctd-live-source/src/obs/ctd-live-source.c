@@ -1819,7 +1819,8 @@ static void *create_source(obs_data_t *settings, obs_source_t *source, bool audi
 	struct ctd_source *ctx = bzalloc(sizeof(*ctx));
 	ctx->source = source;
 	ctx->audio_only = audio_only;
-	ctx->sync_state = -1; /* in no group */
+	obs_source_set_async_timed(source, true); /* lip sync: pictures at their time, like the sound */
+	ctx->sync_state = -1;                     /* in no group */
 	pthread_mutex_init(&ctx->name_mutex, NULL);
 	pthread_mutex_init(&ctx->input_mutex, NULL);
 	pthread_mutex_init(&ctx->engine_mutex, NULL);

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 build="${1:-build-tests}"
 [ $# -gt 0 ] && shift
 tests=("$@")
-[ ${#tests[@]} -gt 0 ] || tests=(clock-steps discovery failover keep-live nextcloud overlay-scenes overlay-source overlays-dock producer
+[ ${#tests[@]} -gt 0 ] || tests=(clock-steps discovery failover keep-live lip-sync nextcloud overlay-scenes overlay-source overlays-dock producer
   props-schema relay-encoder relay-feed show supervised sync uplink)
 failed=()
 for name in "${tests[@]}"; do

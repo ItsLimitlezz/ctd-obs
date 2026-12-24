@@ -57,6 +57,16 @@ it belongs with the sound, by a tenth of a frame per frame. The log says "the se
 `test/clock-steps` (the rule) and `test/relay-feed/e2e/clock-steps-e2e.sh` (the engine against MediaMTX, with moved
 sender reports).
 
+## Lip sync
+
+OBS places sound exactly at its timestamps. Pictures it shows at theirs only for sources that ask for it
+(`obs_source_set_async_timed`, a CTD addition to libobs, used by both camera sources); any other source keeps the delay
+its first picture had, and grows it with every gap. A picture is ready later than its sound (frame threads, decoding), so
+the engine moves both tracks later until the pictures are ready 25 ms before their time (`src/engine/av-lead.h`): at once
+in the first 8 s, with a short hole in the sound; after that by at most 3 ms a second, the sound stretched with it; at
+most 300 ms. The log says "lip sync: pictures were ready 60 ms after the sound; both play 85 ms later". A source without
+sound isn't delayed. Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
+
 ## 10-bit and HDR cameras
 
 A phone with HDR on sends 10-bit H.265 (HLG, or PQ). `src/obs/picture-format.c` tells OBS the pixel format (P010 from a

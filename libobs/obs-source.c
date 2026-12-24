@@ -30,6 +30,7 @@
 
 #include "obs.h"
 #include "obs-internal.h"
+#include "obs-async-timed.h"
 
 #define get_weak(source) ((obs_weak_source_t *)source->context.control)
 
@@ -4209,10 +4210,37 @@ static bool ready_async_frame(obs_source_t *source, uint64_t sys_time)
 	return frame != NULL;
 }
 
+static uint64_t async_frame_timestamp(const void *frames, size_t i)
+{
+	return ((struct obs_source_frame *const *)frames)[i]->timestamp;
+}
+
+/* CTD: obs_source_set_async_timed */
+static struct obs_source_frame *get_timed_frame(obs_source_t *source, uint64_t sys_time)
+{
+	size_t due = async_timed_due(async_frame_timestamp, source->async_frames.array, source->async_frames.num,
+				     sys_time, obs->video.video_half_frame_interval_ns);
+	if (!due)
+		return NULL;
+	for (; due > 1; due--) {
+		struct obs_source_frame *skipped = source->async_frames.array[0];
+		da_erase(source->async_frames, 0);
+		remove_async_frame(source, skipped);
+	}
+
+	struct obs_source_frame *frame = source->async_frames.array[0];
+	da_erase(source->async_frames, 0);
+	source->last_frame_ts = frame->timestamp;
+	return frame;
+}
+
 static inline struct obs_source_frame *get_closest_frame(obs_source_t *source, uint64_t sys_time)
 {
 	if (!source->async_frames.num)
 		return NULL;
+
+	if (source->async_timed && !source->async_unbuffered)
+		return get_timed_frame(source, sys_time);
 
 	if (!source->last_frame_ts || ready_async_frame(source, sys_time)) {
 		struct obs_source_frame *frame = source->async_frames.array[0];
@@ -5699,6 +5727,19 @@ void obs_source_set_async_decoupled(obs_source_t *source, bool decouple)
 bool obs_source_async_decoupled(const obs_source_t *source)
 {
 	return obs_source_valid(source, "obs_source_async_decoupled") ? source->async_decoupled : false;
+}
+
+void obs_source_set_async_timed(obs_source_t *source, bool timed)
+{
+	if (!obs_source_valid(source, "obs_source_set_async_timed"))
+		return;
+
+	source->async_timed = timed;
+}
+
+bool obs_source_async_timed(const obs_source_t *source)
+{
+	return obs_source_valid(source, "obs_source_async_timed") ? source->async_timed : false;
 }
 
 /* hidden/undocumented export to allow source type redefinition for scripts */

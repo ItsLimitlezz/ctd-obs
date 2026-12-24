@@ -1,0 +1,134 @@
+/*
+ * Lip sync on a virtual clock: a 30 fps camera whose pictures are ready some time after their sound, shown by a 30 fps
+ * OBS. The sound plays exactly at its timestamps, so a picture shown after its own is late by that much.
+ *   test/run-unit-tests.sh build-tests lip-sync
+ */
+#include "av-lead.h"
+#include "obs-async-timed.h"
+
+#include <stdbool.h>
+#include <stdio.h>
+
+#define MS    1000000ll
+#define FRAME 33333333ll
+
+static int failures;
+
+static void check(bool ok, const char *what, double got)
+{
+	printf("%s %s (%.1f)\n", ok ? "ok  " : "FAIL", what, got);
+	if (!ok)
+		failures++;
+}
+
+static uint64_t at(const void *queue, size_t i)
+{
+	return ((const uint64_t *)queue)[i];
+}
+
+struct result {
+	double lead_ms;     /* at the end */
+	int jumps;          /* holes in the sound */
+	int late_jumps;     /* of those, after the first 8 s */
+	double worst_ms;    /* the furthest a picture was shown from its time, in the last 10 s */
+	double change_ms;   /* the most the lead moved in one picture after the first 8 s */
+	int shown, skipped; /* in the last 10 s */
+};
+
+/* decode_ms: how long after its sound a picture is ready; from slow_s on it is slow_ms. A stall: nothing for 700 ms. */
+static struct result play(double decode_ms, int slow_s, double slow_ms, int stall_s, int seconds, int64_t phase)
+{
+	struct result r = {0};
+	struct av_lead lead;
+	uint64_t queue[64];
+	size_t queued = 0;
+	int64_t ready[4096], stamp[4096];
+	const int count = seconds * 30;
+	av_lead_reset(&lead);
+	const int64_t start = 1000000 * MS;
+	double before = 0.0;
+	for (int i = 0; i < count; i++) {
+		const int64_t t = start + i * FRAME;
+		const bool slow = slow_s && i >= slow_s * 30;
+		int64_t now = t + (int64_t)((slow ? slow_ms : decode_ms) * (double)MS);
+		if (stall_s && i >= stall_s * 30 && i < stall_s * 30 + 21)
+			now = start + (stall_s * 30 + 21) * FRAME;
+		if (i && now < ready[i - 1])
+			now = ready[i - 1];
+		if (lead.rate != 0.0)
+			av_lead_step(&lead, (double)FRAME / 1e9);
+		const double jump = av_lead_picture(&lead, (uint64_t)now, (double)(now - t) - lead.lead_ns);
+		if (jump > 0.0) {
+			r.jumps++;
+			if (i > 8 * 30 + 8)
+				r.late_jumps++;
+		}
+		if (i > 8 * 30 + 8 && lead.lead_ns - before > r.change_ms * 1e6)
+			r.change_ms = (lead.lead_ns - before) / 1e6;
+		before = lead.lead_ns;
+		ready[i] = now;
+		stamp[i] = t + (int64_t)lead.lead_ns;
+	}
+	r.lead_ms = lead.lead_ns / 1e6;
+	/* OBS */
+	int next = 0;
+	for (int64_t tick = start + phase; tick < start + (count - 15) * FRAME; tick += FRAME) {
+		while (next < count && ready[next] <= tick && queued < 64)
+			queue[queued++] = (uint64_t)stamp[next++];
+		const size_t due = async_timed_due(at, queue, queued, (uint64_t)tick, FRAME / 2);
+		if (!due)
+			continue;
+		const double off = (double)(tick - (int64_t)queue[due - 1]) / 1e6;
+		if (tick > start + (count - 300) * FRAME) {
+			r.shown++;
+			r.skipped += (int)due - 1;
+			if (off > r.worst_ms)
+				r.worst_ms = off;
+			if (-off > r.worst_ms)
+				r.worst_ms = -off;
+		}
+		queued -= due;
+		for (size_t k = 0; k < queued; k++)
+			queue[k] = queue[k + due];
+	}
+	return r;
+}
+
+int main(void)
+{
+	for (int phase = 1; phase < 33; phase += 7) {
+		const struct result r = play(60, 0, 0, 0, 30, phase * MS);
+		check(r.worst_ms <= 20, "pictures 60 ms behind the sound: shown at their time", r.worst_ms);
+		check(r.skipped <= 1 && r.shown >= 280, "  every picture once", r.skipped);
+	}
+	struct result r = play(60, 0, 0, 0, 30, 5 * MS);
+	check(r.lead_ms >= 80 && r.lead_ms <= 95, "sound and picture play as much later as it takes", r.lead_ms);
+	check(r.jumps == 1, "one hole in the sound, at the start", r.jumps);
+
+	r = play(-60, 0, 0, 0, 30, 5 * MS);
+	check(r.jumps == 0 && r.lead_ms == 0, "pictures that are early anyway: nothing changes", r.lead_ms);
+
+	r = play(60, 15, 110, 0, 60, 5 * MS);
+	check(r.late_jumps == 0 && r.change_ms <= 0.11, "a slower machine later: no hole, only a slow move",
+	      r.change_ms);
+	check(r.worst_ms <= 20, "  and in time again", r.worst_ms);
+
+	r = play(110, 9, 30, 0, 120, 5 * MS);
+	check(r.lead_ms <= 80, "a faster machine later: the delay goes down again", r.lead_ms);
+	check(r.worst_ms <= 20, "  and still in time", r.worst_ms);
+
+	r = play(60, 0, 0, 12, 40, 5 * MS);
+	check(r.worst_ms <= 20, "a stall of 0.7 s leaves nothing behind", r.worst_ms);
+
+	r = play(900, 0, 0, 0, 30, 5 * MS);
+	check(r.lead_ms <= 300, "never more than 300 ms", r.lead_ms);
+
+	const uint64_t far[] = {(uint64_t)(10000 * MS)};
+	check(async_timed_due(at, far, 1, (uint64_t)(1000 * MS), FRAME / 2) == 1,
+	      "a time that isn't on our clock is shown at once", 1);
+	const uint64_t edge[] = {(uint64_t)(1000 * MS), (uint64_t)(1000 * MS + FRAME)};
+	check(async_timed_due(at, edge, 2, (uint64_t)(1000 * MS + FRAME - FRAME / 2 + 1000), FRAME / 2) == 1,
+	      "a picture only just due doesn't push out the one before", 1);
+	printf("%s\n", failures ? "FAILED" : "all passed");
+	return failures ? 1 : 0;
+}

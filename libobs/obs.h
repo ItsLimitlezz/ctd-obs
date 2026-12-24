@@ -1584,6 +1584,11 @@ EXPORT bool obs_source_async_unbuffered(const obs_source_t *source);
 EXPORT void obs_source_set_async_decoupled(obs_source_t *source, bool decouple);
 EXPORT bool obs_source_async_decoupled(const obs_source_t *source);
 
+/** CTD: shows each picture of an asynchronous source at its own timestamp (os_gettime_ns's clock), as its sound is.
+ * Without it the first picture's delay stays for good. Not for unbuffered or deinterlaced sources. */
+EXPORT void obs_source_set_async_timed(obs_source_t *source, bool timed);
+EXPORT bool obs_source_async_timed(const obs_source_t *source);
+
 EXPORT void obs_source_set_audio_active(obs_source_t *source, bool show);
 EXPORT bool obs_source_audio_active(const obs_source_t *source);
 

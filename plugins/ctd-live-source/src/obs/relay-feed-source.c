@@ -941,6 +941,7 @@ static void *rf_create(obs_data_t *settings, obs_source_t *source)
 {
 	struct rf_source *ctx = bzalloc(sizeof(*ctx));
 	ctx->source = source;
+	obs_source_set_async_timed(source, true); /* lip sync: pictures at their time, like the sound */
 	pthread_mutex_init(&ctx->mutex, NULL);
 	pthread_mutex_init(&ctx->engine_mutex, NULL);
 	ctx->name = bstrdup(obs_source_get_name(source));

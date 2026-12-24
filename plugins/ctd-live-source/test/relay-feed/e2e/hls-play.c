@@ -2,7 +2,8 @@
  * hls-e2e.sh's player: the CTD Live engine in its open_url mode (what the CTD Relay Feed source uses) against
  * relay_stub.py. Plays URL for SECONDS with "Authorization: Bearer TOKEN", then prints what it got:
  *   video=<frames> audio=<frames> early_max_ms=<how far ahead of its time a picture was handed out, at most>
- *   still_max_ms=<the longest time between two pictures, after the first 30> back=<pictures and sounds whose time went
+ *   still_max_ms=<the longest time between two pictures, after the first 30> unready=<per cent of the pictures handed
+ *   out too late for OBS to show them at their time, after 3 s> back=<pictures and sounds whose time went
  *   back> size=<w>x<h> state=<last engine state> attempts=<open_url calls>
  * Exit 0 when it played (video and audio frames arrived), 1 otherwise.
  *
@@ -31,7 +32,8 @@
 static const char *url_arg, *token_arg;
 static long video_frames, audio_frames, early_max_ns, width, height, attempts;
 static uint64_t last_picture_ns, last_video_ts, last_audio_ts;
-static long still_max_ns, back;
+static long still_max_ns, back, unready, unready_of;
+static uint64_t first_picture_ns;
 static enum ctd_feed_state last_state;
 static int silent_port; /* "wake": a server that never answers */
 static uint64_t second_attempt_ns;
@@ -51,6 +53,13 @@ static bool on_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns
 	if (video_frames > 30 && (long)(now - last_picture_ns) > still_max_ns)
 		still_max_ns = (long)(now - last_picture_ns);
 	last_picture_ns = now;
+	if (!first_picture_ns)
+		first_picture_ns = now;
+	if (now - first_picture_ns > 3000000000ull) {
+		unready_of++;
+		if (early < 16000000) /* half a frame at 30 fps */
+			unready++;
+	}
 	if (timestamp_ns < last_video_ts)
 		back++;
 	last_video_ts = timestamp_ns;
@@ -174,8 +183,9 @@ int main(int argc, char **argv)
 	if (wake)
 		printf("woken_ms=%ld ",
 		       second_attempt_ns > woken_ns ? (long)((second_attempt_ns - woken_ns) / 1000000) : -1L);
-	printf("video=%ld audio=%ld early_max_ms=%ld still_max_ms=%ld back=%ld size=%ldx%ld state=%s attempts=%ld\n",
-	       video_frames, audio_frames, early_max_ns / 1000000, still_max_ns / 1000000, back, width, height,
-	       ctd_feed_state_name(last_state), attempts);
+	printf("video=%ld audio=%ld early_max_ms=%ld still_max_ms=%ld unready=%ld back=%ld size=%ldx%ld state=%s attempts=%ld\n",
+	       video_frames, audio_frames, early_max_ns / 1000000, still_max_ns / 1000000,
+	       unready_of ? unready * 100 / unready_of : -1, back, width, height, ctd_feed_state_name(last_state),
+	       attempts);
 	return video_frames > 0 && audio_frames > 0 ? 0 : 1;
 }

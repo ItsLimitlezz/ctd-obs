@@ -20,6 +20,7 @@
 #include "engine.h"
 #include "eng-atomic.h"
 #include "audio-norm.h"
+#include "av-lead.h"
 #include "clock-steps.h"
 #include "delay-queue.h"
 #include "hw-decode.h"
@@ -333,7 +334,16 @@ struct live_clock {
 	bool target_set;
 	double target_ns;
 	double correction_ns_per_s; /* the offset's current rate of change; positive slows playback down */
+	struct av_lead lead;        /* later by as long as the pictures take (av-lead.h) */
 };
+
+/* Everything later by ns: the lateness it measures, and the target, move with it */
+static void live_clock_move(struct live_clock *clock, double ns)
+{
+	clock->offset_ns += (int64_t)ns;
+	clock->average_ns -= ns;
+	clock->target_ns -= ns;
+}
 
 /* Maps pts onto the clock. *lateness is how late the frame was before any snap; *resynced says it snapped. */
 static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t pts_ns, int64_t drift_cap_ns,
@@ -350,6 +360,7 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->average_set = false;
 		clock->target_set = false;
 		clock->correction_ns_per_s = 0.0;
+		av_lead_reset(&clock->lead);
 		return now;
 	}
 
@@ -364,6 +375,7 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->average_set = false;
 		clock->correction_ns_per_s = 0.0;
 		clock->last_ns = now;
+		av_lead_reset(&clock->lead);
 		return (uint64_t)mapped;
 	}
 
@@ -398,6 +410,11 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 			clock->average_ns -= step; /* the offset moved: so did the lateness it measures */
 		}
 	}
+	if (clock->soft && clock->lead.rate != 0.0) {
+		const double rate = clock->lead.rate;
+		live_clock_move(clock, av_lead_step(&clock->lead, dt));
+		clock->correction_ns_per_s += rate;
+	}
 	return (uint64_t)mapped;
 }
 
@@ -418,6 +435,23 @@ static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int6
 	eng_store_long(&e->target_ms, clock->target_set ? (long)(clock->target_ns / 1e6) : LONG_MIN);
 	eng_store_long(&e->correction_ppm, (long)(clock->correction_ns_per_s / 1e3)); /* ns/s → parts per million */
 	return timestamp;
+}
+
+/* Lip sync (av-lead.h): when pictures are ready after their time, sound and picture both move later. Returns by how
+ * much, for this picture. */
+static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp)
+{
+	const uint64_t now = now_ns(e);
+	const double late = (double)((int64_t)now - (int64_t)timestamp) - e->video_delay_ns;
+	const int64_t jump = (int64_t)av_lead_picture(&clock->lead, now, late);
+	if (!jump)
+		return 0;
+	live_clock_move(clock, (double)jump);
+	e->late_video_ns -= (double)jump; /* A3 compares the two */
+	e->late_audio_ns -= (double)jump;
+	eng_log(e, CTD_LOG_INFO, "lip sync: pictures were ready %.0f ms after the sound; both play %.0f ms later",
+		(late < 0 ? 0 : late) / 1e6, clock->lead.lead_ns / 1e6);
+	return jump;
 }
 
 /* ------------------------------------------------------------ signal loss -- */
@@ -1769,7 +1803,9 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 				decode_ns += now_ns(e) - t;
 				measure_picture(e, picture);
 				const int64_t pts_ns = frame_time_ns(frame, packet->dts, stream->time_base);
-				const uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
+				uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
+				if (adec)
+					timestamp += (uint64_t)lead_for_picture(e, &clock, timestamp);
 				note_lateness(&e->late_video_ns, &e->late_video_set, now_ns(e), timestamp); /* A3 */
 				read_sei_timecode(e, frame, pts_ns, timestamp);                             /* S4 */
 				check_picture(e, picture, timestamp);                                       /* S16 */
