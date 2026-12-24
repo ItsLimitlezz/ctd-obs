@@ -85,6 +85,15 @@ jobs:
             macOS-ctd-xcode-arm64-${{ matrix.host }}-RelWithDebInfo-
             macOS-ctd-xcode-arm64-RelWithDebInfo-
 
+      # A page in a browser source is held back until it has painted by itself, so it never flashes white, and on
+      # macOS CEF always starts on the main thread (CTD-CHANGES.md; the server's image does the same in
+      # server/Dockerfile). Read from git, not from the checkout: Windows runners check files out with CRLF.
+      - name: Patch the browser source
+        shell: bash
+        run: |
+          git show HEAD:server/patches/obs-browser-first-paint.patch | git -C plugins/obs-browser apply --verbose
+          git show HEAD:server/patches/obs-browser-main-thread.patch | git -C plugins/obs-browser apply --verbose
+
       # The build is always signed ad hoc ("-", the default when codesign is off); Package re-signs the renamed bundle,
       # with CTD's Developer ID when the signing secrets are set (docs/ctd/macos-signing.md), else ad hoc.
       - name: Build
@@ -241,9 +250,10 @@ jobs:
             ${{ github.workspace }}/build_macos/ctd-obs-*-macos-arm64.dmg
           if-no-files-found: error
 
-      # After the upload, so a failure here still leaves the package to look at. OBS itself isn't started: GitHub's
-      # macOS VMs crash it in Qt (ctd-obs-plugin #33). --version exits before any UI, which still proves the signed
-      # bundle loads (dyld finds every linked library, the signature is accepted on arm64).
+      # After the upload, so a failure here still leaves the package to look at. --version
+      # exits before any UI, which proves the signed bundle loads (dyld finds every linked library, the signature is
+      # accepted on arm64). The next step starts the app, headless: with its window, GitHub's macOS VMs crashed it in
+      # Qt (ctd-obs-plugin #33).
       - name: Smoke test
         run: |
           : Smoke test
@@ -271,6 +281,16 @@ jobs:
           }
           if (( missing )) exit 1
           print 'CTD modules: all @rpath libraries present'
+
+      # The app draws pages in a browser source and none flashes white as it opens (server/test/desktop.py). CTD OBS
+      # never ran on this machine, so the first page is one that obs-websocket adds to a CTD OBS without any.
+      - name: Test browser sources in the app
+        if: matrix.host == 'macos-26'
+        run: |
+          : Test browser sources in the app
+          python3 -m venv ${RUNNER_TEMP}/venv
+          ${RUNNER_TEMP}/venv/bin/python -m pip install --quiet websockets
+          ${RUNNER_TEMP}/venv/bin/python server/test/desktop.py --app build_macos
 
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         if: always() && steps.setup.outcome == 'success'

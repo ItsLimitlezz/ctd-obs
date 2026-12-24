@@ -177,6 +177,29 @@ def read_log(command: str | None, path: str | None) -> str:
     return ""
 
 
+async def draws_page(obs, scene, name):
+    """A browser source (CEF) with a red page, in the program scene: the picture turns red."""
+    page = "data:text/html,<html><body style='margin:0;background:%23ff0000'></body></html>"
+    await obs.request("CreateInput", {
+        "sceneName": scene, "inputName": name, "inputKind": "browser_source",
+        "inputSettings": {"url": page, "width": 1920, "height": 1080},
+        "sceneItemEnabled": True,
+    })
+    # a browser source paints while it is shown: put it on program for the check
+    await obs.request("SetCurrentProgramScene", {"sceneName": scene})
+    deadline = time.monotonic() + 30
+    while True:
+        shot = await obs.request("GetSourceScreenshot", {"sourceName": scene, "imageFormat": "png",
+                                                         "imageWidth": 160, "imageHeight": 90})
+        width, height, channels, rows = png_pixels(base64.b64decode(shot["imageData"].split(",", 1)[1]))
+        middle = rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
+        if middle[0] > 200 and middle[1] < 60 and middle[2] < 60:
+            break
+        check(time.monotonic() < deadline,
+              f"the browser source didn't draw its red page in 30 s: rgb{tuple(middle)}")
+        await asyncio.sleep(1)
+
+
 async def no_flash(obs, scene, name):
     """CEF's first paint of a new page can be opaque white. A page with a red left edge that is see-through elsewhere is
     opened a few times and loaded again: in no picture on the way may the see-through part be anything else."""
@@ -409,25 +432,7 @@ async def run(args: argparse.Namespace) -> None:
         if not args.no_browser:
             browser_scene = f"{scene} browser"
             await obs.request("CreateScene", {"sceneName": browser_scene})
-            page = "data:text/html,<html><body style='margin:0;background:%23ff0000'></body></html>"
-            await obs.request("CreateInput", {
-                "sceneName": browser_scene, "inputName": f"{scene} page", "inputKind": "browser_source",
-                "inputSettings": {"url": page, "width": 1920, "height": 1080},
-                "sceneItemEnabled": True,
-            })
-            # a browser source paints while it is shown: put it on program for the check
-            await obs.request("SetCurrentProgramScene", {"sceneName": browser_scene})
-            deadline = time.monotonic() + 30
-            while True:
-                shot = await obs.request("GetSourceScreenshot", {"sourceName": browser_scene, "imageFormat": "png",
-                                                                 "imageWidth": 160, "imageHeight": 90})
-                width, height, channels, rows = png_pixels(base64.b64decode(shot["imageData"].split(",", 1)[1]))
-                middle = rows[height // 2][(width // 2) * channels:(width // 2) * channels + 3]
-                if middle[0] > 200 and middle[1] < 60 and middle[2] < 60:
-                    break
-                check(time.monotonic() < deadline,
-                      f"the browser source didn't draw its red page in 30 s: rgb{tuple(middle)}")
-                await asyncio.sleep(1)
+            await draws_page(obs, browser_scene, f"{scene} page")
             step("browser source (CEF) draws a page")
             await no_flash(obs, browser_scene, f"{scene} see-through")
             step("a page that opens, or is loaded again, never covers the picture (server/patches/obs-browser-first-paint.patch)")
