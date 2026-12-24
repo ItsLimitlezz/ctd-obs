@@ -35,7 +35,7 @@
   </head>
   <body>
     <a class="skip-link" href="#workspace">Skip to Program</a>
-    <header class="topbar" id="topbar">
+    <header class="topbar" id="topbar" data-standalone>
       <a class="back-link" id="relay-back" href="../" hidden>← CTD Relay</a>
       <div class="brand">
         <img class="wordmark" src="assets/ctd-wordmark.svg" alt="CTD" width="56" height="22" />
@@ -51,9 +51,9 @@
     </div>
 
     <main id="signin" class="signin">
-      <!-- shown instead of the form while the page loads under Relay Max (html[data-by-relay], css/shell.css) -->
-      <p class="opening" role="status">Opening video…</p>
-      <form id="signin-form" class="card signin-card">
+      <!-- while the page loads under Relay Max: the server shows this and hides [data-standalone] (server.mjs, byRelay) -->
+      <p id="opening" class="dim" role="status" hidden>Opening video…</p>
+      <form id="signin-form" class="card signin-card" data-standalone>
         <img class="signin-mark" src="assets/ctd-wordmark.svg" alt="" width="84" height="33" />
         <h1 class="display">Sign in to CTD OBS</h1>
         <p class="dim">The password is in the server's log the first time it starts, or the one set in
@@ -80,7 +80,7 @@
       <nav id="tabbar" class="tabbar" aria-label="Views"></nav>
     </div>
 
-    <footer class="foot">
+    <footer class="foot" data-standalone>
       <span id="foot-licence">CTD OBS is free software under the GNU GPL (version 2 or later), based on OBS Studio.</span>
       <a href="https://github.com/ItsLimitlezz/ctd-obs" target="_blank" rel="noopener noreferrer">Licences and source</a>
     </footer>

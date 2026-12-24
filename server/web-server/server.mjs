@@ -59,9 +59,14 @@ const SECURITY_HEADERS = {
   'cache-control': 'no-store',
 };
 
-// index.html under Relay Max: marked, so that it shows no sign-in form while its scripts load, and titled as there
-// (js/core/words.js). html.supervised is the page's own: only once config.json has answered.
-const byRelay = (html) => html.replace('<html lang="en">', '<html lang="en" data-by-relay>').replace('<title>CTD OBS Web</title>', '<title>OBS</title>');
+// index.html under Relay Max: marked and titled as there (js/core/words.js), and in the HTML itself, so that no lost
+// stylesheet can show it, without the standalone page's header, sign-in form and footer: it says "Opening video…" until
+// config.json has answered (js/core/auth.js). html.supervised is the page's own, set then.
+export const byRelay = (html) => html
+  .replace('<html lang="en">', '<html lang="en" data-by-relay>')
+  .replace('<title>CTD OBS Web</title>', '<title>OBS</title>')
+  .replace(/ data-standalone>/g, ' data-standalone hidden>')
+  .replace(/(<p id="opening"[^>]*) hidden>/, '$1>');
 
 const log = (level, message) => process.stdout.write(`${JSON.stringify({ level, msg: message, at: new Date().toISOString() })}\n`);
 

@@ -82,7 +82,9 @@ export function createAuth({ connection, store, ui, t, onSignedIn }) {
     if (decided) return; // signing in with the password meanwhile
     decided = true;
     supervised = mode.supervised;
-    store.set('supervised', supervised);
+    store.set('supervised', supervised); // the words follow it (words.js): only now may the rest of the page show
+    $('opening').hidden = true;
+    for (const e of document.querySelectorAll('[data-standalone]')) e.hidden = false;
     if (supervised) return signIn('');
     const saved = sessionStorage.getItem(PASSWORD_KEY);
     if (saved !== null) signIn(saved);

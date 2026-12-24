@@ -4,10 +4,11 @@
 // OBS Web keeps its form, and only a 404 on config.json means standalone.
 
 import { readFile } from 'node:fs/promises';
+import { byRelay } from '../../../web-server/server.mjs';
 import { createFakeObs } from '../fake-obs.mjs';
 import { relayFake, serveOneApp } from './x-one-app.mjs';
 
-const marked = async () => (await readFile(new URL('../../index.html', import.meta.url), 'utf8')).replace('<html lang="en">', '<html lang="en" data-by-relay>');
+const marked = async () => byRelay(await readFile(new URL('../../index.html', import.meta.url), 'utf8'));
 
 export default async function ({ browser, check, until: untilFor, sleep }) {
   const until = (fn) => untilFor(fn, 45000); // a busy machine takes long to load the page's modules
@@ -21,6 +22,7 @@ export default async function ({ browser, check, until: untilFor, sleep }) {
     server.removeAllListeners('request');
     server.on('request', async (req, res) => {
       const path = new URL(req.url, 'http://x').pathname;
+      if (path === '/') seen.loads++;
       if (routes[path]) {
         seen.asked[path] = (seen.asked[path] || 0) + 1;
         const answer = await routes[path](seen.asked[path]);
@@ -32,7 +34,6 @@ export default async function ({ browser, check, until: untilFor, sleep }) {
     });
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('domcontentloaded', () => seen.loads++);
     // until it is signed in, over reloads too: is the form there, or the product's name?
     await page.exposeFunction('sawIt', (what) => seen[what]++);
     await page.addInitScript(() => {
@@ -65,11 +66,11 @@ export default async function ({ browser, check, until: untilFor, sleep }) {
       let release;
       const held = new Promise((ok) => (release = ok));
       const w = await open(relayFake(), { '/config.json': () => held });
-      check(await until(() => w.page.isVisible('.opening')) && (await w.page.textContent('.opening')) === 'Opening video…', 'by Relay: "Opening video…" while it loads');
+      check(await until(() => w.page.isVisible('#opening')) && (await w.page.textContent('#opening')) === 'Opening video…', 'by Relay: "Opening video…" while it loads');
       await sleep(700);
       check(!(await w.page.evaluate(() => document.documentElement.classList.contains('supervised'))), 'by Relay: no html.supervised before config.json answered');
       release();
-      check(await ready(w.page) && clean(w.seen) && !(await w.page.isVisible('.opening')), `by Relay: opens without ever showing the sign-in form (${said(w.seen)})`);
+      check(await ready(w.page) && clean(w.seen) && !(await w.page.isVisible('#opening')), `by Relay: opens without ever showing the sign-in form (${said(w.seen)})`);
       await w.close();
     })(),
     (async () => {
@@ -89,8 +90,15 @@ export default async function ({ browser, check, until: untilFor, sleep }) {
       await w.close();
     })(),
     (async () => {
+      // the stylesheet lost while config.json is slow: the page is drawn without it, and still shows no form
+      const w = await open(relayFake(), { '/css/shell.css': (n) => n <= 2 && 502, '/config.json': async (n) => (n === 1 ? (await sleep(3000), 502) : null) });
+      check(await until(() => w.page.isVisible('#opening')) && !(await w.page.isVisible('#password')), 'by Relay: a lost stylesheet shows no form either');
+      check(await until(() => w.seen.loads === 2) && await ready(w.page) && clean(w.seen), `by Relay: and the page loads itself again for it (${said(w.seen)})`);
+      await w.close();
+    })(),
+    (async () => {
       const w = await open(null, { '/config.json': () => 404 });
-      check(await until(() => w.page.isVisible('#password')) && !(await w.page.isVisible('.opening')), 'standalone: the sign-in form, as before');
+      check(await until(() => w.page.isVisible('#password')) && !(await w.page.isVisible('#opening')), 'standalone: the sign-in form, as before');
       await until(() => w.seen.asked['/config.json']);
       await sleep(2500);
       check(w.seen.asked['/config.json'] === 1, 'standalone: a 404 on config.json is the answer');

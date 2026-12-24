@@ -132,10 +132,12 @@ describe('supervised server', () => {
     assert.equal((await get(`${w.base}/obs/`)).status, 401);
     const ok = await get(`${w.base}/obs/`, signed('GET', '/obs/'));
     assert.equal(ok.status, 200);
-    // marked for Relay Max: no sign-in form while it loads (css/shell.css); html.supervised is never in the HTML
+    // marked for Relay Max: no sign-in form while it loads; html.supervised is never in the HTML
     const html = await ok.text();
     assert.match(html, /<html lang="en" data-by-relay>/);
     assert.match(html, /<title>OBS<\/title>/);
+    for (const part of ['<header', '<form', '<footer']) assert.match(html, new RegExp(`${part}[^>]* data-standalone hidden>`));
+    assert.match(html, /<p id="opening"(?![^>]*hidden)[^>]*>Opening video…</);
     assert.doesNotMatch(html, /class="[^"]*supervised/);
     assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
     // Relay Max's own pages show this page in a frame (/obs/?embed=1); no other site may
@@ -438,7 +440,8 @@ describe('standalone (no identity file)', () => {
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /<title>CTD OBS Web<\/title>/);
-    assert.doesNotMatch(html, /<html[^>]*data-by-relay/);
+    assert.doesNotMatch(html, /<html[^>]*data-by-relay|data-standalone hidden/);
+    assert.match(html, /<p id="opening"[^>]* hidden>/);
     assert.deepEqual(await (await get(`${w.base}/obs/config.json`)).json(), { supervised: false, basePath: '/obs' });
     const { ws, messages } = await wsOpen(`ws://127.0.0.1:${w.port}/obs/ws`, {});
     const hello = await until(() => messages.find((m) => m.op === 0));
