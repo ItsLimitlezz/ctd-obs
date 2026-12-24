@@ -7,6 +7,10 @@
  *
  * An rtsp:// URL (a Relay rtspReadUrl, supervised-e2e.sh) is checked with rf_rtsp_check as the CTD Relay Feed source
  * does and read over RTSP/TCP, its password in the URL's user info (TOKEN is ignored then).
+ *
+ * With a fourth argument, "wake", the first attempt goes to a server that never answers and asks for a 15 s wait, and
+ * ctd_engine_reconnect_now comes in the middle of it (CTD Relay says that the camera started). woken_ms=<how long
+ * after that the next attempt began, -1 for none> is printed first.
  */
 
 #include "engine.h"
@@ -14,16 +18,20 @@
 
 #include <libavutil/log.h>
 
+#include <arpa/inet.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
 static const char *url_arg, *token_arg;
 static long video_frames, audio_frames, early_max_ns, width, height, attempts;
 static enum ctd_feed_state last_state;
+static int silent_port; /* "wake": a server that never answers */
+static uint64_t second_attempt_ns;
 
 static uint64_t now_ns(void)
 {
@@ -71,6 +79,14 @@ static bool on_open_url(void *opaque, unsigned failures, char *url, size_t url_s
 	(void)opaque;
 	(void)failures;
 	attempts++;
+	if (attempts == 2)
+		second_attempt_ns = now_ns();
+	if (attempts == 1 && silent_port) {
+		snprintf(url, url_size, "http://127.0.0.1:%d/live.m3u8", silent_port);
+		headers[0] = '\0';
+		*wait_ms = 15000;
+		return true;
+	}
 	if (strncmp(url_arg, "rtsp://", 7) == 0) {
 		if (!rf_rtsp_check(url_arg, NULL, 0))
 			return false;
@@ -84,6 +100,18 @@ static bool on_open_url(void *opaque, unsigned failures, char *url, size_t url_s
 	return true;
 }
 
+/* Listens and never accepts: a connection opens, and no answer ever comes. */
+static int listen_silently(void)
+{
+	const int fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	socklen_t size = sizeof(at);
+	if (fd < 0 || bind(fd, (struct sockaddr *)&at, sizeof(at)) != 0 || listen(fd, 8) != 0 ||
+	    getsockname(fd, (struct sockaddr *)&at, &size) != 0)
+		return 0;
+	return ntohs(at.sin_port);
+}
+
 static void *run(void *engine)
 {
 	ctd_engine_run(engine);
@@ -93,13 +121,16 @@ static void *run(void *engine)
 int main(int argc, char **argv)
 {
 	if (argc < 4) {
-		fprintf(stderr, "usage: hls-play URL TOKEN SECONDS\n");
+		fprintf(stderr, "usage: hls-play URL TOKEN SECONDS [wake]\n");
 		return 2;
 	}
 	av_log_set_level(AV_LOG_ERROR);
 	url_arg = argv[1];
 	token_arg = argv[2];
 	const int seconds = atoi(argv[3]);
+	const bool wake = argc > 4 && strcmp(argv[4], "wake") == 0;
+	if (wake && !(silent_port = listen_silently()))
+		return 2;
 	const struct ctd_engine_config config = {.path = "",
 						 .drift_cap_ms = 3000,
 						 .reconnect_s = 1,
@@ -118,10 +149,19 @@ int main(int argc, char **argv)
 	ctd_engine_set_delay(engine, 0, 0, 256);
 	pthread_t thread;
 	pthread_create(&thread, NULL, run, engine);
+	uint64_t woken_ns = 0;
+	if (wake) {
+		sleep(1);
+		woken_ns = now_ns();
+		ctd_engine_reconnect_now(engine);
+	}
 	sleep((unsigned)seconds);
 	ctd_engine_stop(engine);
 	pthread_join(thread, NULL);
 	ctd_engine_destroy(engine);
+	if (wake)
+		printf("woken_ms=%ld ",
+		       second_attempt_ns > woken_ns ? (long)((second_attempt_ns - woken_ns) / 1000000) : -1L);
 	printf("video=%ld audio=%ld early_max_ms=%ld size=%ldx%ld state=%s attempts=%ld\n", video_frames, audio_frames,
 	       early_max_ns / 1000000, width, height, ctd_feed_state_name(last_state), attempts);
 	return video_frames > 0 && audio_frames > 0 ? 0 : 1;

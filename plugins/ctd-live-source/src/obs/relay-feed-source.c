@@ -84,6 +84,7 @@ struct rf_source {
 	volatile long state;      /* enum rf_state */
 	volatile long transport;  /* TRANSPORT_*: what the last attempt used, for the log */
 	volatile long generation; /* ms_access_generation() the player last used */
+	volatile bool fresh;      /* the next attempt is a first one: another feed, or this one just came online */
 
 	/* F6 timecode sync */
 	volatile long timecode_source; /* enum ctd_timecode_source: none or SEI */
@@ -93,7 +94,10 @@ struct rf_source {
 	struct loss_card card;
 	enum rf_state card_state;
 	uint64_t card_sent_ns;
+	uint64_t live_ns; /* when the state last became live */
 	unsigned probe_failures;
+	struct rf_lane lane; /* RTSP or HLS */
+	long online_seen;    /* ms_feeds_online() last looked at */
 	volatile long video_cx, video_cy;
 	volatile long feed_cx, feed_cy; /* the feed's own size, before any scaling: what GetFeeds reports */
 
@@ -179,7 +183,9 @@ static void set_state(struct rf_source *ctx, enum rf_state state, const char *de
 		return;
 	rf_log(ctx, state == RF_STATE_LIVE || state == RF_STATE_CONNECTING ? LOG_INFO : LOG_WARNING, "%s → %s",
 	       rf_state_name(old), rf_state_name(state));
-	if (ctx->card_sent_ns)
+	if (state == RF_STATE_LIVE)
+		ctx->live_ns = os_gettime_ns();
+	if (ctx->card_sent_ns && rf_card_wanted(state, 0))
 		show_card(ctx); /* the card is up: redraw it with the new title */
 	obs_source_update_properties(ctx->source);
 }
@@ -441,15 +447,40 @@ static void engine_state(void *opaque, enum ctd_feed_state state)
 	}
 }
 
+/* engine thread: CTD Relay said since the last look that this source's feed came online */
+static bool feed_came_online(struct rf_source *ctx)
+{
+	const long online = ms_feeds_online();
+	if (online == ctx->online_seen)
+		return false;
+	pthread_mutex_lock(&ctx->mutex);
+	char *profile = bstrdup(ctx->profile_id ? ctx->profile_id : "");
+	const struct rf_feed feed = ctx->feed;
+	pthread_mutex_unlock(&ctx->mutex);
+	char setting[32];
+	rf_feed_setting(&feed, setting, sizeof(setting));
+	const bool came = ms_feed_online_at(profile, setting) > ctx->online_seen;
+	bfree(profile);
+	ctx->online_seen = online;
+	return came;
+}
+
 static void engine_tick(void *opaque)
 {
 	struct rf_source *ctx = opaque;
 	const uint64_t now = os_gettime_ns();
-	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS)
+	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS &&
+	    rf_card_wanted(get_state(ctx), (now - ctx->live_ns) / 1000000))
 		show_card(ctx);
 	/* the connection changed (paired, reconnected, a permission approved): ask again now, not at the next retry */
 	const long generation = ms_access_generation();
-	if (generation != os_atomic_load_long(&ctx->generation)) {
+	bool now_please = generation != os_atomic_load_long(&ctx->generation);
+	/* the camera started: play it now, not at the next retry */
+	if (feed_came_online(ctx) && get_state(ctx) != RF_STATE_LIVE) {
+		os_atomic_set_bool(&ctx->fresh, true);
+		now_please = true;
+	}
+	if (now_please) {
 		os_atomic_set_long(&ctx->generation, generation);
 		if (get_state(ctx) != RF_STATE_LIVE) {
 			ctx->probe_failures = 0;
@@ -478,19 +509,21 @@ static void note_transport(struct rf_source *ctx, long transport)
 }
 
 /* engine thread: this attempt goes over RTSP when Relay's listing gives the feed an rtspReadUrl on loopback and it's
- * RTSP's turn (rf_use_rtsp), or, on HLS's turn, when `probed` says that HLS can't carry the feed (rf_rtsp_instead;
- * RF_STATE_CONNECTING: not probed). url gets the address, password included (the engine logs it without); no headers. */
+ * RTSP's turn (rf_lane_rtsp), or, on HLS's turn, when Relay's answer to the probe (`probed`, NULL before it) says that
+ * the feed is there (rf_lane_answer). url gets the address, password included (the engine logs it without); no
+ * headers. */
 static bool try_rtsp(struct rf_source *ctx, const char *profile, const struct rf_feed *feed, unsigned failures,
-		     enum rf_state probed, char *url, size_t url_size, char *headers, size_t headers_size)
+		     const enum rf_state *probed, char *url, size_t url_size, char *headers, size_t headers_size)
 {
 	char setting[32];
 	rf_feed_setting(feed, setting, sizeof(setting));
 	char *rtsp = ms_feed_rtsp_read_url(profile, setting);
-	bool ok = false;
-	if (rtsp && (rf_use_rtsp(true, failures) || rf_rtsp_instead(true, probed)) && rf_rtsp_check(rtsp, NULL, 0)) {
+	const bool has_rtsp = rtsp && strlen(rtsp) < url_size && rf_rtsp_check(rtsp, NULL, 0);
+	const bool ok = probed ? rf_lane_answer(&ctx->lane, has_rtsp, *probed)
+			       : rf_lane_rtsp(&ctx->lane, has_rtsp, failures);
+	if (ok) {
 		/* only now: on any failure url keeps the HLS address */
-		const int n = snprintf(url, url_size, "%s", rtsp);
-		ok = n > 0 && (size_t)n < url_size;
+		snprintf(url, url_size, "%s", rtsp);
 		if (headers_size)
 			headers[0] = '\0';
 	}
@@ -504,11 +537,16 @@ static bool try_rtsp(struct rf_source *ctx, const char *profile, const struct rf
 }
 
 /* engine thread, before every attempt: what to open, or why not and how long to wait */
-static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t url_size, char *headers,
+static bool engine_open_url(void *opaque, unsigned attempts, char *url, size_t url_size, char *headers,
 			    size_t headers_size, int *wait_ms)
 {
 	struct rf_source *ctx = opaque;
 	os_atomic_set_long(&ctx->generation, ms_access_generation());
+	const bool came_online = feed_came_online(ctx);
+	const bool fresh = os_atomic_set_bool(&ctx->fresh, false) || came_online;
+	const unsigned failures = rf_lane_next(&ctx->lane, attempts, fresh);
+	if (fresh)
+		ctx->probe_failures = 0;
 
 	pthread_mutex_lock(&ctx->mutex);
 	char *profile = bstrdup(ctx->profile_id ? ctx->profile_id : "");
@@ -526,12 +564,14 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 	} else if (!rf_live_url(base, profile, &feed, url, url_size)) {
 		set_state(ctx, RF_STATE_UNKNOWN_FEED, NULL);
 		*wait_ms = rf_wait_ms(RF_STATE_UNKNOWN_FEED, failures, 0);
-	} else if (try_rtsp(ctx, profile, &feed, failures, RF_STATE_CONNECTING, url, url_size, headers, headers_size)) {
+	} else if (try_rtsp(ctx, profile, &feed, failures, NULL, url, url_size, headers, headers_size)) {
 		/* Relay offered this feed over RTSP (rtspReadUrl): about a second sooner than HLS, which stays the fallback */
 		go = true;
-		if (get_state(ctx) != RF_STATE_LIVE && get_state(ctx) != RF_STATE_RECONNECTING)
+		/* while Relay's last answer was "offline" (or another reason), its card stays until pictures come */
+		if (get_state(ctx) != RF_STATE_LIVE && get_state(ctx) != RF_STATE_RECONNECTING &&
+		    !rf_lane_away(&ctx->lane))
 			set_state(ctx, RF_STATE_CONNECTING, NULL);
-		*wait_ms = rf_wait_ms(RF_STATE_CONNECTING, failures + 1, 0);
+		*wait_ms = rf_lane_wait_ms(&ctx->lane, failures);
 	} else {
 		bool over_rtsp = false;
 		go = true;
@@ -542,16 +582,12 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 			struct http_probe probe;
 			http_probe_get(url, token, probe_interrupt, ctx, &probe);
 			const enum rf_state state = rf_classify(probe.http_code, probe.code);
-			if (state == RF_STATE_CONNECTING || state == RF_STATE_RECONNECTING) {
+			/* the camera is there: RTSP plays it now, HLS only when RTSP keeps failing */
+			over_rtsp =
+				try_rtsp(ctx, profile, &feed, failures, &state, url, url_size, headers, headers_size);
+			if (over_rtsp || state == RF_STATE_CONNECTING || state == RF_STATE_RECONNECTING) {
 				ctx->probe_failures = 0;
 				/* a stream that ended keeps its "reconnecting" title until pictures come back */
-				if (get_state(ctx) != RF_STATE_RECONNECTING)
-					set_state(ctx, RF_STATE_CONNECTING, NULL);
-			} else if (try_rtsp(ctx, profile, &feed, failures, state, url, url_size, headers,
-					    headers_size)) {
-				/* the camera is there and sends HEVC or AV1: RTSP plays it, now */
-				over_rtsp = true;
-				ctx->probe_failures = 0;
 				if (get_state(ctx) != RF_STATE_RECONNECTING)
 					set_state(ctx, RF_STATE_CONNECTING, NULL);
 			} else {
@@ -563,7 +599,7 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 		} else if (get_state(ctx) != RF_STATE_LIVE && get_state(ctx) != RF_STATE_RECONNECTING) {
 			set_state(ctx, RF_STATE_CONNECTING, NULL);
 		}
-		if (!over_rtsp)
+		if (go && !over_rtsp)
 			note_transport(ctx, TRANSPORT_HLS);
 		if (go && !over_rtsp) {
 			const int n = snprintf(headers, headers_size, "Authorization: Bearer %s\r\n", token);
@@ -573,7 +609,7 @@ static bool engine_open_url(void *opaque, unsigned failures, char *url, size_t u
 			}
 		}
 		if (go)
-			*wait_ms = rf_wait_ms(RF_STATE_CONNECTING, failures + 1, 0);
+			*wait_ms = rf_lane_wait_ms(&ctx->lane, failures);
 	}
 	if (!go && url_size)
 		url[0] = '\0';
@@ -652,6 +688,8 @@ static void *worker_thread(void *opaque)
 			continue;
 		}
 		ctx->probe_failures = 0;
+		memset(&ctx->lane, 0, sizeof(ctx->lane));
+		ctx->online_seen = ms_feeds_online();
 		const int cap_mb = delay_cap_mb(ctx); /* ctx->mutex is never taken inside engine_mutex */
 		pthread_mutex_lock(&ctx->engine_mutex);
 		ctx->engine = engine;
@@ -743,6 +781,7 @@ static void rf_update(void *data, obs_data_t *settings)
 	/* another feed: the player reads the feed at every attempt, so ending this session is enough */
 	if (changed) {
 		os_atomic_set_long(&ctx->state, RF_STATE_CONNECTING);
+		os_atomic_set_bool(&ctx->fresh, true);
 		pthread_mutex_lock(&ctx->engine_mutex);
 		if (ctx->engine)
 			ctd_engine_reconnect_now(ctx->engine);

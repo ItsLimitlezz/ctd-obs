@@ -1905,7 +1905,8 @@ void ctd_engine_run(struct ctd_engine *e)
 
 		/* backoff, cut short by stopping and skipped for "Reconnect now"; the loss picture keeps being applied
 		 * meanwhile */
-		eng_store_bool(&e->reconnect_now, false);
+		if (eng_exchange_long(&e->reconnect_now, 0))
+			retry_now = true; /* asked during the attempt that just ended (it was dropped for that) */
 		for (int waited = 0; !retry_now && (waited < wait_ms || (!*e->path && !e->cb.open_url));
 		     waited += 100) {
 			if (stopping(e) || eng_exchange_long(&e->reconnect_now, 0))

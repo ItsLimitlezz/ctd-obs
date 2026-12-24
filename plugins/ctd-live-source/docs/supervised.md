@@ -103,7 +103,7 @@ OBS uplink, and any WebSocket.
 | `GET /profiles/{id}/guest-feeds` | `guestFeeds[].slot` (`[a-z0-9]{1,15}`), `name`, `online`, … and **`rtspReadUrl`**. The input feeds (the cameras) come from here |
 | `GET /status?profile=` | `feeds[]`: `rtspReadUrl` on a feed this OBS may read. The profile's own `landscape` and `vertical` are listed (shown online) **without** it: they are this OBS's outputs, Relay refuses reading them, and no scene is ever built from them |
 | `GET /profiles/{id}/ingest` | `feeds[].feed`, **`feeds[].srtUrl`** and **`feeds[].srtUrlReason`** (section 6). For this token `serverUrl`, `streamKey` and `fullUrl` are empty strings and `srtla` is `null`: never used, never a fallback |
-| `guest.feed.status` events | the feed object, as in the listing; events carry no address, so it keeps the listing's `rtspReadUrl` until the next listing (every minute) |
+| `guest.feed.status` events | the feed object, as in the listing; events carry no address, so it keeps the listing's `rtspReadUrl` until the next listing (every minute). A feed that came online wakes the sources that show it |
 | `guest.feeds.changed`, `system.reset` events, a new event stream | ask both `GET`s again (guest-feeds and ingest): the list is fetched, not taken from the event |
 
 ### `rtspReadUrl` (as built)
@@ -359,7 +359,8 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
   only, never RTMP; one output present and one null; Relay's `srtUrlReason` as the reason), the default-collection
   plan (feeds → scenes; never the program feeds), the waiting source's rule (fill, wait, finish, forget: never
   over a person's choice, never on air) and the grid.
-- `test/relay-feed`: `rf_use_rtsp`, `rf_rtsp_instead`, `rf_rtsp_check`.
+- `test/relay-feed`: `rf_use_rtsp`, `rf_rtsp_instead`, `rf_rtsp_check`, and `rf_lane_*` against a virtual clock: a camera that
+  starts at any moment of the first three minutes plays over RTSP, or over HLS when RTSP doesn't work.
 - `test/relay-feed/e2e/supervised-e2e.sh` (CI job in "Relay Feed Tests"): the real `src/multistream.c` with Relay
   Pro's environment against `relay_stub.py`, which answers as Relay Pro Max answers the built-in token: a 401, the
   token file replaced (temp file and rename), the re-read; registration as `ctd-obs-server` only (any other id 409);
