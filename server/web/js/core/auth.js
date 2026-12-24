@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 export function createAuth({ connection, store, ui, t, onSignedIn }) {
   let supervised = false;
   let retry = null;
+  let decided = false; // which mode this is: config.json said so, or someone signed in with the password
 
   async function signIn(password) {
     clearTimeout(retry);
@@ -53,19 +54,37 @@ export function createAuth({ connection, store, ui, t, onSignedIn }) {
     location.reload();
   }
 
-  // config.json (from CTD OBS Web's server under Relay Pro): supervised means no sign-in here
+  // config.json (from CTD OBS Web's server under Relay Pro): supervised means no sign-in here. The standalone server
+  // (Caddy) has none: 404. Anything else (no network, a 502 while the server restarts) says nothing: ask again.
+  // Under Relay Max the server marked the page (data-by-relay), so there a 404 isn't an answer either.
+  async function askMode() {
+    try {
+      const r = await fetch('config.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      if (r.ok) return { supervised: !!(await r.json()).supervised };
+      if (r.status === 404 && !('byRelay' in document.documentElement.dataset)) return { supervised: false };
+    } catch {
+      // no answer
+    }
+    return null;
+  }
+
   async function start() {
     $('signin-form').addEventListener('submit', (e) => {
       e.preventDefault();
+      decided = true;
       signIn($('password').value);
     });
-    try {
-      const r = await fetch('config.json', { cache: 'no-store' });
-      if (r.ok) supervised = !!(await r.json()).supervised;
-    } catch {
-      // the standalone server (Caddy) has no config.json: sign in with the password
+    let mode = await askMode();
+    while (!mode && !decided) {
+      await new Promise((ok) => setTimeout(ok, 2000));
+      if (!decided) mode = await askMode();
     }
-    store.set('supervised', supervised);
+    if (decided) return; // signing in with the password meanwhile
+    decided = true;
+    supervised = mode.supervised;
+    store.set('supervised', supervised); // the words follow it (words.js): only now may the rest of the page show
+    $('opening').hidden = true;
+    for (const e of document.querySelectorAll('[data-standalone]')) e.hidden = false;
     if (supervised) return signIn('');
     const saved = sessionStorage.getItem(PASSWORD_KEY);
     if (saved !== null) signIn(saved);
