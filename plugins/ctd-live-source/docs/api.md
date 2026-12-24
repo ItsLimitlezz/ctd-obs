@@ -152,7 +152,7 @@ the fields a list needs and none it can't honestly fill:
   open on Relay) and `NO SIGNAL` for every reason Relay gives for not playing. Never `STALLED`.
 - `relayState` says which reason: `idle`, `not-connected`, `connecting`, `live`, `reconnecting`, `need-video`,
   `offline`, `codec`, `viewer-cap`, `watch-off`, `unknown-feed`, `profile-forbidden`, `token-refused`, `unsupported`,
-  `unreachable`, or `hidden`. `text` is the same explanation the source's Properties show (empty while hidden).
+  `unreachable`, `picture-format` (OBS can't show the camera's pixel format), or `hidden`. `text` is the same explanation the source's Properties show (empty while hidden).
 - `feed` is `landscape`, `vertical` or `guest/<slot>` (empty: none chosen); `feedLabel` the feed's name when it was
   chosen; `profile` the CTD Relay profile's id.
 - `width`, `height` (the feed's own size, before "Scale to the canvas"), `fps` (measured), `nominalFps` (what the

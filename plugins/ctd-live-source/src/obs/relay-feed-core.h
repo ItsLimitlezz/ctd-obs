@@ -102,6 +102,7 @@ enum rf_state {
 	RF_STATE_TOKEN_REFUSED,     /* 401: Relay doesn't know this OBS's token any more */
 	RF_STATE_UNSUPPORTED,       /* 404 not_found: a Relay older than the route (before 0.2.80 / 0.2.90) */
 	RF_STATE_UNREACHABLE,       /* no answer, 5xx, TLS refused, rate limited */
+	RF_STATE_PICTURE,           /* it plays, but OBS can't show its pixel format */
 	RF_STATE_COUNT,
 };
 

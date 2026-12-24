@@ -40,6 +40,7 @@ const RELAY_SAYS = {
   'token-refused': 'Relay refused the connection.',
   unsupported: 'This Relay is too old to play cameras as sources.',
   unreachable: "Can't reach Relay. Trying again…",
+  'picture-format': "This camera's video format can't be shown. Set the camera to H.264, or to H.265 with 4:2:0 colour.",
 };
 // what one feed row shows and offers: a relay feed has no Reconnect while nothing plays on purpose, and Choose camera
 // while it has no feed. `ours`: the reason is this page's sentence (to translate), not the plugin's.

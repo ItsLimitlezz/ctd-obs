@@ -26,6 +26,7 @@
 #include "../api/poller.h"
 #include "../multistream.h"
 #include "loss-card.h"
+#include "picture-format.h"
 #include "loss-video.h"
 #include "issues.h"
 #include "servers.h"
@@ -311,38 +312,17 @@ static void engine_log(void *opaque, enum ctd_log_level level, const char *messa
 	ctd_log(opaque, level >= CTD_LOG_ERROR && level <= CTD_LOG_DEBUG ? levels[level] : LOG_INFO, "%s", message);
 }
 
-static enum video_format obs_format_from_av(enum AVPixelFormat format)
-{
-	switch (format) {
-	case AV_PIX_FMT_YUV420P:
-	case AV_PIX_FMT_YUVJ420P:
-		return VIDEO_FORMAT_I420;
-	case AV_PIX_FMT_NV12:
-		return VIDEO_FORMAT_NV12;
-	case AV_PIX_FMT_P010LE:
-		return VIDEO_FORMAT_P010; /* 10-bit video copied back from the graphics card */
-	case AV_PIX_FMT_YUV422P:
-	case AV_PIX_FMT_YUVJ422P:
-		return VIDEO_FORMAT_I422;
-	case AV_PIX_FMT_YUV444P:
-	case AV_PIX_FMT_YUVJ444P:
-		return VIDEO_FORMAT_I444;
-	case AV_PIX_FMT_BGRA:
-		return VIDEO_FORMAT_BGRA;
-	default:
-		return VIDEO_FORMAT_NONE;
-	}
-}
-
 static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestamp_ns)
 {
 	struct ctd_source *ctx = opaque;
-	const enum video_format format = obs_format_from_av(picture->format);
-	if (format == VIDEO_FORMAT_NONE)
-		return false;
+	struct ctd_picture_format is;
+	if (!ctd_picture_format(picture, &is))
+		return false; /* the engine logs it */
 
 	struct obs_source_frame out = {0};
-	out.format = format;
+	out.format = is.format;
+	out.trc = is.trc;
+	out.max_luminance = is.max_luminance;
 	out.width = (uint32_t)picture->width;
 	out.height = (uint32_t)picture->height;
 	out.timestamp = timestamp_ns;
@@ -351,7 +331,7 @@ static bool engine_video(void *opaque, const AVFrame *picture, uint64_t timestam
 		out.linesize[p] = (uint32_t)abs(picture->linesize[p]);
 	}
 	const bool full = picture->color_range == AVCOL_RANGE_JPEG;
-	video_format_get_parameters_for_format(VIDEO_CS_DEFAULT, full ? VIDEO_RANGE_FULL : VIDEO_RANGE_PARTIAL, format,
+	video_format_get_parameters_for_format(is.space, full ? VIDEO_RANGE_FULL : VIDEO_RANGE_PARTIAL, is.format,
 					       out.color_matrix, out.color_range_min, out.color_range_max);
 	out.full_range = full;
 	/* the picture is back: no card video frame may land on top of it, and the card isn't resent */

@@ -60,6 +60,7 @@ target_sources(
     src/obs/keep-live-core.c
     src/obs/keep-live.c
     src/obs/loss-card.c
+    src/obs/picture-format.c
     src/obs/loss-video.c
     src/obs/obs-watch.c
     src/obs/servers.c

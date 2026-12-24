@@ -45,6 +45,13 @@ it changes nothing.
 The log says which transport a source plays over ("playing over RTSP/TCP (Relay's rtspReadUrl)" / "playing over
 HLS").
 
+## 10-bit and HDR cameras
+
+A phone with HDR on sends 10-bit H.265 (HLG, or PQ). `src/obs/picture-format.c` tells OBS the pixel format (P010 from a
+graphics card, I010 from the software decoder), the colour matrix, the HLG or PQ curve and the peak brightness, as OBS's
+own media source does; OBS converts it for the canvas. The CTD Live source uses the same code. Ordinary 8-bit video is
+handed over as before. Tested by `test/picture-format`.
+
 ## When it can't play
 
 The picture shows a card (the CTD brand, like the CTD Live source's) with what is wrong, over the feed's name. Once the
@@ -65,6 +72,7 @@ source's properties explain it in a sentence. After a failed attempt the source 
 | `403 profile_forbidden` | NOT ALLOWED FOR THIS PROFILE | every 30 s |
 | `401` | CTD RELAY REFUSED THIS OBS | every 30 s |
 | `404 not_found` (Relay before 0.2.80/0.2.90) | UPDATE CTD RELAY TO PLAY FEEDS | every 30 s |
+| (it plays, but OBS can't show its pixel format, e.g. 4:0:0 or 4:4:4 at 10 bits) | VIDEO FORMAT NOT SUPPORTED (the format in the log) | goes on playing: another format shows at once |
 | no answer, 5xx | CANNOT REACH CTD RELAY * RETRYING | 1, 2, 4 … up to 30 s |
 | CTD OBS not connected to Relay | CONNECT CTD OBS TO CTD RELAY | every 2 s (no request is made) |
 
