@@ -4,6 +4,8 @@
 #   better) → the engine over RTSP/TCP (hls-play).
 # A second player reads the camera without corrections: its pictures have to be ready when OBS plays their sound
 # (src/engine/av-lead.h).
+# A third one's network gets 300 ms slower after 11 s (the first 8 s are the start; more than the room it may have left
+# from there): its pictures are shown later, evenly, not as they come.
 # The picture must go on: not stand still until the next keyframe, 4 s apart here.
 # Needs what supervised-e2e.sh needs (no libobs, no libcurl).
 #   test/relay-feed/e2e/clock-steps-e2e.sh
@@ -13,9 +15,10 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 WORK="$(mktemp -d)"
 RTSP_PORT="${RTSP_PORT:-18992}"
 STEPS_PORT="${STEPS_PORT:-18993}"
+SLOW_PORT="${SLOW_PORT:-18994}"
 MEDIAMTX="${MEDIAMTX:-$(command -v mediamtx || true)}"
 [ -x "$MEDIAMTX" ] || { echo "FAIL MediaMTX not found: set MEDIAMTX or put mediamtx on the PATH"; exit 1; }
-trap 'kill ${FF:-} ${MTX:-} ${STEPS:-} ${SYNC:-} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'kill ${FF:-} ${MTX:-} ${STEPS:-} ${SYNC:-} ${SLOW:-} ${SLOWER:-} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 E="$ROOT/src/engine"
 gcc -std=gnu11 -O1 -Wall -Wextra -I"$E" -I"$ROOT/src/obs" -o "$WORK/hls-play" "$HERE/hls-play.c" "$E/engine.c" \
@@ -55,7 +58,11 @@ sleep 2
 python3 -I "$HERE/report_steps.py" "$STEPS_PORT" "$RTSP_PORT" \
 	audio:3:-363 video:5:-375 audio:8:-111 video:9:-21 audio:10:300 video:11:300 &
 STEPS=$!
+python3 -I "$HERE/report_steps.py" "$SLOW_PORT" "$RTSP_PORT" slow:11:300 &
+SLOWER=$!
 sleep 0.5
+"$WORK/hls-play" "rtsp://127.0.0.1:$SLOW_PORT/cam" unused 16 >"$WORK/slow.out" 2>"$WORK/slow.log" &
+SLOW=$!
 # the same camera without corrections, at the same time: lip sync, also with "fill gaps" off
 "$WORK/hls-play" "rtsp://127.0.0.1:$RTSP_PORT/cam" unused 12 nofill >"$WORK/sync.out" 2>"$WORK/sync.log" &
 SYNC=$!
@@ -81,4 +88,11 @@ unready=$(sed -n 's/.*unready=\([-0-9]*\).*/\1/p' <<<"$sync")
 [ "${unready:--1}" -ge 0 ] && [ "$unready" -le 20 ] && echo "ok   lip sync: the pictures were ready in time ($unready % not)" || { echo "FAIL lip sync: ${unready:-?} % of the pictures came after their time"; fail=1; }
 # OBS closes a hole under 70 ms: the sound would stay where it was and only the picture move
 [[ "$sync" == *" holes=0 "* ]] && echo "ok   lip sync: the sound moved with the picture, without a hole" || { echo "FAIL lip sync: a hole in the sound's times"; fail=1; }
+wait "$SLOW" || true
+slow="$(cat "$WORK/slow.out")"
+echo "     player on a slower network: $slow"
+grep -e 'lip sync' "$WORK/slow.log" | sed 's/^/     /' || true
+unready=$(sed -n 's/.*unready=\([-0-9]*\).*/\1/p' <<<"$slow")
+[ "${unready:--1}" -ge 0 ] && [ "$unready" -le 25 ] && echo "ok   a slower network: the pictures are shown evenly ($unready % not in time)" || { echo "FAIL a slower network: ${unready:-?} % of the pictures came after their time"; fail=1; }
+[[ "$slow" == *" back=0 "* ]] && echo "ok   a slower network: nothing went back in time" || { echo "FAIL a slower network: a picture or sound went back in time"; fail=1; }
 exit $fail

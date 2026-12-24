@@ -464,6 +464,18 @@ static int64_t lead_for_picture(struct ctd_engine *e, struct live_clock *clock, 
 	return jump;
 }
 
+/* How much later than its time this picture is shown, after lead_for_picture: pictures that come too late are shown
+ * evenly until the sound has followed. */
+static uint64_t lag_for_picture(struct ctd_engine *e, struct live_clock *clock)
+{
+	const double before = clock->lead.lag_ns;
+	const double lag = av_lead_lag(&clock->lead, now_ns(e), e->video_delay_ns, eng_load_bool(&e->grouped));
+	if (lag >= 40e6 && before < 40e6)
+		eng_log(e, CTD_LOG_INFO, "lip sync: pictures come later now; they are shown %.0f ms after their time%s",
+			lag / 1e6, e->no_audio || e->no_audio_track ? "" : " until the sound has followed");
+	return (uint64_t)lag;
+}
+
 /* ------------------------------------------------------------ signal loss -- */
 
 /*
@@ -1827,7 +1839,8 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 				note_lateness(&e->late_video_ns, &e->late_video_set, now_ns(e), timestamp); /* A3 */
 				read_sei_timecode(e, frame, pts_ns, timestamp);                             /* S4 */
 				check_picture(e, picture, timestamp);                                       /* S16 */
-				put_picture(e, picture, timestamp, mapped); /* now, or after the delay (S1) */
+				/* now, or after the delay (S1); only OBS sees the lag */
+				put_picture(e, picture, timestamp + lag_for_picture(e, &clock), mapped);
 				av_frame_unref(frame);
 				av_frame_unref(gpu_copy);
 			}

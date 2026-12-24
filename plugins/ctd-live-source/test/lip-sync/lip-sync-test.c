@@ -97,6 +97,9 @@ static struct result play(double decode_ms, int slow_s, double slow_ms, int stal
 /* The seconds held() counts, and a stall after 3 s: nothing for this long, then all of it at once */
 static int from_s = 60, to_s = 120;
 static double stall_ms;
+/* From 15 s on every picture comes this much later (a slower network); the lag of its own a picture gets, the most */
+static double slower_ms, most_lag_ms;
+static bool with_lag = true, together;
 
 /* Ticks without a new picture in the last minute, for a camera whose clock starts with its first picture (no sound).
  * jitter_ms: each is up to this much later; every key_every-th takes key_ms more. Worst of a few phases.
@@ -105,6 +108,7 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 {
 	int worst = 0;
 	*lead_ms = 0.0;
+	most_lag_ms = 0.0;
 	for (int phase = 0; phase < 33; phase++) {
 		struct av_lead lead;
 		uint64_t queue[64];
@@ -118,7 +122,8 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 		for (int i = 0; i < count; i++) {
 			random = random * 1103515245u + 12345u;
 			const double extra = (double)(random >> 16 & 1023) / 1023.0 * jitter_ms +
-					     (key_every && i && i % key_every == 0 ? key_ms : 0.0);
+					     (key_every && i && i % key_every == 0 ? key_ms : 0.0) +
+					     (i >= 15 * 30 ? slower_ms : 0.0);
 			const int64_t t = start + i * FRAME;
 			int64_t now = t + (int64_t)(extra * (double)MS);
 			const int64_t stall = start + 3000 * MS, over = stall + (int64_t)(stall_ms * (double)MS);
@@ -132,6 +137,12 @@ static int held(double jitter_ms, int key_every, double key_ms, bool with_lead, 
 				av_lead_picture(&lead, (uint64_t)now, (double)(now - t) - lead.lead_ns);
 			ready[i] = now;
 			stamp[i] = t + (int64_t)lead.lead_ns;
+			if (with_lead && with_lag) {
+				const double lag = av_lead_lag(&lead, (uint64_t)now, 0.0, together);
+				stamp[i] += (int64_t)lag;
+				if (lag / 1e6 > most_lag_ms)
+					most_lag_ms = lag / 1e6;
+			}
 		}
 		for (int64_t tick = start + phase * MS; tick < start + (count - 15) * FRAME; tick += FRAME) {
 			while (next < count && ready[next] <= tick && queued < 64)
@@ -175,8 +186,38 @@ int main(void)
 	for (stall_ms = 150; stall_ms <= 750; stall_ms += 100) {
 		held(3, 0, 0, true, &lead);
 		check(lead <= 60, "a stall just after the start adds no delay", lead);
+		check(most_lag_ms <= 20, "  nor do its pictures fall behind the sound", most_lag_ms);
 	}
 	stall_ms = 0;
+
+	from_s = 15;
+	to_s = 30;
+	slower_ms = 110;
+	with_lag = false;
+	n = held(20, 0, 0, true, &lead);
+	check(n > 20, "(the test sees the fault: a slower network, no lag, pictures held)", n);
+	with_lag = true;
+	n = held(20, 0, 0, true, &lead);
+	check(n <= 12, "the network gets 110 ms slower during a show: hardly any held", n);
+	check(most_lag_ms >= 90 && most_lag_ms <= 150, "  they are shown later by as much", most_lag_ms);
+	together = true;
+	n = held(20, 0, 0, true, &lead);
+	check(n <= 12, "  in a sync group too", n);
+	slower_ms = 0;
+	held(33, 0, 0, true, &lead);
+	check(most_lag_ms == 0, "in a sync group uneven pictures alone don't part a camera from the others",
+	      most_lag_ms);
+	together = false;
+	held(3, 240, 120, true, &lead);
+	check(most_lag_ms <= 20, "one slow keyframe doesn't put the others behind the sound", most_lag_ms);
+	slower_ms = 1500;
+	held(3, 0, 0, true, &lead);
+	check(most_lag_ms > 0 && most_lag_ms <= 300, "never more than 300 ms behind its time", most_lag_ms);
+	slower_ms = 60;
+	from_s = 60;
+	to_s = 120;
+	n = held(3, 0, 0, true, &lead);
+	check(n <= 1, "a minute later: none held", n);
 
 	for (int phase = 1; phase < 33; phase += 7) {
 		const struct result r = play(60, 0, 0, 0, 30, phase * MS);
