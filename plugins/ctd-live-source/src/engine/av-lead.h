@@ -78,6 +78,14 @@ static inline void av_lead_reset(struct av_lead *l)
 	l->lag_least = 1e18;
 }
 
+/* The clock moved for another reason: the same lead, everything else is measured afresh */
+static inline void av_lead_again(struct av_lead *l)
+{
+	const double lead_ns = l->lead_ns;
+	av_lead_reset(l);
+	l->lead_ns = lead_ns;
+}
+
 static inline void av_lead_look(struct av_lead *l, uint64_t now)
 {
 	l->look_ns = now;

@@ -45,6 +45,8 @@ bool delay_push_sound(struct delay_queue *q, const float *const planes[2], int f
 /* The oldest picture or sound if it is due at or before due_ns, taken off the queue; NULL otherwise. */
 struct delay_picture *delay_pop_picture(struct delay_queue *q, uint64_t due_ns);
 struct delay_sound *delay_pop_sound(struct delay_queue *q, uint64_t due_ns);
+/* Drops the pictures from pictures_ns on, and the sounds from sounds_ns on: a new timeline takes their place. */
+void delay_queue_cut(struct delay_queue *q, uint64_t pictures_ns, uint64_t sounds_ns);
 void delay_picture_free(struct delay_picture *p);
 void delay_sound_free(struct delay_sound *s);
 

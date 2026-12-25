@@ -82,6 +82,22 @@ costs a few held pictures. In a sync group it only starts when every picture com
 the others by as much. The log says "lip sync: pictures come later now; they are shown 110 ms after their time until the
 sound has followed". Tested by `test/lip-sync` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
 
+## A network about a second slower
+
+OBS takes sound at most 960 ms after its time and drops what comes later ("audio is lagging … Restarting source audio").
+Below that, from about 0.7 s, the lag above can't hold the pictures any more: they stutter, and the sound stays that far
+ahead of them. A phone over RTMP on a bad network can stay that far behind, and the clock starts over only at 3 s,
+because of HLS. So over RTSP the engine looks at every second of sound (`src/engine/far-behind.h`). When all of it came
+more than 0.5 s late for two seconds in a row, and some of it more than 0.7 s, sound and picture both play that much
+later: "the network got too slow: the camera plays 1430 ms later now, or its sound would be missing". Not when the camera is catching up
+after a stall and will be on time within 3 s. When everything has come at least 0.2 s too early for two seconds and it
+isn't getting earlier any more (or it is 1 s already), the camera skips that much: "the network is fast again: the
+camera skips 1419 ms, back to live". When it has to play later again within 10 s of that, the network swings, and it
+stays there for 30 s. Each way is one cut in sound and picture; what waited in the queue from there on is dropped, so
+nothing plays twice (this also when the clock starts over because everything came 3 s early). A camera without sound does
+the same by its pictures. In a timecode sync group the clock stays, or all other cameras would have to wait for this one:
+its sound is gone until the network recovers. Tested by `test/far-behind` and `test/relay-feed/e2e/clock-steps-e2e.sh`.
+
 ## 10-bit and HDR cameras
 
 A phone with HDR on sends 10-bit H.265 (HLG, or PQ). `src/obs/picture-format.c` tells OBS the pixel format (P010 from a

@@ -23,6 +23,7 @@
 #include "av-lead.h"
 #include "clock-steps.h"
 #include "delay-queue.h"
+#include "far-behind.h"
 #include "hw-decode.h"
 #include "ltc.h"
 #include "tc-text.h"
@@ -175,6 +176,10 @@ struct ctd_engine {
 	double audio_delay_ns;         /* applied: moves toward the setting by stretching the audio */
 	double audio_delay_pending_ns; /* what the frame being stretched adds, before the next one is stamped */
 	int video_step_wait;           /* frames until the next single-frame step */
+	uint64_t picture_out_ns;       /* the last picture handed out */
+	uint64_t sound_out_ns;         /* and where the last sound ended */
+	bool cut_pictures; /* a new timeline: pictures and sounds before the end of the old one are dropped */
+	bool cut_sounds;
 	long limit_logged_ms;
 	bool no_video_track; /* the session plays no video (none in the stream, or no decoder): its delay can't move */
 	bool no_audio_track; /* the same for audio */
@@ -337,6 +342,8 @@ struct live_clock {
 	double target_ns;
 	double correction_ns_per_s; /* the offset's current rate of change; positive slows playback down */
 	struct av_lead lead;        /* later by as long as the pictures take (av-lead.h) */
+	bool rtsp;                  /* comes as it is sent, not in bursts like HLS: the next one works */
+	struct far_behind far;      /* later by as long as the network takes (far-behind.h) */
 };
 
 /* Everything later by ns: the lateness it measures, and the target, move with it */
@@ -363,6 +370,7 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->target_set = false;
 		clock->correction_ns_per_s = 0.0;
 		av_lead_reset(&clock->lead);
+		memset(&clock->far, 0, sizeof(clock->far));
 		return now;
 	}
 
@@ -381,6 +389,9 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 		clock->correction_ns_per_s = 0.0;
 		clock->last_ns = now;
 		av_lead_reset(&clock->lead);
+		far_behind_look(&clock->far);
+		if (drift > 0)
+			clock->far.moved = true;
 		return (uint64_t)mapped;
 	}
 
@@ -423,6 +434,19 @@ static uint64_t live_clock_stamp(struct live_clock *clock, uint64_t now, int64_t
 	return (uint64_t)mapped;
 }
 
+/* A new timeline takes the place of what waits in the queue from this clock time on. Pictures and sounds never go back
+ * in time: what is before the last one that stays is dropped (put_picture, sound_after_cut). */
+static void cut_queue(struct ctd_engine *e, uint64_t timestamp)
+{
+	if (!e->pace)
+		return;
+	const uint64_t sounds_ns = timestamp + (uint64_t)e->audio_delay_ns;
+	delay_queue_cut(&e->delay, timestamp + (uint64_t)e->video_delay_ns, sounds_ns);
+	if (e->hold_count && e->hold_ts >= sounds_ns)
+		e->hold_count = 0;
+	e->cut_pictures = e->cut_sounds = true;
+}
+
 /* Stamps one outgoing frame, logging and counting a snap. F15: a snap is the moment delay would have started to
  * accumulate in the stock source, so the log tells that story afterwards. */
 static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int64_t pts_ns)
@@ -434,12 +458,46 @@ static uint64_t stamp_frame(struct ctd_engine *e, struct live_clock *clock, int6
 		eng_log(e, CTD_LOG_INFO, "drift %+lld ms exceeded cap — snapping to live edge",
 			(long long)(lateness / 1000000));
 		eng_inc_long(&e->resyncs);
+		cut_queue(e, timestamp);
 	}
 	/* R6: what the stats show */
 	eng_store_long(&e->lateness_ms, (long)((clock->average_set ? clock->average_ns : 0.0) / 1e6));
 	eng_store_long(&e->target_ms, clock->target_set ? (long)(clock->target_ns / 1e6) : LONG_MIN);
 	eng_store_long(&e->correction_ppm, (long)(clock->correction_ns_per_s / 1e3)); /* ns/s → parts per million */
 	return timestamp;
+}
+
+/* A network that stays so slow that OBS would drop the sound, or is fast again after that (far-behind.h): sound and picture
+ * both move. Every sound, or every picture of a camera without any, after stamp_frame. Returns by how much. */
+static int64_t move_far_behind(struct ctd_engine *e, struct live_clock *clock, uint64_t timestamp)
+{
+	if (!clock->rtsp)
+		return 0;
+	if (eng_load_bool(&e->grouped)) {
+		far_behind_look(&clock->far); /* the group's other cameras would all have to wait for this one */
+		return 0;
+	}
+	const uint64_t now = now_ns(e);
+	const double late = (double)((int64_t)now - (int64_t)timestamp) - e->audio_delay_ns;
+	const int64_t move = (int64_t)far_behind_sound(&clock->far, now, late, clock->lead.lead_ns);
+	if (!move)
+		return 0;
+	/* the target stays, as after a snap */
+	clock->offset_ns += move;
+	clock->average_set = false;
+	av_lead_again(&clock->lead);
+	e->late_video_ns -= (double)move; /* A3 compares the two */
+	e->late_audio_ns -= (double)move;
+	if (move > 0)
+		eng_log(e, CTD_LOG_INFO,
+			"the network got too slow: the camera plays %lld ms later now, or its sound would be missing",
+			(long long)(move / 1000000));
+	else
+		eng_log(e, CTD_LOG_INFO, "the network is fast again: the camera skips %lld ms, back to live",
+			(long long)(-move / 1000000));
+	eng_inc_long(&e->resyncs);
+	cut_queue(e, timestamp + (uint64_t)move);
+	return move;
 }
 
 /* Lip sync (av-lead.h): when pictures are ready after their time, sound and picture both move later. Returns by how
@@ -856,6 +914,7 @@ static void hand_out_picture(struct ctd_engine *e, const AVFrame *picture, uint6
 {
 	if (!e->cb.video)
 		return;
+	e->picture_out_ns = timestamp;
 	if (e->cb.video(e->cb.opaque, picture, timestamp)) {
 		note_media(e);
 		note_video_frame(e, picture->width, picture->height);
@@ -870,6 +929,7 @@ static void hand_out_picture(struct ctd_engine *e, const AVFrame *picture, uint6
 
 static void hand_out_sound(struct ctd_engine *e, const float *const planes[2], int frames, uint64_t timestamp)
 {
+	e->sound_out_ns = timestamp + (uint64_t)frames * NS_PER_S / 48000;
 	if (e->cb.audio)
 		e->cb.audio(e->cb.opaque, planes, frames, timestamp);
 	measure_audio(e, planes, frames);
@@ -988,6 +1048,11 @@ static void put_picture(struct ctd_engine *e, const AVFrame *picture, uint64_t t
 		return;
 	}
 	timestamp += (uint64_t)e->video_delay_ns;
+	if (e->cut_pictures) {
+		if (timestamp <= (e->delay.pictures_tail ? e->delay.pictures_tail->timestamp_ns : e->picture_out_ns))
+			return;
+		e->cut_pictures = false;
+	}
 	if (e->video_delay_ns <= 0 && !e->delay.pictures && !e->pace) {
 		publish_delay(e);
 		hand_out_picture(e, picture, timestamp);
@@ -1049,6 +1114,7 @@ static double step_audio_delay(struct ctd_engine *e, double frame_s)
 #define HOLD_SAMPLES 240                    /* 5 ms at 48 kHz: the fade length, and what is held back */
 #define GAP_MIN_NS 5000000ll                /* A2: a hole longer than 5 ms is filled */
 #define GAP_MAX_NS 1000000000ll             /* longer than 1 s is a new timeline, not a hole */
+#define CUT_HOLE_NS 75000000ull
 static const double ns_per_sample = 1e9 / AUDIO_RATE;
 
 static void output_audio(struct ctd_engine *e, const float *left, const float *right, int frames, uint64_t ts)
@@ -1177,6 +1243,22 @@ static void emit_audio(struct ctd_engine *e, const float *const in[2], int frame
 	memcpy(e->hold[1], right + now_out, (size_t)keep * sizeof(float));
 	e->hold_count = keep;
 	e->hold_ts = ts + (uint64_t)(now_out * ns_per_sample);
+}
+
+/* After cut_queue: whether this sound comes after what stays. A short hole is left, or OBS would take the two for one
+ * and play what follows that much late (its TS_SMOOTHING_THRESHOLD, 70 ms). */
+static bool sound_after_cut(struct ctd_engine *e, uint64_t timestamp)
+{
+	if (!e->cut_sounds)
+		return true;
+	const struct delay_sound *last = e->delay.sounds_tail;
+	uint64_t end = last ? last->timestamp_ns + (uint64_t)last->frames * NS_PER_S / 48000 : e->sound_out_ns;
+	if (e->hold_count)
+		end = e->hold_ts + (uint64_t)(e->hold_count * ns_per_sample);
+	if (timestamp < end + CUT_HOLE_NS)
+		return false;
+	e->cut_sounds = false;
+	return true;
 }
 
 /* A3: an average of how late each track runs, from every stamped frame */
@@ -1726,6 +1808,7 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 	eng_store_long(&e->picture_grid_ready, 0); /* a new session: no picture of it yet */
 	connected = true;
 	clock_steps_reset(&steps, now_ns(e));
+	clock.rtsp = rtsp;
 
 	while (!stopping(e) && !eng_load_bool(&e->reconnect_now)) {
 		/* every read gets a fresh stall deadline */
@@ -1835,6 +1918,8 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 				measure_picture(e, picture);
 				const int64_t pts_ns = frame_time_ns(frame, packet->dts, stream->time_base);
 				uint64_t timestamp = stamp_frame(e, &clock, pts_ns);
+				if (!adec)
+					timestamp += (uint64_t)move_far_behind(e, &clock, timestamp);
 				timestamp += (uint64_t)lead_for_picture(e, &clock, timestamp, adec != NULL);
 				note_lateness(&e->late_video_ns, &e->late_video_set, now_ns(e), timestamp); /* A3 */
 				read_sei_timecode(e, frame, pts_ns, timestamp);                             /* S4 */
@@ -1889,9 +1974,10 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 							norm.previous_description, norm.description);
 					if (samples > 0) {
 						const bool fresh_clock = !clock.established;
-						const uint64_t stamped = stamp_frame(e, &clock,
-										     frame_time_ns(frame, packet->dts,
-												   stream->time_base));
+						uint64_t stamped = stamp_frame(e, &clock,
+									       frame_time_ns(frame, packet->dts,
+											     stream->time_base));
+						stamped += (uint64_t)move_far_behind(e, &clock, stamped);
 						const uint64_t now = now_ns(e);
 						note_lateness(&e->late_audio_ns, &e->late_audio_set, now, stamped);
 						check_sound(e, (const float *)planes[0], (const float *)planes[1],
@@ -1900,12 +1986,15 @@ static bool run_session(struct ctd_engine *e, const char *url, const char *strea
 							(uint64_t)((int64_t)stamped + (int64_t)lock_audio(e, frame_s) +
 								   (int64_t)e->audio_delay_ns);
 						/* a snap or a new clock is a new timeline: no hole to fill across it */
-						const long resyncs = eng_load_long(&e->resyncs);
-						const bool new_timeline = fresh_clock || resyncs != e->seen_resyncs;
-						e->seen_resyncs = resyncs;
-						const float *const out[2] = {(const float *)planes[0],
-									     (const float *)planes[1]};
-						emit_audio(e, out, samples, timestamp, new_timeline);
+						if (sound_after_cut(e, timestamp)) {
+							const long resyncs = eng_load_long(&e->resyncs);
+							const bool new_timeline = fresh_clock ||
+										  resyncs != e->seen_resyncs;
+							e->seen_resyncs = resyncs;
+							const float *const out[2] = {(const float *)planes[0],
+										     (const float *)planes[1]};
+							emit_audio(e, out, samples, timestamp, new_timeline);
+						}
 						note_audio_frame(e, frame->sample_rate, frame->ch_layout.nb_channels);
 						eng_inc_long(&e->audio_frames);
 					}

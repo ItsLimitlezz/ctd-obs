@@ -8,7 +8,8 @@ sends TRACK's (audio or video) last RTCP sender report again, its wall clock tim
 reports are moved too. FFmpeg moves the track's timestamps with it, as with a phone whose network got better. A
 picture's step never comes on a keyframe (one every 120 pictures). Tracks are the channels in SDP order: video, audio.
 
-slow:SECONDS:MS instead makes the network slower from then on: everything comes MS later, and up to 20 ms unevenly.
+slow:SECONDS:MS[:SECONDS] instead makes the network slower from then on (until the second SECONDS): everything comes MS
+later, and up to 20 ms unevenly.
 """
 import queue
 import random
@@ -56,6 +57,7 @@ def main():
     args = [a for a in sys.argv[3:] if not a.startswith("slow:")]
     slow = [a.split(":")[1:] for a in sys.argv[3:] if a.startswith("slow:")]
     slow_from, slow_s = (float(slow[0][0]), int(slow[0][1]) / 1000) if slow else (1e9, 0.0)
+    slow_until = float(slow[0][2]) if slow and len(slow[0]) > 2 else 1e9
     steps = [(("video", "audio").index(t), float(s), int(ms)) for t, s, ms in (a.split(":") for a in args)]
     listener = socket.create_server(("127.0.0.1", int(sys.argv[1])))
     client, _ = listener.accept()
@@ -86,7 +88,7 @@ def main():
                 last[track] = data
                 data = moved(data, by[track])
             now = time.monotonic()
-            late = slow_s + random.random() * 0.02 if first and now - first >= slow_from else 0.0
+            late = slow_s + random.random() * 0.02 if first and slow_from <= now - first < slow_until else 0.0
             waiting.put((now + late, b"$" + struct.pack(">BH", channel, len(data)) + data))
             if report:
                 continue
