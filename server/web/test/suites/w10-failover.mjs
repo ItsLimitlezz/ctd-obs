@@ -6,6 +6,9 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   const pill = (p, name) => p.textContent(`${F} [data-camera="${name}"] .pill`);
   const opts = (p, sel) => p.$$eval(`${sel} option`, (o) => o.map((x) => ({ value: x.value, text: x.textContent, off: x.disabled })));
 
+  // the backups the page shows: it draws them a moment after the engine has them, and an edit goes by what is shown
+  const shows = (names) => until(async () => (await page.$$eval(`${F} [data-backup]`, (els) => els.map((e) => e.dataset.backup).join())) === names);
+
   await openNav(page, 'failover');
   check(await until(async () => (await page.$$(`${F} [data-camera]`)).length === 2), 'failover: the cameras are listed');
   check(!(await page.isChecked('#fo-main-on')), 'failover: off until it is turned on');
@@ -28,19 +31,23 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   check(await until(() => f().scenes.length === 1), 'failover: add a backup for every camera');
   await page.selectOption('#fo-main-add', 'Cam B');
   check(await until(() => f().scenes.map((s) => s.name).join() === 'BRB,Cam B'), 'failover: add another');
+  await shows('BRB,Cam B');
   await page.click('#fo-main-up-1');
   check(await until(() => f().scenes.map((s) => s.name).join() === 'Cam B,BRB'), 'failover: move it up');
+  await shows('Cam B,BRB');
   await page.click('#fo-main-remove-0');
   check(await until(() => f().scenes.map((s) => s.name).join() === 'BRB'), 'failover: remove it');
   // two edits before the first one is answered
+  await shows('BRB');
   const sent = fake.state.failoverSets.length;
   await page.$eval('#fo-main-add', (e) => { for (const v of ['Cam A', 'Cam B']) { e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } });
   check(await until(() => fake.state.failoverSets.length === sent + 2) && f().scenes.map((s) => s.name).join() === 'BRB,Cam A,Cam B', 'failover: two quick additions are both kept');
-  await until(() => page.isVisible('#fo-main-remove-2'));
+  await shows('BRB,Cam A,Cam B');
   await page.evaluate(() => { document.getElementById('fo-main-remove-1').click(); document.getElementById('fo-main-remove-2').click(); });
   check(await until(() => fake.state.failoverSets.length === sent + 4) && f().scenes.map((s) => s.name).join() === 'BRB', 'failover: two quick removals too');
 
   // a camera fails while a list is in use: its state changes, the list stays as it is
+  await shows('BRB');
   await page.focus(a);
   await page.$eval(a, (e) => { e.dataset.same = '1'; });
   fake.plugins['w10-failover'].failed('CTD cam A', 'Cam B', 'Switched to Cam B: CTD cam A lost its signal');
