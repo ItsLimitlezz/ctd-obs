@@ -32,6 +32,13 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   check(await until(() => f().scenes.map((s) => s.name).join() === 'Cam B,BRB'), 'failover: move it up');
   await page.click('#fo-main-remove-0');
   check(await until(() => f().scenes.map((s) => s.name).join() === 'BRB'), 'failover: remove it');
+  // two edits before the first one is answered
+  const sent = fake.state.failoverSets.length;
+  await page.$eval('#fo-main-add', (e) => { for (const v of ['Cam A', 'Cam B']) { e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } });
+  check(await until(() => fake.state.failoverSets.length === sent + 2) && f().scenes.map((s) => s.name).join() === 'BRB,Cam A,Cam B', 'failover: two quick additions are both kept');
+  await until(() => page.isVisible('#fo-main-remove-2'));
+  await page.evaluate(() => { document.getElementById('fo-main-remove-1').click(); document.getElementById('fo-main-remove-2').click(); });
+  check(await until(() => fake.state.failoverSets.length === sent + 4) && f().scenes.map((s) => s.name).join() === 'BRB', 'failover: two quick removals too');
 
   // a camera fails while a list is in use: its state changes, the list stays as it is
   await page.focus(a);

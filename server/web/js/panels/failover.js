@@ -44,10 +44,11 @@ export const panel = {
     let changes = 0; // an answer asked for before a change is out of date
     let saving = Promise.resolve();
 
-    function save(patch) {
+    // what to change, or a function that says it from the state as the changes before it left it
+    function save(change) {
       changes++;
       saving = saving.then(async () => {
-        const r = await ui.attempt(() => obs.vendor('SetFailover', patch), t('Camera failover'));
+        const r = await ui.attempt(() => obs.vendor('SetFailover', typeof change === 'function' ? change() : change), t('Camera failover'));
         changes++;
         if (r && r.ok) return show(r);
         if (r) ui.toast(r.error || t("That couldn't be saved."), 'error');
@@ -81,7 +82,8 @@ export const panel = {
       const scenes = scenesOf(c);
       const known = new Map(scenes.map((s) => [s.name, s]));
       const list = own.scenes.map((s) => s.name);
-      const saveList = (next) => save(c.patch({ scenes: next.map((name) => ({ name })) }));
+      // the whole list is sent, so each edit starts from the latest one: two quick ones must not undo each other
+      const saveList = (edit) => save(() => c.patch({ scenes: edit(c.of(state).scenes.map((s) => s.name)).map((name) => ({ name })) }));
       const said = (name) => (known.has(name) ? sceneLabel(known.get(name), names) : t('{name} (no longer there)', { name }));
       const hasBackup = list.length > 0 || state.cameras.some((cam) => cam[c.target]);
 
@@ -101,11 +103,11 @@ export const panel = {
               ],
               onchange: (value) => saveCamera(cam.source, { [c.target]: value }) }) }));
       };
-      const move = (i, by) => {
-        const next = [...list];
-        next.splice(i + by, 0, next.splice(i, 1)[0]);
-        saveList(next);
-      };
+      const move = (name, by) => saveList((names) => {
+        const i = names.indexOf(name);
+        if (i >= 0 && i + by >= 0) names.splice(i + by, 0, names.splice(i, 1)[0]);
+        return names;
+      });
       return h('div', { class: 'stack' },
         ui.toggle({ id: `fo-${c.id}-on`, checked: own.enabled, onchange: (enabled) => save(c.patch({ enabled })),
           label: c.id === 'main' ? t('Switch by itself when a camera on air fails') : t('Switch the vertical canvas by itself when its camera fails') }),
@@ -119,12 +121,12 @@ export const panel = {
         list.length ? h('ol', { class: 'ctd-list fo-backups' }, list.map((name, i) => h('li', { class: 'ctd-row', 'data-backup': name },
           h('div', { class: 'ctd-row-main' }, h('span', { class: 'ctd-name' }, `${i + 1}. ${said(name)}`)),
           h('div', { class: 'row' },
-            ui.iconButton({ icon: 'up', id: `fo-${c.id}-up-${i}`, label: t('Move {name} up', { name }), attrs: { disabled: i === 0 }, onclick: () => move(i, -1) }),
-            ui.iconButton({ icon: 'down', id: `fo-${c.id}-down-${i}`, label: t('Move {name} down', { name }), attrs: { disabled: i === list.length - 1 }, onclick: () => move(i, 1) }),
-            ui.iconButton({ icon: 'trash', id: `fo-${c.id}-remove-${i}`, label: t('Remove {name}', { name }), onclick: () => saveList(list.filter((n) => n !== name)) }))))) : null,
+            ui.iconButton({ icon: 'up', id: `fo-${c.id}-up-${i}`, label: t('Move {name} up', { name }), attrs: { disabled: i === 0 }, onclick: () => move(name, -1) }),
+            ui.iconButton({ icon: 'down', id: `fo-${c.id}-down-${i}`, label: t('Move {name} down', { name }), attrs: { disabled: i === list.length - 1 }, onclick: () => move(name, 1) }),
+            ui.iconButton({ icon: 'trash', id: `fo-${c.id}-remove-${i}`, label: t('Remove {name}', { name }), onclick: () => saveList((names) => names.filter((n) => n !== name)) }))))) : null,
         ui.select({ id: `fo-${c.id}-add`, label: t('Add a backup'), value: '',
           options: [{ value: '', label: t('Add a backup…') }, ...scenes.filter((s) => !list.includes(s.name)).map((s) => ({ value: s.name, label: sceneLabel(s, names) }))],
-          onchange: (value) => value && saveList([...list, value]) }));
+          onchange: (value) => value && saveList((names) => (names.includes(value) ? names : [...names, value])) }));
     }
 
     // ---- what counts as failed, and the waits: the same for both canvases
