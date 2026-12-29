@@ -14,6 +14,7 @@
 #include "sync-groups.h"
 #include "obs-watch.h"
 #include "webhook.h"
+#include "ws-failover.h"
 #include "ws-parity.h"
 #include "ws-profiles.h"
 #include "ws-props.h"
@@ -830,6 +831,7 @@ void ws_vendor_register(void)
 			ws_relay_register(register_request) &&    /* F7: CTD Relay pairing from CTD OBS Web */
 			ws_props_register(register_request) &&    /* CTD OBS Web: Properties dialogs, file pickers */
 			ws_profiles_register(register_request) && /* CTD OBS Web: Profile and Scene Collection menus */
+			ws_failover_register(register_request) && /* CTD OBS Web: failover, from the page */
 			ws_parity_register(register_request);     /* CTD OBS Web: the rest obs-websocket 5 lacks */
 	blog(ok ? LOG_INFO : LOG_WARNING, "[CTD] live-source: obs-websocket vendor \"ctd\" %s",
 	     ok ? "registered" : "partly registered");

@@ -240,6 +240,17 @@ enum fo_reason fo_classify(const struct fo_config *c, const struct fo_sample *s)
 	return FO_OK;
 }
 
+void fo_sample_relay(struct fo_sample *s, bool showing, bool live, long starting_ms, int online)
+{
+	s->has_signal = true;
+	s->assumed = false;
+	if (showing && live)
+		return;
+	/* hidden, or just shown and still connecting: it is what CTD Relay says it is, and fine when Relay doesn't know */
+	s->assumed = online != 0 && (!showing || (starting_ms > 0 && starting_ms < FO_RELAY_START_MS));
+	s->has_signal = s->assumed;
+}
+
 void fo_state_init(struct fo_state *st)
 {
 	memset(st, 0, sizeof(*st));
@@ -301,7 +312,9 @@ void fo_observe(struct fo_state *st, const struct fo_config *c, const struct fo_
 		src->reason = fo_classify(c, s);
 		if (src->reason == FO_OK) {
 			src->down_since_ms = 0;
-			if (!src->ok_since_ms)
+			if (s->assumed)
+				src->ok_since_ms = 0;
+			else if (!src->ok_since_ms)
 				src->ok_since_ms = now;
 		} else {
 			src->ok_since_ms = 0;
@@ -365,6 +378,17 @@ static bool scene_healthy(const struct fo_state *st, const struct fo_scene *scen
 	return true;
 }
 
+/* healthy, and seen to be: nothing in it is only assumed to be fine */
+static bool scene_proven(const struct fo_state *st, const struct fo_scene *scene)
+{
+	for (size_t i = 0; i < scene->source_count; i++) {
+		const struct fo_source_state *src = find_source_const(st, scene->sources[i]);
+		if (src && !src->ok_since_ms)
+			return false;
+	}
+	return true;
+}
+
 /* the watched source on this scene that has been down longest (past the delay), or NULL */
 static const struct fo_source_state *down_on(const struct fo_state *st, const struct fo_config *c,
 					     const struct fo_scene *scene, uint64_t now_ms)
@@ -394,6 +418,31 @@ static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs
 	if (*cs->overridden && !same(program, cs->overridden))
 		cs->overridden[0] = '\0';
 	copy_name(cs->program, program);
+}
+
+/* Where a canvas goes when that source on its program scene is down: the source's own scene there if it is fit to show,
+ * else the first fallback scene that is; NULL when there is none. */
+static const struct fo_scene *pick_scene(const struct fo_state *st, const struct fo_config *c, enum fo_canvas which,
+					 const struct fo_world *w, const char *source, bool *by_target)
+{
+	const struct fo_canvas_config *cc = &c->canvas[which];
+	struct fo_rule rule;
+	*by_target = false;
+	if (fo_rule_for(c, source, &rule) && *rule.target[which] && !same(rule.target[which], w->program)) {
+		const struct fo_scene *target = find_scene(w, rule.target[which]);
+		if (target && scene_healthy(st, target)) {
+			*by_target = true;
+			return target;
+		}
+	}
+	for (size_t i = 0; i < cc->scene_count; i++) {
+		if (same(cc->scenes[i], w->program))
+			continue;
+		const struct fo_scene *candidate = find_scene(w, cc->scenes[i]);
+		if (candidate && scene_healthy(st, candidate))
+			return candidate;
+	}
+	return NULL;
 }
 
 /* What to do about one canvas. `waiting`: a linked scene is moving this canvas, so no switch of its own now. */
@@ -459,7 +508,8 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 			return;
 		}
 		if (!trigger || trigger->reason != FO_OK || !trigger->ok_since_ms ||
-		    now_ms - trigger->ok_since_ms < (uint64_t)c->return_after_ms || !scene_healthy(st, origin))
+		    now_ms - trigger->ok_since_ms < (uint64_t)c->return_after_ms || !scene_healthy(st, origin) ||
+		    !scene_proven(st, origin))
 			return;
 		out->action = FO_RETURN;
 		copy_name(out->from, program);
@@ -471,24 +521,8 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 	if (same(program, cs->overridden))
 		return; /* the operator put this scene back on air knowing its feed is down */
 
-	/* where to: the source's own scene on this canvas if it is fit to show, else the first fallback scene that is */
-	struct fo_rule rule;
-	const struct fo_scene *to = NULL;
 	bool by_target = false;
-	if (fo_rule_for(c, dead->source, &rule) && *rule.target[which] && !same(rule.target[which], program)) {
-		const struct fo_scene *target = find_scene(w, rule.target[which]);
-		if (target && scene_healthy(st, target)) {
-			to = target;
-			by_target = true;
-		}
-	}
-	for (size_t i = 0; i < cc->scene_count && !to; i++) {
-		if (same(cc->scenes[i], program))
-			continue;
-		const struct fo_scene *candidate = find_scene(w, cc->scenes[i]);
-		if (candidate && scene_healthy(st, candidate))
-			to = candidate;
-	}
+	const struct fo_scene *to = pick_scene(st, c, which, w, dead->source, &by_target);
 	if (!to)
 		return; /* nowhere better to go: stay, and look again next tick */
 	out->action = FO_SWITCH;
@@ -579,6 +613,44 @@ void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_w
 		vertical_out->canvas = FO_VERTICAL;
 		vertical_out->action = FO_NONE;
 	}
+}
+
+static size_t keep(const char *source, const char **out, size_t count, size_t max)
+{
+	for (size_t i = 0; i < count; i++) {
+		if (same(out[i], source))
+			return count;
+	}
+	if (count < max)
+		out[count++] = source;
+	return count;
+}
+
+size_t fo_keep_playing(const struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES],
+		       const char **out, size_t max)
+{
+	size_t count = 0;
+	for (int which = 0; which < FO_CANVASES; which++) {
+		const struct fo_canvas_state *cs = &st->canvas[which];
+		if (!c->canvas[which].enabled || w[which].off || !w[which].program)
+			continue;
+		const struct fo_scene *on_air = find_scene(&w[which], w[which].program);
+		for (size_t i = 0; on_air && i < on_air->source_count; i++) {
+			if (fo_source_reason(st, on_air->sources[i]) == FO_OK || same(cs->overridden, on_air->name))
+				continue;
+			bool by_target;
+			const struct fo_scene *next =
+				pick_scene(st, c, (enum fo_canvas)which, &w[which], on_air->sources[i], &by_target);
+			for (size_t k = 0; next && k < next->source_count; k++)
+				count = keep(next->sources[k], out, count, max);
+		}
+		const struct fo_scene *left = cs->active ? find_scene(&w[which], cs->from) : NULL;
+		for (size_t k = 0; left && k < left->source_count; k++)
+			count = keep(left->sources[k], out, count, max);
+		if (left && *cs->source)
+			count = keep(cs->source, out, count, max); /* after a second switch: the backup that died */
+	}
+	return count;
 }
 
 void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now_ms)

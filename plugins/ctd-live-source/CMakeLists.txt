@@ -71,6 +71,7 @@ target_sources(
     src/sync/sync-plan.c
     src/obs/webhook.c
     src/obs/ws-vendor.c
+    src/obs/ws-failover.c
     src/obs/ws-parity.c
     src/obs/ws-relay.c
     src/obs/ws-props.c

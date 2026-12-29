@@ -14,7 +14,7 @@ const json = (res, body) => res.writeHead(200, { 'content-type': 'application/js
 
 // hidden when supervised (Relay owns them) / kept (the OBS page)
 const HIDDEN = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs', 'ndi'];
-const KEPT = ['transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'];
+const KEPT = ['transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'failover', 'vertical'];
 const DOCKS = ['scenes', 'sources', 'mixer', 'transitions', 'controls'];
 
 function serve(fake, supervised) {
