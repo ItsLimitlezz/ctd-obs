@@ -46,6 +46,9 @@ import { createIdentityChecker, isLoopback } from './identity.mjs';
 import { createObsLink, obsAuth } from './obs-link.mjs';
 import * as recordings from './recordings.mjs';
 
+// what may wait for a page that doesn't read (it gets some 100 kB a second at most)
+const MAX_UNSENT_BYTES = 8 * 1024 * 1024;
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml',
@@ -602,6 +605,9 @@ export function createWebServer(opts = {}) {
     // health: loopback only, no identity (Relay Pro's supervisor asks it); nothing secret in it
     if (path === '/healthz') {
       if (!isLoopback(req.socket.remoteAddress)) return send(res, 403, 'Forbidden');
+      // A frozen CTD OBS: no answer at all. That is what Relay Pro's supervisor takes for a hung child (it restarts
+      // one that is silent and sends nothing); any status, a 503 too, would count as alive.
+      if (obsLink && obsLink.frozen()) return req.socket.destroy();
       const body = obsLink ? obsLink.health() : { ok: false, obs: 'starting', outputs: { landscape: 'stopped', vertical: 'stopped' }, fps: 0, cpu: 0, skippedFrames: 0 };
       // 200 whenever this page can serve (Relay Pro proxies /obs/ only after that); whether CTD OBS itself is up is
       // in the body (ok, obs), which Relay Pro's status shows.
@@ -641,6 +647,7 @@ export function createWebServer(opts = {}) {
   // the page's obs-websocket, proxied to CTD OBS over loopback
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has('obswebsocket.json') ? 'obswebsocket.json' : false) });
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy()); // reset while it is refused: without this the whole server ends
     const target = splitTarget(req.url);
     const path = target ? localPath(target.pathname) : null;
     const refuse = (status, text) => {
@@ -675,7 +682,11 @@ export function createWebServer(opts = {}) {
           // passed on as is
         }
       }
-      if (client.readyState === WebSocket.OPEN) client.send(text);
+      if (client.readyState !== WebSocket.OPEN) return;
+      // a page that stopped reading (a phone asleep with its connection open) would pile up the audio meters here
+      // until the server is out of memory; it connects again by itself
+      if (client.bufferedAmount > MAX_UNSENT_BYTES) return client.terminate();
+      client.send(text);
     });
     client.on('message', (data) => {
       let text = data.toString();
@@ -716,7 +727,10 @@ export function createWebServer(opts = {}) {
     close() {
       if (obsLink) obsLink.stop();
       for (const c of wss.clients) c.terminate();
-      return new Promise((ok) => server.close(() => ok()));
+      return new Promise((ok) => {
+        server.close(() => ok());
+        server.closeAllConnections(); // a recording being downloaded would hold up the stop
+      });
     },
   };
 }

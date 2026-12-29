@@ -140,8 +140,9 @@ signed identity check, the `/ws` proxy). No Caddy and no tini; it can be exec'd.
 Behaviour: ready when `GET /healthz` on the web port answers 200. stdout is JSON lines only (the script's lifecycle
 steps and the web server's lines); CTD OBS's own log is in `<data dir>/ctd-obs/logs`. SIGTERM: CTD OBS stops its
 outputs, saves and quits, then the web server and the screen; exit 0 (well within Relay Pro's 30 s). If CTD OBS
-crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healthz` reports it; if the web server or
-the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
+crashes, it is started again with a backoff (1 s doubling to 30 s) while `/healthz` reports it. If CTD OBS hangs (12 s
+without an answer or a new frame), `/healthz` gives no answer, which Relay Pro takes for a hung child. If the web
+server stops after a minute or more, only it is started again; if it stops sooner, or the screen stops, the script exits 1; a configuration error exits 78 (don't restart). It runs as any user, with no
 capabilities and no-new-privileges; give the container 1 GB of `/dev/shm` for the browser source.
 
 **The seam (Relay Max).** In supervised mode the web server also answers calls from Relay's own server, never from
@@ -220,7 +221,7 @@ The Dockerfile's `ctd-obs` stage (`FROM scratch`) is CTD OBS as a **self-contain
   server). It must sit at `/opt/ctd-obs`.
 - `/out/usr/share/doc/ctd-obs`: the licence notices and source list (`server/NOTICES.md`, `write-notices.sh`).
 
-CI runs it on Relay Max's runtime base, `node:24.21.0-bookworm-slim` (Debian 12, glibc 2.36), unchanged, as
+CI runs it on Relay Max's runtime base, `node:24.24.0-bookworm-slim` (Debian 12, glibc 2.36), unchanged, as
 uid 568 (stage `bookworm-test`, `RUN_UID=568 server/test/supervised-test.sh`).
 
 From the product repository (ctd-live-server-pro, ctd-obs as a submodule at `ctd-obs/`):
@@ -234,7 +235,7 @@ docker build --build-context ctd-obs=docker-image://ctd-obs-bundle -t product .
 ```
 
 ```dockerfile
-FROM node:24.21.0-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 COPY --from=ctd-obs /out/ /
 # Relay Pro runs /opt/ctd-obs/bin/ctd-obs-server (RELAY_PRO_OBS_CMD); give the container 1 GB of /dev/shm
 ```

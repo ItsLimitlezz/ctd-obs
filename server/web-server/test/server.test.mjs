@@ -6,11 +6,13 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import WebSocket from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import { createFakeObs } from '../../web/test/fake-obs.mjs';
 import { createIdentityChecker, isLoopback, signIdentity } from '../identity.mjs';
 import { createWebServer } from '../server.mjs';
@@ -422,6 +424,117 @@ describe('health while CTD OBS is down', () => {
     t += 5000;
     assert.equal((await (await get(`http://127.0.0.1:${addr.port}/healthz`)).json()).obs, 'crashed');
     await web.close();
+  });
+});
+
+describe('health while CTD OBS is frozen', () => {
+  it('is silent when nothing is answered, or no new frame drawn, for 12 s, and back when it moves', async () => {
+    // an obs-websocket of our own: it answers GetStats as told
+    let mode = 'moves'; // moves | mute (no answers) | stuck (answers, draws nothing) | busy (refuses)
+    let frame = 0;
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1', handleProtocols: () => 'obswebsocket.json' });
+    await new Promise((ok) => wss.on('listening', ok));
+    wss.on('connection', (c) => {
+      c.send(JSON.stringify({ op: 0, d: { rpcVersion: 1 } }));
+      c.on('message', (raw) => {
+        const { op, d } = JSON.parse(raw.toString());
+        if (op === 1) return c.send(JSON.stringify({ op: 2, d: { negotiatedRpcVersion: 1 } }));
+        if (mode === 'mute') return;
+        if (mode === 'moves') frame++;
+        const ok = d.requestType === 'GetStats' && mode !== 'busy';
+        c.send(JSON.stringify({ op: 7, d: { requestId: d.requestId, requestType: d.requestType,
+          requestStatus: ok ? { result: true, code: 100 } : { result: false, code: 207 }, responseData: ok ? { activeFps: 30, renderTotalFrames: frame } : undefined } }));
+      });
+    });
+    let t = 1_000_000;
+    const env = { CTD_OBS_WS_PORT: String(wss.address().port), CTD_OBS_WS_PASSWORD_FILE: passwordFile };
+    const web = createWebServer({ env, log: quiet, obsLink: { pollMs: 20, now: () => t } });
+    const { port } = await web.listen(0, '127.0.0.1');
+    const health = () => get(`http://127.0.0.1:${port}/healthz`).then((r) => r.json(), () => 'silent');
+    const settle = () => new Promise((r) => setTimeout(r, 150));
+    try {
+      assert.equal((await until(async () => { const b = await health(); return b.fps === 30 && b; })).ok, true);
+      for (const bad of ['mute', 'stuck']) {
+        mode = bad;
+        await settle();
+        t += 11_000;
+        assert.equal((await health()).ok, true, `${bad} for 11 s`);
+        t += 2_000;
+        await settle();
+        assert.equal(await health(), 'silent', `${bad} for 13 s`);
+        mode = 'moves';
+        assert.equal((await until(async () => { const b = await health(); return b !== 'silent' && b; })).ok, true, `after ${bad}`);
+      }
+      mode = 'busy';
+      await settle();
+      t += 13_000;
+      await settle();
+      assert.equal((await health()).ok, true, 'refusing requests is an answer');
+    } finally {
+      await web.close();
+      for (const c of wss.clients) c.terminate();
+      await new Promise((ok) => wss.close(ok));
+    }
+  });
+});
+
+describe('connections that misbehave', () => {
+  let obs;
+  let web;
+  let port;
+  before(async () => {
+    obs = await startFakeObs();
+    ({ web, port } = await startWeb({ CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile }));
+  });
+  after(async () => {
+    await web.close();
+    await new Promise((ok) => obs.http.close(ok));
+  });
+
+  it('a refused WebSocket that is reset does not end the server', () => {
+    // when exactly the reset arrives is luck on a real connection, so the socket is a stand-in
+    const socket = new PassThrough();
+    web.server.emit('upgrade', { url: '/nope', headers: {}, socket: { remoteAddress: '127.0.0.1' } }, socket, Buffer.alloc(0));
+    assert.match(String(socket.read()), /^HTTP\/1\.1 404 /);
+    assert.doesNotThrow(() => socket.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })));
+    assert.ok(socket.destroyed);
+  });
+
+  it('a page that stops reading is disconnected before its messages fill the memory', async () => {
+    const upstream = new WebSocketServer({ port: 0, host: '127.0.0.1', handleProtocols: () => 'obswebsocket.json' });
+    await new Promise((ok) => upstream.on('listening', ok));
+    const other = await startWeb({ CTD_OBS_WS_PORT: String(upstream.address().port), CTD_OBS_WS_PASSWORD_FILE: passwordFile });
+    try {
+      const { ws, messages } = await wsOpen(`ws://127.0.0.1:${other.port}/ws`);
+      ws.on('error', () => {});
+      const closed = new Promise((ok) => ws.once('close', ok));
+      await until(() => upstream.clients.size === 2); // the server's own connection and the page's
+      ws._socket.pause();
+      const event = JSON.stringify({ op: 5, d: { pad: 'x'.repeat(1024 * 1024) } });
+      for (let i = 0; i < 40; i++) {
+        for (const c of upstream.clients) c.send(event);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await until(() => upstream.clients.size === 1);
+      assert.equal(upstream.clients.size, 1, 'the page was let go, the server keeps its own connection');
+      ws._socket.resume();
+      assert.equal(await closed, 1006);
+      assert.ok(messages.length < 30, `the rest was never sent (${messages.length} of 40 came)`);
+    } finally {
+      await other.web.close();
+      for (const c of upstream.clients) c.terminate();
+      await new Promise((ok) => upstream.close(ok));
+    }
+  });
+
+  it('stops at once while somebody is still connected (a recording being downloaded)', async () => {
+    const other = await startWeb({ CTD_OBS_WS_PORT: String(obs.port), CTD_OBS_WS_PASSWORD_FILE: passwordFile });
+    const s = netConnect(other.port, '127.0.0.1');
+    s.on('error', () => {});
+    await new Promise((ok) => s.write('GET / HTTP/1.1\r\nHost: x\r\n', ok)); // a request that never ends
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await Promise.race([other.web.close().then(() => 'stopped'), new Promise((r) => setTimeout(r, 3000, 'hangs'))]), 'stopped');
+    s.destroy();
   });
 });
 

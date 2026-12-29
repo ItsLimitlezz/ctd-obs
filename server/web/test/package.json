@@ -10,6 +10,6 @@
   "devDependencies": {
     "axe-core": "4.10.3",
     "playwright": "1.63.0",
-    "ws": "8.18.3"
+    "ws": "8.23.4"
   }
 }

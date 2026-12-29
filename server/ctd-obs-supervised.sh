@@ -280,19 +280,28 @@ export DISPLAY=":$(tr -dc '0-9' <"$display_file")"
 log xvfb "screen ready" display "$DISPLAY" screen "${CTD_OBS_SCREEN:-1920x1080x24}"
 
 # CTD OBS Web's server (logs JSON itself)
-if [ "${CTD_OBS_NO_WEB:-}" != "1" ]; then
+web_started=0
+start_web() {
 	CTD_OBS_WEB_PORT="$web_port" CTD_OBS_WEB_HOST="$web_host" CTD_OBS_WEB_BASE_PATH="$base_path" \
 		CTD_OBS_IDENTITY_FILE="${CTD_OBS_IDENTITY_FILE:-}" CTD_OBS_WS_PORT="$ws_port" \
 		CTD_OBS_WS_PASSWORD_FILE="$password_file" CTD_OBS_WEB_ROOT="$web_root" \
 		"${pdeath[@]}" "$node_bin" "$web_server" &
 	web_pid=$!
+	web_started=$SECONDS
 	log web-started "web server started" host "$web_host" port "$web_port"
+}
+if [ "${CTD_OBS_NO_WEB:-}" != "1" ]; then
+	start_web
 else
 	log web-off "web server off (CTD_OBS_NO_WEB=1)"
 fi
 
 obs_started=0
 start_obs() {
+	# The browser source's profile lock names this container and process. One left by a CTD OBS that was killed in
+	# another container (an update makes a new one) says "in use on another computer": browser sources stay blank.
+	# Nothing else uses this data folder, so whatever lock is here now is a leftover.
+	rm -f "${data_dir}"/ctd-obs/plugin_config/obs-browser/Singleton{Lock,Socket,Cookie}
 	if [ "${CTD_OBS_LOG_STDOUT:-}" = "1" ]; then
 		# shellcheck disable=SC2086 # CTD_OBS_ARGS is a list of arguments
 		"${pdeath[@]}" "$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} &
@@ -333,6 +342,12 @@ while true; do
 		start_obs
 	elif [ -n "$web_pid" ] && [ "$exited" = "$web_pid" ]; then
 		web_pid=""
+		# a crash after it had been up: only it starts again, the stream and the recording go on
+		if [ "$status" != 78 ] && [ $((SECONDS - web_started)) -ge 60 ]; then
+			log_json error web-exited "the web server stopped; starting it again" status "$status"
+			start_web
+			continue
+		fi
 		log_json error web-exited "the web server stopped" status "$status"
 		stop_all
 		[ "$status" = 78 ] && exit 78
