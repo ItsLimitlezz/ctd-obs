@@ -581,12 +581,16 @@ static obs_audio_data *FilterAudio(void *data, obs_audio_data *audio)
 	return audio; /* unchanged */
 }
 
+/* Video only, though it sends audio too: with OBS_SOURCE_AUDIO, libobs and the Filters window refuse it on every source
+ * without audio (scenes, groups, images). filter_audio is called whatever the flags say. */
+static constexpr uint32_t kFilterFlags = OBS_SOURCE_VIDEO;
+
 void RegisterFilter()
 {
 	obs_source_info info = {};
 	info.id = "ctd_ndi_filter";
 	info.type = OBS_SOURCE_TYPE_FILTER;
-	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO;
+	info.output_flags = kFilterFlags;
 	info.get_name = GetName;
 	info.create = Create;
 	info.destroy = Destroy;

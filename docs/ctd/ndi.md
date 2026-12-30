@@ -228,6 +228,9 @@ frontend use is `obs_frontend_get_user_config` and frontend events.
 ### Per-source senders: the NDI® Output filter
 
 - **Adding one:** right-click any source, scene or group ▸ **Filters** ▸ **+** ▸ **NDI® Output**.
+  - It is in the lower list (**Effect Filters**). It is registered as a video filter only: with OBS's audio flag too,
+    libobs refuses it on every source without audio (scenes, groups, images). So a source with no picture (a
+    microphone) can't have it.
   - Its settings are the **NDI sender name** (empty: the source's name) and **Send the source's audio**.
   - With an empty name, renaming the source renames the sender: it restarts under the new name within a moment. A
     sender with a name of its own isn't touched by a rename.
