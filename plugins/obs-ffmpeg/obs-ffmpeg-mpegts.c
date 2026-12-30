@@ -784,6 +784,9 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	if (!packet)
 		return 0;
 
+	/* CTD: the packet doesn't own its data (see mpegts_write_packet), so it is freed here, whatever happens below */
+	uint8_t *buf = packet->data;
+
 	//blog(LOG_DEBUG,
 	//     "size = %d, flags = %lX, stream = %d, "
 	//     "packets queued: %lu",
@@ -798,9 +801,7 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 		}
 	}
 	stream->total_bytes += packet->size;
-	uint8_t *buf = packet->data;
 	ret = av_interleaved_write_frame(stream->ff_data.output, packet);
-	av_freep(&buf);
 
 	if (ret < 0) {
 		ffmpeg_mpegts_log_error(LOG_WARNING, &stream->ff_data, "process_packet: Error writing packet: %s",
@@ -814,6 +815,7 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	}
 end:
 	av_packet_free(&packet);
+	av_freep(&buf);
 	return ret;
 }
 
@@ -1080,8 +1082,8 @@ static bool start(void *data)
 	struct ffmpeg_output *stream = data;
 
 	/* CTD: when a connection is lost, libobs starts the output again without a stop. What the lost one left behind goes
-	 * first: its connection was never closed (some 10 MB each time), and a packet still in the queue was written to
-	 * the new stream before that had its header, which crashed. "stopping" was set by the lost one's write thread. */
+	 * first: its contexts were never freed, and a packet still in the queue was written to the new stream before
+	 * that had its header, which crashed. "stopping" was set by the lost one's write thread. */
 	ffmpeg_mpegts_full_stop(stream);
 	os_atomic_set_bool(&stream->stopping, false);
 
@@ -1243,8 +1245,10 @@ static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream)
 
 	pthread_mutex_lock(&stream->write_mutex);
 
-	for (size_t i = 0; i < stream->packets.num; i++)
+	for (size_t i = 0; i < stream->packets.num; i++) {
+		av_freep(&stream->packets.array[i]->data); /* CTD: it isn't the packet's own */
 		av_packet_free(stream->packets.array + i);
+	}
 
 	da_free(stream->packets);
 

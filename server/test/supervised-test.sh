@@ -127,6 +127,10 @@ assert status == 200 and b"<html" in body.lower(), f"on the stripped path: {stat
 print("supervised: the page: 401 without an identity header, 200 with a signed one (/obs/ and /)")
 EOF
 
+# CTD OBS runs with a fixed limit for separately mapped memory: without it, it keeps what every closed encoder frees
+obs_env="$(docker exec "$name" sh -c 'for d in /proc/[0-9]*; do if [ "$(cat "$d/comm" 2>/dev/null)" = obs ]; then tr "\0" "\n" <"$d/environ"; fi; done')"
+grep -q '^GLIBC_TUNABLES=.*glibc\.malloc\.mmap_threshold=' <<<"$obs_env" || die "CTD OBS runs without glibc.malloc.mmap_threshold"
+
 # stdout: JSON lines only, and never the password
 docker logs "$name" >"$host_tmp/stdout.log" 2>"$host_tmp/stderr.log"
 "$python" - "$host_tmp/stdout.log" <<'EOF' || die "stdout isn't JSON lines"
