@@ -46,13 +46,10 @@ export function ensureStyles() {
 
 // ------------------------------------------------------------ canvas
 
-const canvasCache = new WeakMap();
-export async function getCanvas(obs, { fresh = false } = {}) {
-  if (!fresh && canvasCache.has(obs)) return canvasCache.get(obs);
+// asked each time: it changes when somebody sets another resolution
+export async function getCanvas(obs) {
   const r = await obs.call('GetVideoSettings');
-  const c = { width: r.baseWidth || 1920, height: r.baseHeight || 1080 };
-  canvasCache.set(obs, c);
-  return c;
+  return { width: r.baseWidth || 1920, height: r.baseHeight || 1080 };
 }
 
 export async function getTransform(obs, sceneName, sceneItemId) {

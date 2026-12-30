@@ -13,7 +13,7 @@ export function obsAuth(password, { challenge, salt }) {
   return b64sha(b64sha(password + salt) + challenge);
 }
 
-export function createObsLink({ url, password, log = () => {}, pollMs = 2000, soonMs = 250, startGraceMs = 120_000, now = Date.now }) {
+export function createObsLink({ url, password, log = () => {}, pollMs = 2000, soonMs = 250, startGraceMs = 120_000, frozenMs = 12_000, now = Date.now }) {
   const startedAt = now();
   let ws = null;
   let identified = false;
@@ -26,6 +26,11 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
   let pollTimer = null;
   let retryTimer = null;
   let supervisedSeen = false; // the plugin has answered GetSupervisedState as supervised
+  // a CTD OBS that hangs keeps its connection open: when it last answered, and when it last drew a new frame
+  let answeredAt = 0;
+  let drewAt = 0;
+  let frames = null;
+  let frozenSaid = false;
   let soonTimer = null; // a quicker look while the plugin hasn't said what OBS draws with yet (CTD OBS still loading)
 
   const call = (requestType, requestData = {}) =>
@@ -57,7 +62,13 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
 
   async function poll() {
     try {
-      const stats = await call('GetStats');
+      const stats = await call('GetStats').catch((err) => {
+        if (err.code !== undefined) answeredAt = drewAt = now(); // refused (busy with a scene collection): it's alive
+        throw err;
+      });
+      answeredAt = now();
+      if (stats.renderTotalFrames === undefined || stats.renderTotalFrames !== frames) drewAt = answeredAt;
+      frames = stats.renderTotalFrames;
       const next = {
         fps: Math.round((stats.activeFps || 0) * 100) / 100,
         cpu: Math.round((stats.cpuUsage || 0) * 10) / 10,
@@ -150,6 +161,8 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
         ws.send(JSON.stringify({ op: 1, d }));
       } else if (msg.op === 2) {
         identified = true;
+        answeredAt = drewAt = now();
+        frames = null;
         if (!everUp) log('info', 'connected to CTD OBS (obs-websocket)');
         everUp = true;
         poll();
@@ -191,6 +204,14 @@ export function createObsLink({ url, password, log = () => {}, pollMs = 2000, so
   connect();
 
   return {
+    // connected, but nothing has been answered, or no new frame drawn, for frozenMs: it hangs
+    frozen() {
+      const is = identified && now() - Math.min(answeredAt, drewAt) > frozenMs;
+      if (is && !frozenSaid) log('error', 'CTD OBS is connected but frozen: /healthz stays silent until it moves again');
+      if (!is && frozenSaid && identified) log('info', 'CTD OBS moves again');
+      frozenSaid = is;
+      return is;
+    },
     // the contract's /healthz body
     health() {
       const obs = identified ? 'running' : everUp ? 'crashed' : now() - startedAt < startGraceMs ? 'starting' : 'crashed';

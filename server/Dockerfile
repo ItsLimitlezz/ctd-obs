@@ -189,7 +189,7 @@ FROM scratch AS ctd-obs
 COPY --from=bundle /out/ /out/
 
 # CI only (.github/workflows/ctd-server.yaml): the bundle on Relay Max's runtime base, exactly as it runs there
-FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS bookworm-test
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS bookworm-test
 COPY --from=ctd-obs /out/ /
 
 # ---------------------------------------------------------------------------------------------------------------------
