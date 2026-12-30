@@ -438,6 +438,8 @@ void OBSBasicSettings::CtdNdiFillOutputs()
 	}
 	for (int column = 0; column < 3; column++) {
 		ctdNdiOutputs->resizeColumnToContents(column);
+		/* the width Qt works out leaves the theme's margin beside the checkbox out, which cuts the name short */
+		ctdNdiOutputs->setColumnWidth(column, ctdNdiOutputs->columnWidth(column) + 12);
 	}
 }
 
