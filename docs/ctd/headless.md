@@ -21,7 +21,8 @@ server, run remote". A step toward CTD Server.
   stage makes it a self-contained bundle (`server/bundle.sh`: every library down to glibc and its loader, Xvfb, Mesa,
   Qt's plugins, CEF, patched to load only from `/opt/ctd-obs`) that Relay Max's runtime (Debian 12,
   node:24-bookworm-slim) copies in unchanged. Runtime parts (`server/runtime-packages.sh`, the one list): Xvfb (a screen in
-  memory), Mesa (OpenGL on the CPU, llvmpipe; a GPU is used when one is passed in), fonts, Node.js (supervised mode);
+  memory), Mesa (OpenGL on the CPU, llvmpipe; an NVIDIA card draws instead when one is passed in, see "Drawing on a
+  graphics card"), fonts, Node.js (supervised mode);
   the standalone image adds Caddy (web server) and tini.
 - **Browser source: on.** CEF 7871 for linux_x86_64, the version and checksum OBS's own build spec names
   (`CMakePresets.json`). It renders in software in headless mode (CEF's GPU compositing paints nothing on llvmpipe;

@@ -28,11 +28,17 @@
 #include <xcb/xcb.h>
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "gl-egl-common.h"
 #include "gl-x11-egl.h"
 
 #include <glad/glad_egl.h>
+
+#ifndef EGL_PLATFORM_DEVICE_EXT
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
+#endif
 
 typedef EGLDisplay(EGLAPIENTRYP PFNEGLGETPLATFORMDISPLAYEXTPROC)(EGLenum platform, void *native_display,
 								 const EGLint *attrib_list);
@@ -67,6 +73,21 @@ static const EGLint ctx_config_attribs[] = {EGL_STENCIL_SIZE,
 					    EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
 					    EGL_NONE};
 
+/* CTD OBS Server: drawing on a graphics card without a screen (gl_context_create_on_device below) has no windows */
+static const EGLint ctx_config_attribs_device[] = {EGL_STENCIL_SIZE,
+						   0,
+						   EGL_DEPTH_SIZE,
+						   0,
+						   EGL_BUFFER_SIZE,
+						   24,
+						   EGL_ALPHA_SIZE,
+						   0,
+						   EGL_RENDERABLE_TYPE,
+						   EGL_OPENGL_BIT,
+						   EGL_SURFACE_TYPE,
+						   EGL_PBUFFER_BIT,
+						   EGL_NONE};
+
 struct gl_windowinfo {
 	/* Windows in X11 are defined with integers (XID).
 	 * xcb_window_t is a define for this... they are
@@ -84,6 +105,8 @@ struct gl_platform {
 	EGLSurface pbuffer;
 	bool close_xdisplay;
 	int drm_fd;
+	/* CTD OBS Server: edisplay is a graphics card itself, not the X display; nothing can be shown in a window */
+	bool render_device;
 };
 
 /* The following utility function is copied verbatim from GLX code. */
@@ -165,11 +188,10 @@ static EGLDisplay get_egl_display(struct gl_platform *plat)
 	return edisplay;
 }
 
-static bool gl_context_create(struct gl_platform *plat)
+static bool gl_context_create_on(struct gl_platform *plat, EGLDisplay edisplay, const EGLint *config_attribs)
 {
 	Display *display = plat->xdisplay;
 	int frame_buf_config_count = 0;
-	EGLDisplay edisplay = EGL_NO_DISPLAY;
 	EGLConfig config = NULL;
 	EGLContext context = EGL_NO_CONTEXT;
 	int egl_min = 0, egl_maj = 0;
@@ -177,19 +199,13 @@ static bool gl_context_create(struct gl_platform *plat)
 
 	eglBindAPI(EGL_OPENGL_API);
 
-	edisplay = get_egl_display(plat);
-
-	if (EGL_NO_DISPLAY == edisplay) {
-		blog(LOG_ERROR, "Failed to get EGL display using eglGetDisplay");
-		return false;
-	}
-
 	if (!eglInitialize(edisplay, &egl_maj, &egl_min)) {
 		blog(LOG_ERROR, "Failed to initialize EGL: %s", get_egl_error_string());
 		return false;
 	}
 
-	if (!eglChooseConfig(edisplay, ctx_config_attribs, &config, 1, &frame_buf_config_count)) {
+	if (!eglChooseConfig(edisplay, config_attribs, &config, 1, &frame_buf_config_count) ||
+	    frame_buf_config_count < 1) {
 		blog(LOG_ERROR, "Unable to find suitable EGL config: %s", get_egl_error_string());
 		goto error;
 	}
@@ -235,6 +251,77 @@ error:
 
 	XSync(display, false);
 	return success;
+}
+
+/* CTD OBS Server (docs/ctd/headless.md): with CTD_OBS_RENDER_DEVICE=1 OBS draws on a graphics card without a screen.
+ * EGL on the X display can't: the server's Xvfb has no DRI3, so Mesa draws in software there, whatever the card. An EGL
+ * device is the card itself (EGL_EXT_platform_device: NVIDIA's driver, and Mesa's for AMD and Intel). Mesa's software
+ * device is left out. False when no card can be used: the caller goes on with the X display. */
+static bool gl_context_create_on_device(struct gl_platform *plat)
+{
+	enum { MAX_DEVICES = 16 };
+	EGLDeviceEXT devices[MAX_DEVICES];
+	EGLint count = 0;
+
+	const char *extensions = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+	if (!extensions || !strstr(extensions, "EGL_EXT_platform_device")) {
+		blog(LOG_WARNING, "CTD_OBS_RENDER_DEVICE: this EGL has no devices (EGL_EXT_platform_device)");
+		return false;
+	}
+
+	PFNEGLQUERYDEVICESEXTPROC query_devices = (PFNEGLQUERYDEVICESEXTPROC)eglGetProcAddress("eglQueryDevicesEXT");
+	PFNEGLQUERYDEVICESTRINGEXTPROC query_device_string =
+		(PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+	PFNEGLGETPLATFORMDISPLAYEXTPROC get_platform_display =
+		(PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if (!query_devices || !query_device_string || !get_platform_display ||
+	    !query_devices(MAX_DEVICES, devices, &count))
+		count = 0;
+
+	for (EGLint i = 0; i < count; i++) {
+		const EGLint attribs[] = {EGL_NONE};
+		const char *device_extensions = query_device_string(devices[i], EGL_EXTENSIONS);
+		if (device_extensions && strstr(device_extensions, "EGL_MESA_device_software"))
+			continue;
+
+		EGLDisplay edisplay = get_platform_display(EGL_PLATFORM_DEVICE_EXT, devices[i], attribs);
+		if (EGL_NO_DISPLAY == edisplay || !gl_context_create_on(plat, edisplay, ctx_config_attribs_device))
+			continue;
+
+		/* used once here: a card that opens but can't be used is no reason for OBS not to start */
+		if (eglMakeCurrent(edisplay, plat->pbuffer, plat->pbuffer, plat->context)) {
+			plat->render_device = true;
+			blog(LOG_INFO, "Drawing on a graphics card without a screen (EGL device %d of %d)", i + 1,
+			     count);
+			return true;
+		}
+		blog(LOG_WARNING, "CTD_OBS_RENDER_DEVICE: EGL device %d can't be used: %s", i + 1,
+		     get_egl_error_string());
+		eglDestroySurface(edisplay, plat->pbuffer);
+		eglDestroyContext(edisplay, plat->context);
+		eglTerminate(edisplay);
+	}
+
+	blog(LOG_WARNING, "CTD_OBS_RENDER_DEVICE: no usable graphics card (%d EGL devices)", count);
+	return false;
+}
+
+static bool gl_context_create(struct gl_platform *plat)
+{
+	const char *render_device = getenv("CTD_OBS_RENDER_DEVICE");
+
+	plat->render_device = false;
+	if (render_device && strcmp(render_device, "1") == 0 && gl_context_create_on_device(plat))
+		return true;
+
+	EGLDisplay edisplay = get_egl_display(plat);
+
+	if (EGL_NO_DISPLAY == edisplay) {
+		blog(LOG_ERROR, "Failed to get EGL display using eglGetDisplay");
+		return false;
+	}
+
+	return gl_context_create_on(plat, edisplay, ctx_config_attribs);
 }
 
 static void gl_context_destroy(struct gl_platform *plat)
@@ -380,6 +467,14 @@ static void gl_x11_egl_platform_destroy(struct gl_platform *plat)
 static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 {
 	const struct gl_platform *plat = swap->device->plat;
+
+	/* CTD OBS Server: nobody sees this window; what's drawn for it goes to the spare 2x2 surface */
+	if (plat->render_device) {
+		swap->wi->window = swap->info.window.id;
+		swap->wi->surface = plat->pbuffer;
+		return true;
+	}
+
 	Display *display = plat->xdisplay;
 	xcb_connection_t *xcb_conn = XGetXCBConnection(display);
 	xcb_window_t wid = xcb_generate_id(xcb_conn);
@@ -487,6 +582,9 @@ static void gl_x11_egl_getclientsize(const struct gs_swap_chain *swap, uint32_t 
 
 static void gl_x11_egl_update(gs_device_t *device)
 {
+	if (device->plat->render_device)
+		return; /* CTD OBS Server: the window isn't ours */
+
 	Display *display = device->plat->xdisplay;
 	xcb_window_t window = device->cur_swap->wi->window;
 
@@ -524,6 +622,9 @@ static void gl_x11_egl_device_present(gs_device_t *device)
 	while ((xcb_event = xcb_poll_for_event(xcb_conn))) {
 		free(xcb_event);
 	}
+
+	if (device->plat->render_device)
+		return; /* CTD OBS Server: nothing to show it on */
 
 	if (eglSwapInterval(device->plat->edisplay, 0) == EGL_FALSE) {
 		blog(LOG_ERROR, "eglSwapInterval failed");
