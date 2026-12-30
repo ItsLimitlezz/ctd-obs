@@ -49,6 +49,7 @@ static struct {
 	/* per output (0 landscape, 1 vertical), set by the output's signals (any thread) */
 	volatile bool person_stop[2]; /* "stopping", not asked for by the plugin */
 	volatile bool own_stop[2];    /* the plugin is stopping it (a new address) */
+	volatile bool own_main_start; /* the plugin is starting the main stream right now */
 	/* the main stream's last stop and last start were a person's: only then the vertical canvas's outputs go with
 	 * it (proc ctd_supervised_follow_main) */
 	volatile bool main_stop_person;
@@ -1017,10 +1018,14 @@ static void output_run(struct ui_job *base)
 		return;
 	}
 	if (job->index == 0) {
-		if (job->start)
+		if (job->start) {
+			/* STREAMING_STARTING comes within this call: a start at any other time is a person's */
+			os_atomic_set_bool(&sv.own_main_start, true);
 			obs_frontend_streaming_start();
-		else
+			os_atomic_set_bool(&sv.own_main_start, false);
+		} else {
 			obs_frontend_streaming_stop();
+		}
 		job->done = true;
 		return;
 	}
@@ -1752,11 +1757,7 @@ static void frontend_event(enum obs_frontend_event event, void *unused)
 		os_atomic_set_bool(&sv.loaded, true);
 		os_event_signal(sv.wake);
 	} else if (event == OBS_FRONTEND_EVENT_STREAMING_STARTING) {
-		/* the plugin never starts an output a person stopped, so this start of a stopped one is a person's */
-		pthread_mutex_lock(&sv.mutex);
-		const bool paused = sv.outs[0].paused;
-		pthread_mutex_unlock(&sv.mutex);
-		os_atomic_set_bool(&sv.main_start_person, paused || os_atomic_load_bool(&sv.person_stop[0]));
+		os_atomic_set_bool(&sv.main_start_person, !os_atomic_load_bool(&sv.own_main_start));
 		os_atomic_set_bool(&sv.main_stop_person, false);
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
 		os_atomic_set_bool(&sv.quitting, true);
