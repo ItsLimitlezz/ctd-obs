@@ -174,8 +174,11 @@ printf '{\n  "alerts_enabled": false,\n  "auth_required": true,\n  "first_load":
 	"$json_password" "$ws_port" >"${ws_dir}/config.json.tmp"
 mv -f "${ws_dir}/config.json.tmp" "${ws_dir}/config.json"
 unset password json_password
-# A GPU passed in (/dev/dri/renderD*, the render group): VAAPI encoders can use it. Compositing stays on Mesa llvmpipe
-# here: Xvfb has no DRI3, so EGL on its display renders in software (docs/ctd/headless.md, "Measured").
+# A graphics card passed in. Encoding: VAAPI on /dev/dri/renderD* (the render group), NVENC where the card has it.
+# Drawing: Xvfb has no DRI3, so EGL on its display always draws in software (Mesa llvmpipe). With
+# CTD_OBS_RENDER_DEVICE=1 OBS draws on the card itself instead, as an EGL device (libobs-opengl/gl-x11-egl.c), and goes
+# back to llvmpipe by itself when the card can't be used. On by default with an NVIDIA card whose driver files are in the
+# container (NVIDIA Container Toolkit, capability "graphics"); CTD_OBS_RENDER_DEVICE=0 keeps software drawing.
 gpu="none"
 for node in /dev/dri/renderD*; do
 	if [ -r "$node" ] && [ -w "$node" ]; then
@@ -183,7 +186,37 @@ for node in /dev/dri/renderD*; do
 		break
 	fi
 done
-log gpu "renderer: Mesa llvmpipe (software compositing); VAAPI encoding: $([ "$gpu" = none ] && echo 'no GPU' || echo "$gpu")" renderNode "$gpu"
+nvidia_egl=""
+if [ -r /dev/nvidiactl ] && [ -w /dev/nvidiactl ]; then
+	for lib_dir in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib; do
+		if [ -e "${lib_dir}/libEGL_nvidia.so.0" ]; then
+			nvidia_egl="${lib_dir}/libEGL_nvidia.so.0"
+			break
+		fi
+	done
+fi
+if [ -n "$nvidia_egl" ]; then
+	# The bundle has its own loader and libraries: give it the driver's files alone, never the image's whole library
+	# folder. Mesa's vendor file stays first, so the X display remains Mesa's.
+	nvidia_dir="${XDG_RUNTIME_DIR}/nvidia"
+	rm -rf "$nvidia_dir"
+	mkdir -p "${nvidia_dir}/lib" "${nvidia_dir}/egl_vendor.d"
+	for lib in "${nvidia_egl%/*}"/libnvidia-*.so* "${nvidia_egl%/*}"/libEGL_nvidia.so* \
+		"${nvidia_egl%/*}"/libcuda.so* "${nvidia_egl%/*}"/libnvcuvid.so*; do
+		if [ -e "$lib" ]; then ln -sf "$lib" "${nvidia_dir}/lib/"; fi
+	done
+	printf '{ "file_format_version": "1.0.0", "ICD": { "library_path": "%s" } }\n' "${nvidia_dir}/lib/libEGL_nvidia.so.0" \
+		>"${nvidia_dir}/egl_vendor.d/10_nvidia.json"
+	export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}${nvidia_dir}/lib"
+	export __EGL_VENDOR_LIBRARY_DIRS="${__EGL_VENDOR_LIBRARY_DIRS:-/usr/share/glvnd/egl_vendor.d}:${nvidia_dir}/egl_vendor.d"
+	export CTD_OBS_RENDER_DEVICE="${CTD_OBS_RENDER_DEVICE:-1}"
+fi
+if [ "${CTD_OBS_RENDER_DEVICE:-0}" = 1 ]; then
+	drawing="the graphics card (Mesa llvmpipe if it can't be used)"
+else
+	drawing="Mesa llvmpipe (software)"
+fi
+log gpu "drawing: ${drawing}; NVIDIA driver: ${nvidia_egl:-none}; VAAPI encoding: ${gpu}" renderNode "$gpu"
 log config "ready" dataDir "$data_dir" wsPort "$ws_port" webPort "$web_port" basePath "$base_path"
 
 # --- processes ---------------------------------------------------------------------------------------------------------

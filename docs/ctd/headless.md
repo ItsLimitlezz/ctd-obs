@@ -21,7 +21,8 @@ server, run remote". A step toward CTD Server.
   stage makes it a self-contained bundle (`server/bundle.sh`: every library down to glibc and its loader, Xvfb, Mesa,
   Qt's plugins, CEF, patched to load only from `/opt/ctd-obs`) that Relay Max's runtime (Debian 12,
   node:24-bookworm-slim) copies in unchanged. Runtime parts (`server/runtime-packages.sh`, the one list): Xvfb (a screen in
-  memory), Mesa (OpenGL on the CPU, llvmpipe; a GPU is used when one is passed in), fonts, Node.js (supervised mode);
+  memory), Mesa (OpenGL on the CPU, llvmpipe; an NVIDIA card draws instead when one is passed in, see "Drawing on a
+  graphics card"), fonts, Node.js (supervised mode);
   the standalone image adds Caddy (web server) and tini.
 - **Browser source: on.** CEF 7871 for linux_x86_64, the version and checksum OBS's own build spec names
   (`CMakePresets.json`). It renders in software in headless mode (CEF's GPU compositing paints nothing on llvmpipe;
@@ -153,9 +154,25 @@ overlay; the vertical canvas at 1080x1920 showing the same video; both recorded 
 Memory: about 1.3 GB. What it says: on 4 CPU cores without a GPU, rendering both canvases in software is the
 bottleneck, not x264: OBS renders 8 to 13 of the 30 frames a second and repeats the rest (the encoders keep up: no
 encoder skips), with all 4 cores busy. One
-1080p30 canvas plus a 1080x1920 vertical canvas in software needs more cores, or a GPU (passed into the container,
-with `CTD_OBS_BROWSER_GPU=1` for the browser source), or a lower output resolution. Juan's check 3 (streaming for ten
+1080p30 canvas plus a 1080x1920 vertical canvas in software needs more cores, or an NVIDIA card (below), or a lower
+output resolution. Juan's check 3 (streaming for ten
 minutes, watching dropped frames and CPU on the page) is where a real server's numbers come from.
+
+### Drawing on a graphics card
+
+Xvfb has no DRI3, so EGL on its display never reaches a card: Mesa draws in software there, whatever is passed in. With
+`CTD_OBS_RENDER_DEVICE=1` libobs-opengl draws on an EGL device instead, which is the card itself
+(`gl_context_create_on_device` in `libobs-opengl/gl-x11-egl.c`). The supervised launcher sets it when an NVIDIA card and
+its driver files are in the container. Windows still live on Xvfb, but nothing is drawn in them. The browser source
+stays in software; its pictures are uploaded to the card.
+
+Encoding is separate: a card without NVENC draws, and x264 encodes on the CPU.
+
+Measured on 2026-12-30: NVIDIA P104-100 (driver 580.196.11, no video encoder, PCIe 1.0 x4), 28 cores of a Xeon E5-2697 v3
+that also did other work. Supervised in Relay Max, sending 1920x1080 and 1080x1920 at 30 fps to Relay with x264, a
+moving video and an animated browser source: 30.0 fps, 0 of 602 frames late, 6.2 ms to draw a frame, 6.0 cores for the
+whole container, 2.6 GB of memory for OBS. A still picture with a scaled, rotated, half transparent source is the same as
+from llvmpipe (PSNR 65 dB).
 
 ## Juan's checks
 

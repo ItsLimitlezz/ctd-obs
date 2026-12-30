@@ -30,14 +30,15 @@ services:
     stop_grace_period: 40s
     # the browser source (CEF) uses /dev/shm
     shm_size: 1g
-    # A GPU for encoding (NVENC) needs the NVIDIA Container Toolkit:
+    # An NVIDIA card, for encoding (NVENC, where the card has it) and for drawing ("graphics", server/README.md, "GPU"),
+    # needs the NVIDIA Container Toolkit:
     # deploy:
     #   resources:
     #     reservations:
     #       devices:
     #         - driver: nvidia
     #           count: 1
-    #           capabilities: [gpu, video, compute, utility]
+    #           capabilities: [gpu, graphics, video, compute, utility]
 
 volumes:
   ctd-obs-config:

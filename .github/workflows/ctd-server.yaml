@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - 'server/**'
+      - 'libobs-opengl/**'
       - 'frontend/ctd/**'
       - 'frontend/widgets/OBSBasic*'
       - 'frontend/obs-main.cpp'
@@ -29,6 +30,7 @@ on:
       - 'ctd/**'
     paths:
       - 'server/**'
+      - 'libobs-opengl/**'
       - 'frontend/ctd/**'
       - 'frontend/widgets/OBSBasic*'
       - 'frontend/obs-main.cpp'

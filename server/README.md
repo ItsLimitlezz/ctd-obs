@@ -201,9 +201,18 @@ the browser. Each needs loopback and the same signed identity as `/obs/`; outsid
 
 **GPU:** with a GPU passed in (`devices: [/dev/dri]` and the render group, e.g. `group_add: ["<render gid>"]`), the
 VAAPI encoders (Intel through the bundled iHD and Mesa drivers, AMD through Mesa's radeonsi) can encode; the launcher
-logs the render node it found. Compositing stays on Mesa llvmpipe in this version: Xvfb has no DRI3, so EGL on its
-display renders in software whatever the GPU (open issue: render through an EGL device instead, a libobs-opengl
-change).
+logs the render node it found.
+
+Drawing is separate from encoding, and it is what costs most without a card. Xvfb has no DRI3, so EGL on its display
+always draws in software (Mesa llvmpipe). With an NVIDIA card passed in (NVIDIA Container Toolkit, with the capability
+`graphics` beside `compute`, `video` and `utility`) CTD OBS draws on the card itself instead, as an EGL device, and
+`/healthz` says `renderer: "gpu"` with the card's name. A card without a video encoder can do this too. When the card
+can't be used, CTD OBS says so in its log and draws in software.
+
+| Variable | What it does |
+|---|---|
+| `CTD_OBS_RENDER_DEVICE=0` | draw in software although an NVIDIA card is there |
+| `CTD_OBS_RENDER_DEVICE=1` | try the card also when it isn't NVIDIA (Mesa's EGL devices for AMD and Intel; not tested yet) |
 
 Try it with this image: `server/test/supervised-test.sh ctd-obs-server` runs it the way Relay Pro does and checks
 all of the above.
