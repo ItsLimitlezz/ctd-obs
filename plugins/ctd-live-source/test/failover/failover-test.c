@@ -161,6 +161,13 @@ struct show {
 	bool signal[SOURCES];
 	long frozen[SOURCES];
 	const uint8_t *grid[SOURCES];
+	/* cameras from CTD Relay (CTD Relay Feeds), which play only while something shows them */
+	bool relay[SOURCES];
+	int online[SOURCES];           /* what CTD Relay says: 1, 0, or -1 for not known */
+	uint64_t starts_ms;            /* how long one takes to show its first picture */
+	uint64_t shown_since[SOURCES]; /* 0 while hidden */
+	uint64_t kept_until[SOURCES];  /* the plugin keeps it playing */
+	bool played[SOURCES];
 	bool gone[SOURCES];        /* not sampled at all (removed, or disconnected on purpose) */
 	char program[FO_NAME_MAX]; /* the main canvas */
 	uint64_t now;
@@ -293,6 +300,37 @@ static void vcut(const char *scene)
 
 static struct fo_scene main_scenes[SCENE_COUNT];
 
+static bool scene_shows(const struct fo_scene *scenes, size_t count, const char *scene, const char *source)
+{
+	for (size_t i = 0; i < count; i++) {
+		for (size_t k = 0; strcmp(scenes[i].name, scene) == 0 && k < scenes[i].source_count; k++) {
+			if (strcmp(scenes[i].sources[k], source) == 0)
+				return true;
+		}
+	}
+	return false;
+}
+
+/* a CTD Relay Feed this tick: it starts when it is shown, plays while show.signal says so, and stops when hidden */
+static void sample_relay(int i, struct fo_sample *s)
+{
+	const bool showing = scene_shows(SCENES, SCENE_COUNT, show.program, NAMES[i]) ||
+			     (!show.vertical_off && scene_shows(V_SCENES, V_SCENE_COUNT, show.vertical, NAMES[i])) ||
+			     show.now < show.kept_until[i];
+	if (!showing) {
+		show.shown_since[i] = 0;
+		show.played[i] = false;
+	} else if (!show.shown_since[i]) {
+		show.shown_since[i] = show.now;
+	}
+	const uint64_t since = showing ? show.now - show.shown_since[i] : 0;
+	const bool live = showing && show.signal[i] && since >= show.starts_ms;
+	show.played[i] = show.played[i] || live;
+	fo_sample_relay(s, showing, live, showing && !show.played[i] ? 1 + (long)since : 0, show.online[i]);
+	if (!live)
+		s->grid = NULL;
+}
+
 /* what the plugin reads this tick, and what it decides; nothing is switched yet */
 static void look(struct fo_world world[FO_CANVASES], struct fo_decision d[FO_CANVASES])
 {
@@ -310,6 +348,9 @@ static void look(struct fo_world world[FO_CANVASES], struct fo_decision d[FO_CAN
 		samples[count].has_signal = show.signal[i];
 		samples[count].frozen_ms = show.frozen[i];
 		samples[count].grid = show.grid[i];
+		samples[count].assumed = false;
+		if (show.relay[i])
+			sample_relay(i, &samples[count]);
 		count++;
 	}
 	fo_observe(&show.state, &show.config, samples, count, show.now);
@@ -327,6 +368,14 @@ static void look(struct fo_world world[FO_CANVASES], struct fo_decision d[FO_CAN
 	world[FO_VERTICAL].scene_count = V_SCENE_COUNT;
 	world[FO_VERTICAL].off = show.vertical_off;
 	fo_decide(&show.state, &show.config, world, show.now, d);
+	const char *keep[SOURCES];
+	const size_t kept = fo_keep_playing(&show.state, &show.config, world, keep, SOURCES);
+	for (size_t k = 0; k < kept; k++) {
+		for (int i = 0; i < SOURCES; i++) {
+			if (strcmp(keep[k], NAMES[i]) == 0)
+				show.kept_until[i] = show.now + 5000;
+		}
+	}
 }
 
 /* one tick of the plugin, ms later; the switches it asks for happen at once, main's first (as OBS's UI thread runs
@@ -644,7 +693,7 @@ static void test_switch_still_on_its_way(void)
 	show.signal[0] = false;
 	run(2000);
 	show.now += 500;
-	struct fo_sample s = {"Club cam", false, 0, NULL};
+	struct fo_sample s = {"Club cam", false, 0, NULL, false};
 	fo_observe(&show.state, &show.config, &s, 1, show.now);
 	struct fo_world world[FO_CANVASES] = {{"Club", SCENES, SCENE_COUNT, false, false}, {"", NULL, 0, false, true}};
 	struct fo_decision d[FO_CANVASES];
@@ -1726,6 +1775,190 @@ static void test_config_per_canvas(void)
 	CHECK(!st.canvas[FO_MAIN].active && !st.canvas[FO_VERTICAL].active);
 }
 
+/* ------------------------------------------------- cameras from CTD Relay -- */
+
+/* every camera comes from CTD Relay, is online there, and takes 1.5 s to show its first picture */
+static void start_relay(const char *program)
+{
+	start(program);
+	show.vertical_off = true;
+	show.starts_ms = 1500;
+	for (int i = 0; i < SOURCES; i++) {
+		show.relay[i] = true;
+		show.online[i] = 1;
+	}
+	run(10000);
+	CHECK(show.switches == 0);
+}
+
+static void camera_stops(int i)
+{
+	show.signal[i] = false;
+	show.online[i] = 0;
+}
+
+static void test_relay_camera_on_program(void)
+{
+	/* it dies: the backup camera takes over after the wait, and is already playing when it does */
+	start_relay("Club");
+	fallback("DJ", "BRB", NULL);
+	CHECK(!show.shown_since[1]);
+	camera_stops(0);
+	CHECK(run(2000) == 0);
+	CHECK(run(500) == 1);
+	CHECK(show.played[1]); /* since before the switch */
+	CHECK_STR(show.program, "DJ");
+	CHECK_STR(show.last.source, "Club cam");
+	CHECK(run(60000) == 0);
+	/* a phone without signal: Relay still calls it online for a while, but no pictures come */
+	start_relay("Club");
+	fallback("DJ", NULL, NULL);
+	show.signal[0] = false;
+	CHECK(run(2500) == 1);
+	CHECK_STR(show.program, "DJ");
+	/* nothing wrong: nothing extra is kept playing */
+	start_relay("Club");
+	fallback("DJ", "Wide", NULL);
+	run(60000);
+	CHECK(!show.kept_until[0] && !show.kept_until[1] && !show.kept_until[2] && !show.kept_until[3]);
+}
+
+static void test_relay_backup_that_is_off(void)
+{
+	/* nothing shows the first backup, but CTD Relay says its camera isn't sending: the next one it is */
+	start_relay("Club");
+	fallback("DJ", "Wide", "BRB");
+	camera_stops(1);
+	run(1000);
+	camera_stops(0);
+	run(3000);
+	CHECK_STR(show.program, "Wide");
+	/* the backup dies as well; every camera off: the scene without one, and there it stays */
+	camera_stops(2);
+	run(6000);
+	CHECK_STR(show.program, "BRB");
+	CHECK(run(300000) == 0);
+	/* CTD Relay can't say: worth a try */
+	start_relay("Club");
+	fallback("DJ", NULL, NULL);
+	show.online[1] = -1;
+	camera_stops(0);
+	run(3000);
+	CHECK_STR(show.program, "DJ");
+}
+
+static void test_relay_camera_that_is_starting(void)
+{
+	/* cut to a camera nothing played: it gets time for its first picture */
+	start_relay("BRB");
+	fallback("Logo", NULL, NULL);
+	show.starts_ms = 6000;
+	cut("Club");
+	CHECK(run(60000) == 0);
+	/* but not forever */
+	cut("BRB");
+	run(6000);
+	show.signal[0] = false;
+	cut("Club");
+	CHECK(run(FO_RELAY_START_MS) == 0);
+	CHECK(run(3000) == 1);
+	CHECK_STR(show.program, "Logo");
+	/* and none when CTD Relay says there is no camera */
+	start_relay("BRB");
+	fallback("Logo", NULL, NULL);
+	camera_stops(0);
+	cut("Club");
+	CHECK(run(3000) == 1);
+	CHECK_STR(show.program, "Logo");
+}
+
+static void test_relay_going_back(void)
+{
+	/* colour bars: CTD Relay calls that camera fine. It has to be seen to be, or the two would take turns */
+	uint8_t bars[FO_GRID_BYTES], face[FO_GRID_BYTES];
+	stripes(bars, SMPTE_75, 2);
+	picture(face, 5);
+	start_relay("Club");
+	fallback("DJ", NULL, NULL);
+	show.config.return_when_back = true;
+	show.grid[0] = bars;
+	CHECK(run(3000) == 1);
+	CHECK_STR(show.program, "DJ");
+	CHECK(run(300000) == 0);
+	show.grid[0] = face;
+	CHECK(run(4500) == 0);
+	CHECK(run(2000) == 1);
+	CHECK_STR(show.program, "Club");
+	CHECK(show.played[0]); /* it never stopped */
+	/* back once it really plays, not when CTD Relay says so */
+	camera_stops(0);
+	run(3000);
+	CHECK_STR(show.program, "DJ");
+	run(60000);
+	show.online[0] = 1;
+	CHECK(run(60000) == 0);
+	show.signal[0] = true;
+	CHECK(run(4500) == 0);
+	CHECK(run(2000) == 1);
+	CHECK_STR(show.program, "Club");
+	/* two hops: straight back, with the backup that died healthy again as well */
+	fallback("DJ", "Wide", NULL);
+	camera_stops(0);
+	run(3000);
+	camera_stops(1);
+	run(6000);
+	CHECK_STR(show.program, "Wide");
+	show.signal[0] = show.signal[1] = true;
+	show.online[0] = show.online[1] = 1;
+	run(8000);
+	CHECK_STR(show.program, "Club");
+}
+
+static void test_relay_going_back_needs_pictures(void)
+{
+	/* a camera that starts slowly was stopped by the switch: until its first picture it is only believed to be fine */
+	uint8_t bars[FO_GRID_BYTES];
+	stripes(bars, SMPTE_75, 2);
+	start_relay("Club");
+	fallback("DJ", NULL, NULL);
+	show.config.return_when_back = true;
+	show.grid[0] = bars;
+	show.starts_ms = 7000;
+	run(3000);
+	CHECK_STR(show.program, "DJ");
+	CHECK(run(300000) == 0);
+
+	/* the camera that died is back, but the other one in that scene shows nothing yet */
+	start_relay("Wide");
+	fallback("DJ", NULL, NULL);
+	show.config.return_when_back = true;
+	camera_stops(2);
+	CHECK(run(2500) == 1);
+	CHECK_STR(show.program, "DJ");
+	show.signal[2] = true;
+	show.online[2] = 1;
+	show.signal[3] = false;
+	CHECK(run(9000) == 0);
+	show.signal[3] = true;
+	CHECK(run(8000) == 1);
+	CHECK_STR(show.program, "Wide");
+}
+
+static void test_relay_operator_wins(void)
+{
+	/* they want the bars on air */
+	uint8_t bars[FO_GRID_BYTES];
+	stripes(bars, SMPTE_75, 2);
+	start_relay("Club");
+	fallback("DJ", NULL, NULL);
+	show.grid[0] = bars;
+	run(3000);
+	CHECK_STR(show.program, "DJ");
+	run(30000);
+	cut("Club");
+	CHECK(run(300000) == 0);
+}
+
 int main(void)
 
 {
@@ -1763,6 +1996,12 @@ int main(void)
 	test_switch_held();
 	test_linked_scenes_never_loop();
 	test_config_per_canvas();
+	test_relay_camera_on_program();
+	test_relay_backup_that_is_off();
+	test_relay_camera_that_is_starting();
+	test_relay_going_back();
+	test_relay_going_back_needs_pictures();
+	test_relay_operator_wins();
 	if (failures) {
 		printf("%d check(s) failed\n", failures);
 		return 1;

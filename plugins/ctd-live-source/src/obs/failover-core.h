@@ -2,7 +2,7 @@
  * Auto-failover on dead feeds (CTD OBS F2): the rules behind src/obs/failover.c. Pure C, no libobs, so it is
  * unit-tested on its own (test/failover).
  *
- * A watched source (a CTD Live Source with video) is "down" when it has no signal, shows colour bars, shows a saved
+ * A watched source (a CTD Live Source with video, or a CTD Relay Feed: a camera from CTD Relay) is "down" when it has no signal, shows colour bars, shows a saved
  * picture (the camera's "no input" slate), or has been frozen too long. When a source that is visible on the program
  * scene has been down for the delay, the plugin switches program to another scene: the source's own target scene, or
  * the first scene of the fallback list that shows no down source. Optionally it goes back once the source is healthy.
@@ -139,7 +139,17 @@ struct fo_sample {
 	bool has_signal;     /* frames are arriving (LIVE, or only just stalled) */
 	long frozen_ms;      /* how long the picture has been identical, 0 while it changes */
 	const uint8_t *grid; /* its latest picture, or NULL when there is none */
+	/* has_signal is a good guess, not something seen: a CTD Relay Feed that isn't playing, because nothing shows it
+	 * or it was only just shown. Good enough to go to, not to go back to: that waits for real pictures. */
+	bool assumed;
 };
+
+/* How long a CTD Relay Feed may take to show its first picture before it counts as down */
+#define FO_RELAY_START_MS 10000
+/* has_signal and assumed of a CTD Relay Feed, which plays only while something shows it. starting_ms: how long it has
+ * been getting its first picture since it was shown, 0 when it isn't. online: what CTD Relay says about the camera
+ * (1 it sends, 0 it doesn't, -1 not known). A camera that plays is judged by its pictures alone. */
+void fo_sample_relay(struct fo_sample *s, bool showing, bool live, long starting_ms, int online);
 
 /* Why the sample counts as down under the rule that applies to it (FO_OK: it doesn't, or it isn't watched). */
 enum fo_reason fo_classify(const struct fo_config *c, const struct fo_sample *s);
@@ -148,7 +158,7 @@ struct fo_source_state {
 	char source[FO_NAME_MAX];
 	enum fo_reason reason;
 	uint64_t down_since_ms; /* 0 while healthy */
-	uint64_t ok_since_ms;   /* 0 while down */
+	uint64_t ok_since_ms;   /* 0 while down, and while only assumed to be fine */
 	bool seen;
 };
 
@@ -245,6 +255,12 @@ const char *fo_decision_mode(const struct fo_decision *d);
  * time. w[FO_VERTICAL].off while the vertical canvas can't be used. */
 void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES], uint64_t now_ms,
 	       struct fo_decision out[FO_CANVASES]);
+/* The sources that should keep playing although nothing may show them (a CTD Relay Feed stops when it is hidden), after
+ * fo_decide: the scene to go to as soon as something on program is in trouble, so it is there when the wait is over
+ * and is known to work; and, after a switch, the scene it left, so its return is seen. Names from w and st; each
+ * once. Returns how many. */
+size_t fo_keep_playing(const struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES],
+		       const char **out, size_t max);
 /* The caller is making the switch fo_decide asked for. */
 void fo_committed(struct fo_state *st, const struct fo_decision *d, uint64_t now_ms);
 /* A switch reported with fo_committed was not made after all (the operator moved first): there is nothing to go back

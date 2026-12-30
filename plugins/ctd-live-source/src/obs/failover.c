@@ -2,10 +2,10 @@
  * Auto-failover on dead feeds: the OBS side. See failover.h; the rules (and their tests) are failover-core.c.
  *
  * Threads:
- *   - "ctd-failover" checks twice a second: it reads every CTD Live Source's state (and its picture, for the sources
- *     that match pictures), once for both canvases; which watched sources each scene of each canvas shows; and each
- *     canvas's program scene. Then it asks the rules what to do. Only this thread touches `state`. Inside
- *     obs_enum_sources (OBS's global sources lock) it only takes a reference to each CTD Live Source; their state is
+ *   - "ctd-failover" checks twice a second: it reads the state of every camera (CTD Live Source, CTD Relay Feed), and
+ *     its picture for the ones that match pictures, once for both canvases; which watched sources each scene of each
+ *     canvas shows; and each canvas's program scene. Then it asks the rules what to do. Only this thread touches `state`. Inside
+ *     obs_enum_sources (OBS's global sources lock) it only takes a reference to each camera; their state is
  *     read after the lock is released. While failover is off for both canvases it reads no feeds at all, only what
  *     is on program (for the issues).
  *   - a switch is made on the UI thread (obs_queue_task, never waited for). Main: through the frontend, so it uses the
@@ -15,6 +15,10 @@
  *     somewhere else after the check, or the request is stale, nothing is switched or announced.
  *   - `config`, the status, the on-program lists and the linked scenes are shared, under `lock`. The lock is never
  *     held while calling into libobs.
+ *
+ * A CTD Relay Feed plays only while something shows it. Hidden, CTD Relay's own list says whether its camera sends. The
+ * ones the rules are about to need (fo_keep_playing) are kept playing with a show reference of this file's own, taken
+ * and given back by the thread (`kept`; weak references, so a source that is removed is not held).
  *
  * The vertical canvas is the canvas named "Vertical" (plugins/ctd-vertical-canvas makes one, whatever its docks).
  * Its scenes are always looked up in that canvas and main's in the main canvas, never by name across: the same name
@@ -53,12 +57,16 @@
 #define MAX_NESTING 8          /* scenes inside scenes */
 #define SAVE_KEY "ctd-failover"
 #define LIVE_SOURCE_ID "ctd_live_source"
+#define RELAY_SOURCE_ID "ctd_relay_feed_source"
+#define KEEP_PLAYING_MAX 16  /* CTD Relay Feeds kept playing for the failover at once */
+#define KEEP_PLAYING_MS 5000 /* and how long after they were last needed */
 #define VERTICAL_CANVAS "Vertical"
 #define VERTICAL_CANVAS_LEGACY "Aitum Vertical" /* until the vertical canvas renames it, as it loads */
 
 struct sampled {
 	char name[FO_NAME_MAX];
 	bool has_signal;
+	bool assumed;
 	long frozen_ms;
 	bool has_grid;
 	uint8_t grid[FO_GRID_BYTES];
@@ -105,6 +113,11 @@ static struct {
 	/* the thread's own */
 	struct fo_state state;
 	struct fo_config tick_config; /* too big for a stack */
+	struct {
+		obs_weak_source_t *source;
+		uint64_t until_ms;
+	} kept[KEEP_PLAYING_MAX];
+	size_t kept_count;
 } fo;
 
 static uint64_t now_ms(void)
@@ -394,6 +407,18 @@ static bool is_live_source(obs_source_t *source)
 	return id && strcmp(id, LIVE_SOURCE_ID) == 0;
 }
 
+/* Is it one, whatever its id's version: a camera from CTD Relay */
+static bool is_relay_source(obs_source_t *source)
+{
+	const char *id = obs_source_get_unversioned_id(source);
+	return id && strcmp(id, RELAY_SOURCE_ID) == 0;
+}
+
+static bool is_camera(obs_source_t *source)
+{
+	return is_live_source(source) || is_relay_source(source);
+}
+
 static bool read_grid(obs_source_t *source, uint8_t grid[FO_GRID_BYTES])
 {
 	calldata_t cd = {0};
@@ -421,7 +446,7 @@ struct collected_scenes {
 static bool collect_source(void *param, obs_source_t *source)
 {
 	struct collected *all = param;
-	if (!is_live_source(source))
+	if (!is_camera(source))
 		return true;
 	obs_source_t *ref = obs_source_get_ref(source);
 	if (ref)
@@ -440,17 +465,29 @@ static void sample_source(struct collected *all, obs_source_t *source)
 		obs_data_t *json = obs_data_create_from_json(calldata_string(&cd, "json"));
 		if (json) {
 			const char *state = obs_data_get_string(json, "state");
-			/* H17: disconnected on purpose (or not started): not a dead feed, and not watched */
-			const bool off = strcmp(state, "DISCONNECTED") == 0 || strcmp(state, "STOPPED") == 0;
+			const bool relay = is_relay_source(source);
+			const bool showing = strcmp(state, "DISCONNECTED") != 0;
+			/* H17: disconnected on purpose (or not started): not a dead feed, and not watched. A CTD Relay
+			 * Feed says DISCONNECTED while nothing shows it, which is no one's purpose. */
+			const bool off = strcmp(state, "STOPPED") == 0 || (!relay && !showing);
 			if (!off) {
 				struct sampled *s = da_push_back_new(all->samples);
 				snprintf(s->name, sizeof(s->name), "%s", name);
 				/* STALLED is a gap that may still close; the engine calls it NO_SIGNAL soon after */
-				s->has_signal = strcmp(state, "LIVE") == 0 || strcmp(state, "STALLED") == 0;
+				const bool live = strcmp(state, "LIVE") == 0 || strcmp(state, "STALLED") == 0;
+				s->has_signal = live;
+				if (relay) {
+					struct fo_sample is = {0};
+					fo_sample_relay(&is, showing, live, (long)obs_data_get_int(json, "startingMs"),
+							ms_feed_online(obs_data_get_string(json, "profile"),
+								       obs_data_get_string(json, "feed")));
+					s->has_signal = is.has_signal;
+					s->assumed = is.assumed;
+				}
 				s->frozen_ms = (long)obs_data_get_int(json, "frozenMs");
 				/* its picture only when a rule looks at pictures (most never do) */
 				struct fo_rule rule;
-				if (s->has_signal && fo_rule_for(all->config, s->name, &rule) &&
+				if (live && fo_rule_for(all->config, s->name, &rule) &&
 				    (rule.on_bars || rule.has_reference))
 					s->has_grid = read_grid(source, s->grid);
 			}
@@ -488,7 +525,7 @@ static bool walk_item(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 		}
 		return true;
 	}
-	if (!is_live_source(source))
+	if (!is_camera(source))
 		return true;
 	const char *name = obs_source_get_name(source);
 	if (!name || !*name)
@@ -581,9 +618,107 @@ static void vertical_program_scene(obs_canvas_t *canvas, char *out, size_t size)
 bool failover_capture_picture(const char *source_name, uint8_t out[FO_GRID_BYTES])
 {
 	obs_source_t *source = obs_get_source_by_name(source_name ? source_name : "");
-	const bool ok = source && is_live_source(source) && read_grid(source, out);
+	const bool ok = source && is_camera(source) && read_grid(source, out);
 	obs_source_release(source);
 	return ok;
+}
+
+void failover_scenes(enum fo_canvas canvas,
+		     void (*found)(void *param, const char *name, const char *const *cameras, size_t count),
+		     void *param)
+{
+	struct collected_scenes all = {0};
+	if (canvas == FO_VERTICAL) {
+		obs_canvas_t *vertical = vertical_canvas();
+		if (vertical)
+			obs_canvas_enum_scenes(vertical, collect_scene, &all);
+		obs_canvas_release(vertical);
+	} else {
+		obs_enum_scenes(collect_scene, &all);
+	}
+	for (size_t i = 0; i < all.scenes.num; i++) {
+		const struct scene_view *v = &all.scenes.array[i];
+		found(param, v->name, (const char *const *)v->sources.array, v->sources.num);
+	}
+	free_scenes(&all);
+}
+
+void failover_cameras(void (*found)(void *param, const struct failover_camera *camera), void *param)
+{
+	struct fo_config *config = bmalloc(sizeof(*config)); /* too big for a stack */
+	failover_get_config(config);
+	struct collected all;
+	da_init(all.sources);
+	da_init(all.samples);
+	all.config = config;
+	obs_enum_sources(collect_source, &all);
+	for (size_t i = 0; i < all.sources.num; i++) {
+		obs_source_t *source = all.sources.array[i];
+		struct failover_camera camera = {0};
+		snprintf(camera.name, sizeof(camera.name), "%s", obs_source_get_name(source));
+		camera.relay = is_relay_source(source);
+		const size_t before = all.samples.num;
+		sample_source(&all, source);
+		if (all.samples.num > before) {
+			const struct sampled *s = &all.samples.array[before];
+			const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms,
+							 s->has_grid ? s->grid : NULL, s->assumed};
+			camera.reason = fo_classify(config, &sample);
+			camera.health = !s->has_signal || camera.reason != FO_OK ? FAILOVER_CAMERA_DOWN
+					: s->assumed                             ? FAILOVER_CAMERA_READY
+										 : FAILOVER_CAMERA_LIVE;
+		}
+		if (*camera.name)
+			found(param, &camera);
+		obs_source_release(source);
+	}
+	da_free(all.sources);
+	da_free(all.samples);
+	bfree(config);
+}
+
+/* --------------------------------------------------------- keep playing -- */
+
+/* the failover thread, or after it has ended: stops keeping entry i playing */
+static void stop_keeping(size_t i)
+{
+	/* a source that is already destroyed took its show references with it */
+	obs_source_t *source = obs_weak_source_get_source(fo.kept[i].source);
+	if (source) {
+		obs_source_dec_showing(source);
+		obs_source_release(source);
+	}
+	obs_weak_source_release(fo.kept[i].source);
+	fo.kept[i] = fo.kept[--fo.kept_count];
+}
+
+static void stop_keeping_all(void)
+{
+	while (fo.kept_count)
+		stop_keeping(fo.kept_count - 1);
+}
+
+/* the CTD Relay Feeds among these play from now on until a few seconds after they were last asked for */
+static void keep_playing(const char *const *names, size_t count, uint64_t now)
+{
+	for (size_t i = 0; i < count; i++) {
+		obs_source_t *source = obs_get_source_by_name(names[i]);
+		size_t at = 0;
+		while (source && at < fo.kept_count && !obs_weak_source_references_source(fo.kept[at].source, source))
+			at++;
+		if (source && at == fo.kept_count && at < KEEP_PLAYING_MAX && is_relay_source(source)) {
+			obs_source_inc_showing(source);
+			fo.kept[at].source = obs_source_get_weak_source(source);
+			fo.kept_count++;
+		}
+		if (source && at < fo.kept_count)
+			fo.kept[at].until_ms = now + KEEP_PLAYING_MS;
+		obs_source_release(source);
+	}
+	for (size_t i = fo.kept_count; i-- > 0;) {
+		if (now >= fo.kept[i].until_ms)
+			stop_keeping(i);
+	}
 }
 
 /* ------------------------------------------------------------- switching -- */
@@ -849,7 +984,7 @@ static void check(void)
 	const bool vertical_ready = vertical_state(&vertical) == FAILOVER_VERTICAL_READY;
 
 	/*
-	 * The scene walk only finds CTD Live Sources (for the rules, and for which are on program), so with none it is
+	 * The scene walk only finds cameras (for the rules, and for which are on program), so with none it is
 	 * skipped. A failover still in flight (or an operator override) keeps it: the decision then looks scenes up by name.
 	 */
 	bool idle = true;
@@ -893,7 +1028,8 @@ static void check(void)
 	da_init(samples);
 	for (size_t i = 0; i < all.samples.num; i++) {
 		const struct sampled *s = &all.samples.array[i];
-		const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms, s->has_grid ? s->grid : NULL};
+		const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms, s->has_grid ? s->grid : NULL,
+						 s->assumed};
 		da_push_back(samples, &sample);
 	}
 	struct fo_scene *rule_scenes[FO_CANVASES];
@@ -936,6 +1072,13 @@ static void check(void)
 		obs_queue_task(OBS_TASK_UI, switch_task, request, false); /* announced there, once it is made */
 	}
 
+	if (enabled) {
+		const char *names[KEEP_PLAYING_MAX];
+		keep_playing(names, fo_keep_playing(&fo.state, &fo.tick_config, world, names, KEEP_PLAYING_MAX), now);
+	} else {
+		stop_keeping_all();
+	}
+
 	da_free(samples);
 	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
 		bfree(rule_scenes[canvas]);
@@ -951,6 +1094,8 @@ static void *failover_thread(void *unused)
 	while (os_event_timedwait(fo.stop, CHECK_EVERY_MS) == ETIMEDOUT) {
 		if (!os_atomic_load_long(&fo.closing))
 			check();
+		else
+			stop_keeping_all();
 	}
 	return NULL;
 }
@@ -1015,6 +1160,7 @@ void failover_stop(void)
 	os_event_signal(fo.stop);
 	pthread_join(fo.thread, NULL);
 	fo.running = false;
+	stop_keeping_all();
 	want_links(false); /* a links_task still on its way finds OBS closing and publishes nothing */
 	obs_frontend_remove_save_callback(save_cb, NULL);
 	obs_frontend_remove_event_callback(frontend_event, NULL);

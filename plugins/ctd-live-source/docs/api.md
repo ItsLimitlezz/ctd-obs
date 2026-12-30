@@ -144,7 +144,8 @@ the fields a list needs and none it can't honestly fill:
   "sourceName": "Stage camera (Relay)", "kind": "relay", "state": "LIVE",
   "relayState": "live", "text": "Live.",
   "profile": "default", "feed": "guest/k3v9x0a2bq", "feedLabel": "Stage camera",
-  "width": 1920, "height": 1080, "fps": 29.97, "nominalFps": 30, "transport": "rtsp"}}
+  "width": 1920, "height": 1080, "fps": 29.97, "nominalFps": 30, "transport": "rtsp",
+  "startingMs": 0, "frozenMs": 0}}
 ```
 
 - `state` uses the words above, so one list reads the same for both kinds: `CONNECTING`, `LIVE`, `RECONNECTING`,
@@ -158,6 +159,8 @@ the fields a list needs and none it can't honestly fill:
 - `width`, `height` (the feed's own size, before "Scale to the canvas"), `fps` (measured), `nominalFps` (what the
   stream says, 0 when it doesn't) and `transport` (`rtsp` or `hls`) are known only while it is `LIVE`: otherwise 0 and
   empty, never the last known or a guess.
+- `startingMs`: how long it has been shown without a first picture; 0 once it has had one, and while hidden. `frozenMs`:
+  how long the picture has not changed, as for the CTD Live source.
 - No `serverId`, `host`, `port`, `path`, audio repair, delay or timecode fields: an app that reads them gets
   obs-websocket's "missing" values. `SetAudioRepair`, `ResetAudio`, `SetDelays`, `SetTimecodeInput`, `StartSyncCheck`
   and `ApplySyncCheck` answer `{"ok": false, "error": "not for a CTD Relay Feed source"}`; `GetFeedTiming` and the
@@ -418,6 +421,45 @@ disconnect).
  "clients": [{"clientId": "live-studio-3f1c…", "expiresInSeconds": 7.4,
    "scenes": [{"sceneName": "Camera 2", "sceneUuid": "77aa…"}]}]}
 ```
+
+### Failover
+
+The settings of [failover](failover.md) and how each camera is, for an app of its own. They are the same settings as the
+window's (**CTD ▸ Failover…**).
+
+**`GetFailover`** — everything a settings page needs:
+
+```json
+{"ok": true, "enabled": true, "scenes": [{"name": "Wide"}, {"name": "BRB"}],
+ "vertical": {"enabled": false, "scenes": [], "state": "ready"},
+ "delayMs": 2000, "frozenMs": 10000, "returnWhenBack": false, "returnAfterMs": 5000,
+ "cameras": [{"source": "Stage camera (Relay)", "kind": "relay", "health": "live", "reason": "", "watch": true,
+              "signalLost": true, "bars": true, "frozen": false, "picture": false, "target": "Wide", "verticalTarget": ""}],
+ "allScenes": [{"name": "Wide", "cameras": [{"name": "Wide camera (Relay)"}]}, {"name": "BRB", "cameras": []}],
+ "allVerticalScenes": [], "program": "Stage", "verticalProgram": "", "last": "", "lastAtMs": 0}
+```
+
+- `enabled` and `scenes` are the main canvas's, `vertical` holds the vertical canvas's. `vertical.state` is `ready`,
+  `missing`, `off` or `no-scenes`; nothing is switched there unless it is `ready`.
+- `cameras` are the CTD Live (`kind: "live"`) and CTD Relay Feed (`"relay"`) sources. `health` is `live` (its picture is
+  there), `ready` (a CTD Relay camera nothing shows, taken to be fine), `down` or `off` (disconnected on purpose).
+  `reason` says why it is `down`: `signal-lost`, `color-bars`, `image-match` or `frozen-picture`.
+- `watch`, `signalLost`, `bars` and `frozen` are its triggers, `picture` whether a "no input" picture is saved,
+  `target` and `verticalTarget` its own backup scene on each canvas (empty: the first of `scenes` that works).
+- `allScenes` and `allVerticalScenes`: every scene, and the cameras it shows.
+- `last` and `lastAtMs` (Unix time): the last switch as a sentence, and when. Empty and 0 when there was none.
+
+**`SetFailover`** — any part of the above, the rest stays as it is: `enabled`, `scenes`, `vertical` (`enabled`,
+`scenes`), `delayMs` (0 to 60000), `frozenMs` (1000 to 600000), `returnWhenBack`, `returnAfterMs` (0 to 600000) and
+`cameras`, each with its `source` and what changes. A camera's `picture` is `"save"` (what it shows now means "no
+input") or `"clear"`. A list of scenes replaces the old one.
+
+```json
+{"cameras": [{"source": "Stage camera (Relay)", "target": "Wide"}]}
+```
+
+Answers like `GetFailover` and saves the scene collection. If anything in it is wrong, nothing is changed and the answer
+is `{"ok": false, "error": "…"}`.
 
 ### Properties schema (CTD OBS Web)
 

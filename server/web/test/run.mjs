@@ -169,9 +169,9 @@ async function fakeTests(browser) {
   // recording
   await page.click('#record-btn');
   check(await until(async () => (await page.textContent('#record-btn')).startsWith('Stop recording')), 'recording started');
+  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC')), 'REC pill: colour + icon + word');
   await page.click('#pause-btn');
   check(await until(() => fake.state.paused), 'recording paused');
-  check(await until(async () => (await page.textContent('#rec-pill').catch(() => '')).startsWith('REC')), 'REC pill: colour + icon + word');
   check(await until(() => page.isVisible('#scenes-live-hint')), 'Scenes: live hint while recording outside Studio Mode');
   await page.click('#scenes-live-hint button');
   check(await page.isHidden('#scenes-live-hint') && (await page.evaluate(() => localStorage.getItem('ctd-obs-web.hint.live-click'))) === '1',
@@ -737,7 +737,7 @@ async function supervisedTests(browser) {
   const shown = await page.$$eval('#rail [data-nav]', (els) => els.filter((e) => !e.hidden).map((e) => e.dataset.nav));
   const hiddenMax = ['relay', 'outputs-relay', 'settings', 'profiles', 'collections', 'stats', 'logs', 'outputs'];
   check(hiddenMax.every((id) => !shown.includes(id)), `Relay shell: Relay's panels are hidden (${hiddenMax.filter((id) => shown.includes(id)).join(', ') || 'none left'})`);
-  check(['hotkeys', 'transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'vertical'].every((id) => shown.includes(id)),
+  check(['hotkeys', 'transform', 'filters', 'studio', 'advanced-audio', 'feeds', 'failover', 'vertical'].every((id) => shown.includes(id)),
     `Relay shell: the OBS page's panels stay, Hotkeys their own (${shown.join(', ')})`);
   check(await page.isHidden('.topbar .brand'), 'Relay shell: one brand (Relay\'s), not two');
   check(/Space Mono/.test(await page.evaluate(() => getComputedStyle(document.body).fontFamily)), 'Relay shell: Relay\'s body font');

@@ -68,8 +68,10 @@ struct rf_source {
 	struct rf_feed feed;
 	char *feed_label;
 	char *name;
-	char detail[256]; /* what Relay said (the codec guard's message), for the properties */
-	char *sync_group; /* F6 */
+	char detail[256];    /* what Relay said (the codec guard's message), for the properties */
+	char *sync_group;    /* F6 */
+	uint64_t started_ns; /* when it was shown (or given another feed): 0 until the player starts */
+	bool played;         /* it has been live since then */
 
 	/* One worker thread for the source's life: it idles while the source is hidden and runs a player while it is
 	 * shown. show and hide come on OBS's graphics thread, so they only flip showing and wake or stop the player;
@@ -180,6 +182,8 @@ static void set_state(struct rf_source *ctx, enum rf_state state, const char *de
 	const enum rf_state old = (enum rf_state)os_atomic_set_long(&ctx->state, (long)state);
 	pthread_mutex_lock(&ctx->mutex);
 	snprintf(ctx->detail, sizeof(ctx->detail), "%s", detail ? detail : "");
+	if (state == RF_STATE_LIVE)
+		ctx->played = true;
 	pthread_mutex_unlock(&ctx->mutex);
 	if (old == state)
 		return;
@@ -690,6 +694,10 @@ static void *worker_thread(void *opaque)
 		/* hidden (or destroyed) between the check and here: hide found no player to stop, so look again */
 		if (os_atomic_load_bool(&ctx->showing) && !os_atomic_load_bool(&ctx->quitting)) {
 			/* shown again: the card at once, not the last picture from whenever it was hidden */
+			pthread_mutex_lock(&ctx->mutex);
+			ctx->started_ns = os_gettime_ns();
+			ctx->played = false;
+			pthread_mutex_unlock(&ctx->mutex);
 			const enum rf_state state = get_state(ctx);
 			if (state == RF_STATE_LIVE || state == RF_STATE_RECONNECTING)
 				os_atomic_set_long(&ctx->state, RF_STATE_CONNECTING);
@@ -701,6 +709,10 @@ static void *worker_thread(void *opaque)
 		pthread_mutex_unlock(&ctx->engine_mutex);
 		ctd_engine_destroy(engine);
 		free_scaler(ctx);
+		pthread_mutex_lock(&ctx->mutex);
+		ctx->started_ns = 0;
+		ctx->played = false;
+		pthread_mutex_unlock(&ctx->mutex);
 		ctx->card_sent_ns = 0;
 		os_atomic_set_long(&ctx->video_cx, 0);
 		os_atomic_set_long(&ctx->video_cy, 0);
@@ -747,6 +759,10 @@ static void rf_update(void *data, obs_data_t *settings)
 			     feed.kind != ctx->feed.kind || strcmp(feed.slot, ctx->feed.slot) != 0;
 	replace_string(&ctx->profile_id, profile);
 	ctx->feed = feed;
+	if (changed) {
+		ctx->started_ns = os_gettime_ns();
+		ctx->played = false;
+	}
 	replace_string(&ctx->feed_label, obs_data_get_string(settings, S_FEED_LABEL));
 	replace_string(&ctx->sync_group, obs_data_get_string(settings, S_SYNC_GROUP));
 	pthread_mutex_unlock(&ctx->mutex);
@@ -849,6 +865,11 @@ static void proc_get_feed(void *data, calldata_t *cd)
 	obs_data_set_string(feed, "sourceName", ctx->name ? ctx->name : "");
 	obs_data_set_string(feed, "profile", ctx->profile_id ? ctx->profile_id : "");
 	obs_data_set_string(feed, "feedLabel", ctx->feed_label ? ctx->feed_label : "");
+	/* getting its first picture, and for how long: a camera that was only just shown isn't a dead one (failover) */
+	long long starting_ms = 0;
+	if (showing && state == RF_STATE_CONNECTING && !ctx->played)
+		starting_ms = 1 + (ctx->started_ns ? (long long)((os_gettime_ns() - ctx->started_ns) / 1000000) : 0);
+	obs_data_set_int(feed, "startingMs", starting_ms);
 	pthread_mutex_unlock(&ctx->mutex);
 	obs_data_set_string(feed, "kind", "relay");
 	obs_data_set_string(feed, "feed", setting);
@@ -860,6 +881,7 @@ static void proc_get_feed(void *data, calldata_t *cd)
 	obs_data_set_int(feed, "height", live ? os_atomic_load_long(&ctx->feed_cy) : 0);
 	obs_data_set_double(feed, "fps", live ? st.fps_x100 / 100.0 : 0.0);
 	obs_data_set_double(feed, "nominalFps", live ? st.nominal_fps : 0.0);
+	obs_data_set_int(feed, "frozenMs", live ? st.frozen_ms : 0);
 	const long transport = os_atomic_load_long(&ctx->transport);
 	obs_data_set_string(feed, "transport",
 			    !live                         ? ""
@@ -869,6 +891,19 @@ static void proc_get_feed(void *data, calldata_t *cd)
 	calldata_set_string(cd, "json", obs_data_get_json(feed));
 	obs_data_release(feed);
 	dstr_free(&text);
+}
+
+/* "void get_picture_grid(in ptr grid, out bool ok)": as the CTD Live source's, for the failover's picture matching */
+static void proc_get_picture_grid(void *data, calldata_t *cd)
+{
+	struct rf_source *ctx = data;
+	uint8_t *grid = calldata_ptr(cd, "grid");
+	bool ok = false;
+	pthread_mutex_lock(&ctx->engine_mutex);
+	if (ctx->engine && grid)
+		ok = ctd_engine_get_picture_grid(ctx->engine, grid);
+	pthread_mutex_unlock(&ctx->engine_mutex);
+	calldata_set_bool(cd, "ok", ok);
 }
 
 /* "void reconnect()": ask CTD Relay again at once instead of after the wait (ReconnectFeed). Nothing to do while
@@ -967,6 +1002,7 @@ static void *rf_create(obs_data_t *settings, obs_source_t *source)
 		proc_state, ctx);
 	proc_handler_t *ph = obs_source_get_proc_handler(source);
 	proc_handler_add(ph, "void get_feed(out string json)", proc_get_feed, ctx);
+	proc_handler_add(ph, "void get_picture_grid(in ptr grid, out bool ok)", proc_get_picture_grid, ctx);
 	proc_handler_add(ph, "void reconnect()", proc_reconnect, ctx);
 	proc_handler_add(ph, "void get_sync(in ptr info)", proc_get_sync, ctx);
 	proc_handler_add(

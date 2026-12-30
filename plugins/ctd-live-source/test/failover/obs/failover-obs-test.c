@@ -10,6 +10,8 @@
  *
  * Stand-ins, written here:
  *   - the feeds: sources of type ctd_live_source that answer get_feed with what the test says;
+ *   - CTD Relay's cameras: sources of type ctd_relay_feed_source, which play only while something shows them, and
+ *     Relay's own word on whether each is online (ms_feed_online);
  *   - OBS's frontend: the UI thread is this program's main loop, and switching the main scene starts the main
  *     canvas's transition, as OBS does;
  *   - the vertical canvas plugin: its on/off switch (ctd_vertical_get_enabled), its switch for failover
@@ -100,6 +102,75 @@ static void feed_render(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(effect);
+}
+
+static void ui_pump(void);
+
+/* ------------------------------------------------------- CTD Relay's cameras -- */
+
+/* plays only while something shows it, like the real one */
+struct phone {
+	const char *slot;
+	volatile long sends;  /* the camera sends, so its pictures come once it plays */
+	volatile long online; /* what CTD Relay says: 1, 0, or -1 (not known) */
+	volatile long shown;
+	volatile long starts; /* how often it started to play */
+};
+
+static struct phone phone_a = {"a", 1, 1, 0, 0}, phone_b = {"b", 1, 1, 0, 0};
+
+int ms_feed_online(const char *profile_id, const char *feed)
+{
+	CHECK_STR(profile_id, "p1");
+	return (int)os_atomic_load_long(strcmp(feed, "guest/a") == 0 ? &phone_a.online : &phone_b.online);
+}
+
+static void phone_get(void *data, calldata_t *cd)
+{
+	struct phone *phone = data;
+	const bool shown = os_atomic_load_long(&phone->shown) != 0;
+	const bool sends = os_atomic_load_long(&phone->sends) != 0;
+	char json[160];
+	snprintf(json, sizeof(json),
+		 "{\"state\":\"%s\",\"profile\":\"p1\",\"feed\":\"guest/%s\",\"startingMs\":0,\"frozenMs\":0}",
+		 !shown  ? "DISCONNECTED"
+		 : sends ? "LIVE"
+			 : "NO_SIGNAL",
+		 phone->slot);
+	calldata_set_string(cd, "json", json);
+}
+
+static void *phone_create(obs_data_t *settings, obs_source_t *source)
+{
+	UNUSED_PARAMETER(settings);
+	struct phone *phone = strcmp(obs_source_get_name(source), "Phone A") == 0 ? &phone_a : &phone_b;
+	proc_handler_add(obs_source_get_proc_handler(source), "void get_feed(out string json)", phone_get, phone);
+	return phone;
+}
+
+static void phone_show(void *data)
+{
+	struct phone *phone = data;
+	os_atomic_inc_long(&phone->starts);
+	os_atomic_set_long(&phone->shown, 1);
+}
+
+static void phone_hide(void *data)
+{
+	struct phone *phone = data;
+	os_atomic_set_long(&phone->shown, 0);
+}
+
+static bool wait_shown(struct phone *phone, bool shown, uint64_t timeout_ms)
+{
+	const uint64_t until = os_gettime_ns() + timeout_ms * 1000000ULL;
+	while (os_gettime_ns() < until) {
+		if ((os_atomic_load_long(&phone->shown) != 0) == shown)
+			return true;
+		ui_pump();
+		os_sleep_ms(10);
+	}
+	return false;
 }
 
 /* ---------------------------------------------- a transition, as OBS's fade -- */
@@ -633,6 +704,20 @@ int main(int argc, char **argv)
 		.video_render = feed_render,
 	};
 	obs_register_source(&feed_info);
+	struct obs_source_info phone_info = {
+		.id = "ctd_relay_feed_source",
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = feed_name,
+		.create = phone_create,
+		.destroy = feed_destroy,
+		.get_width = feed_size,
+		.get_height = feed_size,
+		.video_render = feed_render,
+		.show = phone_show,
+		.hide = phone_hide,
+	};
+	obs_register_source(&phone_info);
 	struct obs_source_info fade_info = {
 		.id = "ctd_test_fade",
 		.type = OBS_SOURCE_TYPE_TRANSITION,
@@ -924,17 +1009,69 @@ int main(int argc, char **argv)
 	obs_data_release(block);
 	obs_data_release(collection);
 
+	step("CTD Relay's cameras: one dies on program, the backup is hidden and so not playing; Relay says it is online, so "
+	     "it starts to play while the wait runs and main goes to it");
+	obs_source_t *a_source = obs_source_create("ctd_relay_feed_source", "Phone A", NULL, NULL);
+	obs_source_t *b_source = obs_source_create("ctd_relay_feed_source", "Phone B", NULL, NULL);
+	obs_scene_t *m_a = obs_scene_create("Cam A");
+	obs_scene_t *m_b = obs_scene_create("Cam B");
+	add_feed(m_a, "Phone A");
+	add_feed(m_b, "Phone B");
+	load_settings("{\"enabled\":true,\"delayMs\":2000,\"returnWhenBack\":true,\"returnAfterMs\":1000,"
+		      "\"scenes\":[{\"name\":\"Cam B\"},{\"name\":\"BRB\"}]}");
+	cut("Cam A");
+	wait_ms(16000); /* the quiet after a collection loads */
+	da_resize(events, 0);
+	main_cuts = 0;
+	CHECK(os_atomic_load_long(&phone_a.shown) == 1);
+	CHECK(os_atomic_load_long(&phone_b.starts) == 0); /* nothing plays a backup while all is well */
+	os_atomic_set_long(&phone_a.sends, 0);
+	os_atomic_set_long(&phone_a.online, 0);
+	CHECK(wait_shown(&phone_b, true, 1500));
+	CHECK(main_shows("Cam A")); /* it plays before it is needed */
+	CHECK(wait_for(main_shows, "Cam B", 6000));
+	wait_ms(300);
+	CHECK(events.num == 1 && main_cuts == 1);
+	if (events.num == 1) {
+		CHECK_STR(events.array[0].to, "Cam B");
+		CHECK_STR(events.array[0].source, "Phone A");
+		CHECK_STR(events.array[0].reason, "signal-lost");
+	}
+	CHECK(os_atomic_load_long(&phone_b.starts) == 1); /* never stopped in between */
+
+	step("it sends again: it was kept playing, so its pictures are seen, and main goes back; the backup then stops");
+	wait_ms(3000);
+	CHECK(os_atomic_load_long(&phone_a.shown) == 1);
+	os_atomic_set_long(&phone_a.online, 1);
+	wait_ms(2500);
+	CHECK(main_shows("Cam B")); /* online is not enough to go back: no pictures yet */
+	os_atomic_set_long(&phone_a.sends, 1);
+	CHECK(wait_for(main_shows, "Cam A", 6000));
+	CHECK(wait_shown(&phone_b, false, 8000));
+	CHECK(events.num == 2 && main_cuts == 2);
+
+	step("it dies again with the hidden backup offline: straight to the scene without a camera");
+	os_atomic_set_long(&phone_b.sends, 0);
+	os_atomic_set_long(&phone_b.online, 0);
+	os_atomic_set_long(&phone_a.sends, 0);
+	CHECK(wait_for(main_shows, "BRB", 8000));
+	wait_ms(300);
+	CHECK(events.num == 3 && main_cuts == 3);
+	CHECK(os_atomic_load_long(&phone_b.starts) == 1);
+	CHECK(os_atomic_load_long(&phone_a.shown) == 1); /* for the way back */
+
 	step("OBS closes");
 	frontend_events(OBS_FRONTEND_EVENT_EXIT, NULL);
 	failover_stop();
 	ui_pump();
+	CHECK(wait_shown(&phone_a, false, 2000)); /* nothing is left playing for the failover */
 	obs_set_output_source(0, NULL);
 	obs_canvas_set_channel(vertical, 0, NULL);
 	signal_handler_disconnect(obs_source_get_signal_handler(main_fade), "transition_stop", main_fade_stopped, NULL);
 	obs_source_release(main_fade);
 	obs_source_release(vertical_fade);
 	/* a canvas keeps its scenes until they are removed */
-	obs_scene_t *const scenes[] = {v_tall_club, v_tall_dj, v_club, v_brb, m_club, m_dj, m_wide, m_brb};
+	obs_scene_t *const scenes[] = {v_tall_club, v_tall_dj, v_club, v_brb, m_club, m_dj, m_wide, m_brb, m_a, m_b};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(*scenes); i++) {
 		obs_source_remove(obs_scene_get_source(scenes[i]));
 		obs_scene_release(scenes[i]);
@@ -943,6 +1080,8 @@ int main(int argc, char **argv)
 	obs_canvas_release(vertical);
 	obs_source_release(club_source);
 	obs_source_release(dj_source);
+	obs_source_release(a_source);
+	obs_source_release(b_source);
 	obs_shutdown();
 	text_lookup_destroy(locale);
 	da_free(events);

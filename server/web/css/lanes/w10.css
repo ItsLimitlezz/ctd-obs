@@ -1,4 +1,4 @@
-/* Lane W10's styles: CTD Relay, Outputs to Relay, Feeds and sync, Vertical. Only W10 edits this file; index.html
+/* Lane W10's styles: CTD Relay, Outputs to Relay, Feeds and sync, Camera failover, Vertical. Only W10 edits this file; index.html
    links it. Night Stage, tokens.css variables only. Main actions use the shared .btn-primary; on-air styling, if any,
    goes under .on-air with --on-air. */
 
@@ -132,4 +132,37 @@
 .ctd-vertical-side {
   flex: 1 1 12rem;
   min-width: 0;
+}
+
+/* Camera failover */
+.fo .field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.fo .select {
+  width: 100%;
+}
+.fo-more > summary {
+  line-height: var(--touch);
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+}
+.fo-more .field {
+  flex: none;
+}
+.fo-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.fo-checks legend {
+  padding: 0 var(--space-1);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
 }

@@ -1,8 +1,8 @@
 /*
- * Auto-failover on dead feeds (CTD OBS F2): when a CTD Live Source that is visible on the program scene goes down
- * (no signal, colour bars, a saved picture, or frozen if asked), program moves to another scene: that source's own
- * scene, or the first scene of the fallback list that shows no down source. The rules are failover-core.c (and its
- * tests); this is the OBS side.
+ * Auto-failover on dead feeds (CTD OBS F2): when a camera (a CTD Live Source or a CTD Relay Feed) that is visible on the
+ * program scene goes down (no signal, colour bars, a saved picture, or frozen if asked), program moves to another
+ * scene: that camera's own scene, or the first scene of the fallback list that shows no down camera. The rules are
+ * failover-core.c (and its tests); this is the OBS side.
  *
  * The main canvas and the vertical canvas (plugins/ctd-vertical-canvas) are each judged on their own program scene,
  * with their own switch, fallback list and per-source scene; the feeds are read once for both.
@@ -28,7 +28,7 @@ void failover_stop(void);
 void failover_get_config(struct fo_config *out);
 void failover_set_config(const struct fo_config *in);
 
-/* The latest picture of a CTD Live Source, to save as "this is what its dead feed looks like". UI thread. */
+/* The latest picture of a camera, to save as "this is what its dead feed looks like". UI thread. */
 bool failover_capture_picture(const char *source, uint8_t out[FO_GRID_BYTES]);
 
 struct failover_status {
@@ -52,7 +52,27 @@ enum failover_vertical failover_vertical_state(void);
  * are obs_frontend_get_scenes). Any thread. */
 void failover_vertical_scenes(void (*found)(void *param, const char *name), void *param);
 
-/* Where viewers can see a CTD Live Source right now (as of the last check, half a second ago at most): on the main
+/* Every scene of a canvas and the cameras visible in it, through groups and nested scenes. Any thread. */
+void failover_scenes(enum fo_canvas canvas,
+		     void (*found)(void *param, const char *name, const char *const *cameras, size_t count),
+		     void *param);
+
+enum failover_health {
+	FAILOVER_CAMERA_OFF,   /* disconnected on purpose, or no feed chosen: not watched */
+	FAILOVER_CAMERA_LIVE,  /* pictures arrive */
+	FAILOVER_CAMERA_READY, /* nothing plays it right now; as far as CTD Relay knows it is there */
+	FAILOVER_CAMERA_DOWN,  /* see reason */
+};
+struct failover_camera {
+	char name[FO_NAME_MAX];
+	bool relay; /* a CTD Relay Feed */
+	enum failover_health health;
+	enum fo_reason reason; /* FO_OK with FAILOVER_CAMERA_DOWN: no signal, on a camera that isn't watched for it */
+};
+/* Every camera of the scene collection and how it is right now. Any thread but the graphics thread. */
+void failover_cameras(void (*found)(void *param, const struct failover_camera *camera), void *param);
+
+/* Where viewers can see a camera right now (as of the last check, half a second ago at most): on the main
  * canvas's program scene, on the vertical canvas's (only while that canvas is on), or both. */
 struct failover_seen {
 	bool on_main;

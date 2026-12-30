@@ -2996,6 +2996,26 @@ long ms_feed_online_at(const char *profile_id, const char *feed)
 	return at;
 }
 
+int ms_feed_online(const char *profile_id, const char *feed)
+{
+	if (!os_atomic_load_bool(&ms.alive) || !safe_id(profile_id) || !feed || strncmp(feed, "guest/", 6) != 0)
+		return -1;
+	int online = -1;
+	pthread_mutex_lock(&ms.mutex);
+	obs_data_t *list = ms.guest_feeds ? obs_data_get_obj(ms.guest_feeds, profile_id) : NULL;
+	obs_data_array_t *items = list ? obs_data_get_array(list, "guestFeeds") : NULL;
+	for (size_t i = 0; items && i < obs_data_array_count(items) && online < 0; i++) {
+		obs_data_t *item = obs_data_array_item(items, i);
+		if (strcmp(obs_data_get_string(item, "slot"), feed + 6) == 0)
+			online = obs_data_get_bool(item, "online") ? 1 : 0;
+		obs_data_release(item);
+	}
+	obs_data_array_release(items);
+	obs_data_release(list);
+	pthread_mutex_unlock(&ms.mutex);
+	return online;
+}
+
 void ms_request_scopes(const char *scopes, const char *reason)
 {
 	if (!os_atomic_load_bool(&ms.alive) || !scopes || !*scopes)

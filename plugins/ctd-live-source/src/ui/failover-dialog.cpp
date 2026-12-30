@@ -99,12 +99,12 @@ bool collectFeed(void *param, obs_source_t *source)
 	auto *names = static_cast<QStringList *>(param);
 	const char *id = obs_source_get_unversioned_id(source);
 	const char *name = obs_source_get_name(source);
-	if (id && strcmp(id, "ctd_live_source") == 0 && name && *name)
+	if (id && (strcmp(id, "ctd_live_source") == 0 || strcmp(id, "ctd_relay_feed_source") == 0) && name && *name)
 		names->append(QString::fromUtf8(name));
 	return true;
 }
 
-/* every CTD Live Source with video, by name */
+/* every camera (CTD Live Source with video, CTD Relay Feed), by name */
 QStringList feedNames()
 {
 	QStringList names;

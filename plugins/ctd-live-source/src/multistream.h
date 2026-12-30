@@ -172,6 +172,10 @@ long ms_access_generation(void);
  * did (0: not since OBS started). */
 long ms_feeds_online(void);
 long ms_feed_online_at(const char *profile_id, const char *feed);
+/* Whether that extra feed ("guest/<slot>") is online in CTD Relay's list right now: 1, 0, or -1 when it isn't known
+ * (not connected, not listed, or a profile's own Landscape or Vertical). For the failover, which has to know about
+ * cameras nothing plays. */
+int ms_feed_online(const char *profile_id, const char *feed);
 
 /* Supervised mode: the connection is Relay Pro's (docs/supervised.md). Fixed for OBS's whole run. */
 bool ms_managed(void);
