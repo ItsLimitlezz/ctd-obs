@@ -49,6 +49,10 @@ static struct {
 	/* per output (0 landscape, 1 vertical), set by the output's signals (any thread) */
 	volatile bool person_stop[2]; /* "stopping", not asked for by the plugin */
 	volatile bool own_stop[2];    /* the plugin is stopping it (a new address) */
+	/* the main stream's last stop and last start were a person's: only then the vertical canvas's outputs go with
+	 * it (proc ctd_supervised_follow_main) */
+	volatile bool main_stop_person;
+	volatile bool main_start_person;
 	volatile bool reconnecting[2];
 	char state_file[1024];      /* where a person's stop is kept (sv_state_*) */
 	pthread_mutex_t send_mutex; /* one Send stream at a time */
@@ -1058,8 +1062,10 @@ static void on_stopping(void *param, calldata_t *cd)
 {
 	(void)cd;
 	const int i = (int)(intptr_t)param;
-	if (os_atomic_exchange_bool(&sv.own_stop[i], false) || os_atomic_load_bool(&sv.quitting) ||
-	    os_atomic_load_bool(&sv.stopping))
+	const bool own = os_atomic_exchange_bool(&sv.own_stop[i], false);
+	if (i == 0)
+		os_atomic_set_bool(&sv.main_stop_person, !own); /* also when quitting: the vertical stops too */
+	if (own || os_atomic_load_bool(&sv.quitting) || os_atomic_load_bool(&sv.stopping))
 		return;
 	os_atomic_set_bool(&sv.person_stop[i], true);
 	os_event_signal(sv.wake);
@@ -1745,6 +1751,13 @@ static void frontend_event(enum obs_frontend_event event, void *unused)
 			     software ? ": software rendering (no GPU), every frame is drawn by the CPU" : "");
 		os_atomic_set_bool(&sv.loaded, true);
 		os_event_signal(sv.wake);
+	} else if (event == OBS_FRONTEND_EVENT_STREAMING_STARTING) {
+		/* the plugin never starts an output a person stopped, so this start of a stopped one is a person's */
+		pthread_mutex_lock(&sv.mutex);
+		const bool paused = sv.outs[0].paused;
+		pthread_mutex_unlock(&sv.mutex);
+		os_atomic_set_bool(&sv.main_start_person, paused || os_atomic_load_bool(&sv.person_stop[0]));
+		os_atomic_set_bool(&sv.main_stop_person, false);
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
 		os_atomic_set_bool(&sv.quitting, true);
 		os_atomic_set_bool(&sv.stopping, true);
@@ -1759,6 +1772,18 @@ static void proc_quitting(void *data, calldata_t *cd)
 	(void)data;
 	(void)cd;
 	os_atomic_set_bool(&sv.quitting, true);
+}
+
+/* proc "void ctd_supervised_follow_main(in bool start, out bool follow)": should the vertical canvas start or stop its
+ * outputs now because the main stream started or stopped? Only when a person did that. The plugin starts and stops the
+ * two outputs each on its own: an input handed to a guest, unlinked in Relay or dropped says nothing about the other
+ * one, and a vertical stopped along with it counted as stopped by a person and stayed off as long. Any thread. */
+static void proc_follow_main(void *data, calldata_t *cd)
+{
+	(void)data;
+	calldata_set_bool(cd, "follow",
+			  os_atomic_load_bool(calldata_bool(cd, "start") ? &sv.main_start_person
+									 : &sv.main_stop_person));
 }
 
 /* ---------------------------------------------------------------- API --- */
@@ -1804,6 +1829,8 @@ void supervised_init(void)
 	     "start by themselves",
 	     sv.collection ? sv.collection : "pending");
 	proc_handler_add(obs_get_proc_handler(), "void ctd_supervised_quitting()", proc_quitting, NULL);
+	proc_handler_add(obs_get_proc_handler(), "void ctd_supervised_follow_main(in bool start, out bool follow)",
+			 proc_follow_main, NULL);
 	obs_frontend_add_event_callback(frontend_event, NULL);
 	if (pthread_create(&sv.thread, NULL, worker_thread, NULL) == 0)
 		sv.thread_running = true;

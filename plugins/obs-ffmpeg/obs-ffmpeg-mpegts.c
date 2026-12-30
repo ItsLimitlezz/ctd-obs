@@ -705,15 +705,15 @@ static inline bool active(void *data)
 
 static void ffmpeg_mpegts_full_stop(void *data);
 static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream);
-static void ffmpeg_mpegts_stop(void *data, uint64_t ts);
+static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal);
 
 static void ffmpeg_mpegts_destroy(void *data)
 {
 	struct ffmpeg_output *stream = data;
 
 	if (stream) {
-		/* immediately stop without draining packets */
-		ffmpeg_mpegts_stop(data, 0);
+		/* immediately stop without draining packets (CTD: one that has stopped already doesn't signal again) */
+		ffmpeg_mpegts_stop_internal(data, 0, os_atomic_load_bool(&stream->running));
 
 		/* Now wait for that stop to finish */
 		pthread_mutex_lock(&stream->start_stop_mutex);
@@ -798,7 +798,6 @@ end:
 	return ret;
 }
 
-static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal);
 static void *write_thread(void *data)
 {
 	struct ffmpeg_output *stream = data;
@@ -1096,11 +1095,15 @@ static void stop(void *data, bool signal, uint64_t ts)
 	 * and it's reconnecting, you'll desync the UI, as the output will be "stopped" and not "reconnecting", but the
 	 * "stop" signal will have never been emitted.
 	 * We only clear bool 'running' if this is a user-requested stop, not a reconnect-triggered stop.
+	 *
+	 * CTD: a requested stop always signals, also when the output has stopped already or never connected (it isn't
+	 * "running"), as rtmp_stream_stop does: libobs has reset its stopping_event for this stop, and without the
+	 * signal the next obs_output_start waited for it for ever, on the UI thread.
 	 */
 
-	if (os_atomic_load_bool(&stream->running) && signal) {
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_SUCCESS);
+	if (signal) {
 		os_atomic_set_bool(&stream->running, false);
+		obs_output_signal_stop(stream->output, OBS_OUTPUT_SUCCESS);
 	}
 }
 
