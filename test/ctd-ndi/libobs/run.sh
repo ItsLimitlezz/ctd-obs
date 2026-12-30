@@ -22,6 +22,7 @@ trap 'rm -rf "$work"' EXIT
 for fn in OnSourceRename FilterAdd FilterRemove; do
 	awk -v re="^static void $fn[(]" '$0 ~ re, /^}/' "$src/ndi-filter.cpp"
 done >"$work/filter.inc"
+grep '^static constexpr uint32_t kFilterFlags = ' "$src/ndi-filter.cpp" >>"$work/filter.inc"
 awk '/^static void StopSend[(]/, /^}/' "$src/ndi-plugin.cpp" >"$work/stopsend.inc"
 grep -q signal_handler_connect "$work/filter.inc"
 grep -q signal_handler_disconnect "$work/filter.inc"

@@ -130,7 +130,7 @@ static void RegisterTypes()
 	obs_source_info filter = {};
 	filter.id = "check_filter";
 	filter.type = OBS_SOURCE_TYPE_FILTER;
-	filter.output_flags = OBS_SOURCE_VIDEO;
+	filter.output_flags = kFilterFlags; /* the module's: libobs decides by them which sources may have it */
 	filter.get_name = Name;
 	filter.create = FilterCreate;
 	filter.destroy = FilterDestroy;
