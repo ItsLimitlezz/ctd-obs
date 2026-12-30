@@ -303,6 +303,11 @@ unless an admin turned it on). A desktop CTD OBS (no `CTD_OBS_SUPERVISED=1`) is 
   { "landscape": { "pausedByUser": true }, "vertical": { "pausedByUser": false } }
   ```
 
+  A person stopping or starting OBS's main stream takes the vertical along (the canvas's "start with the main stream",
+  which Send stream turns on). The plugin's own stops and starts of the main stream don't, and neither does a drop
+  (proc `ctd_supervised_follow_main`, asked by the canvas): an input handed to a guest or unlinked in Relay leaves the
+  other one as it is.
+
   It survives a restart of the whole CTD OBS process, and clears only when a person starts sending again: the output
   started by someone (obs-websocket `StartStream`, the page, the vertical canvas), or `SendStreamToRelay` with
   `"start": true`. A stop is written to the file once CTD OBS is still running 5 s later, so the stop CTD OBS makes when
