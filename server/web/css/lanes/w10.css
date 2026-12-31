@@ -142,6 +142,31 @@
 .fo .select {
   width: 100%;
 }
+.fo-pictures {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.fo-picture-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fo-picture-list > li {
+  flex: 0 1 11rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.fo-picture {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border-strong);
+}
+.fo-pictures > summary,
 .fo-more > summary {
   line-height: var(--touch);
   cursor: pointer;

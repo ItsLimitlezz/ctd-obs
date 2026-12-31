@@ -12,6 +12,9 @@
     ctd_transition_add / _remove / _rename and ctd_reset_outputs (see the end of
     the procs below and CTD-CHANGES.md).
 
+    ctd_program_cut(in string scene): program to a scene as a hard cut, whatever
+    transition is chosen, for the CTD plugin's failover.
+
     obs-websocket vendor "ctd-obs" (for tests from outside OBS): requests
     "show_apply" {collection, profile} and "show_refresh" {}, which answer with
     the same fields as the procs. Registered only when CTD OBS is started with
@@ -337,7 +340,7 @@ void procCollectionRemove(void *, calldata_t *cd)
  * frontend hooks"). Any thread; the work runs on the UI thread. */
 constexpr const char *CtdFrontendHooks = "ctd_frontend_hooks,ctd_scene_collection_rename,ctd_scene_collection_remove,"
 					 "ctd_scene_set_index,ctd_transition_add,ctd_transition_remove,"
-					 "ctd_transition_rename,ctd_reset_outputs";
+					 "ctd_transition_rename,ctd_reset_outputs,ctd_program_cut";
 
 std::string stringParam(calldata_t *cd, const char *name)
 {
@@ -402,6 +405,13 @@ void procResetOutputs(void *, calldata_t *cd)
 {
 	runOnUiThread(cd, [](OBSBasic *main, std::string &error) { return main->CtdResetOutputs(error); });
 }
+
+/* For the CTD plugin's failover (plugins/ctd-live-source/docs/failover.md), which calls it on the UI thread. */
+void procProgramCut(void *, calldata_t *cd)
+{
+	const std::string scene = stringParam(cd, "scene");
+	runOnUiThread(cd, [&](OBSBasic *main, std::string &error) { return main->CtdCutProgram(scene, error); });
+}
 } // namespace
 
 /* ------------------------------------------------------------------------- */
@@ -438,6 +448,8 @@ void OBSBasic::CtdShowRegisterProcs()
 			 "out string error)",
 			 procTransitionRename, nullptr);
 	proc_handler_add(ph, "void ctd_reset_outputs(out bool success, out string error)", procResetOutputs, nullptr);
+	proc_handler_add(ph, "void ctd_program_cut(in string scene, out bool success, out string error)", procProgramCut,
+			 nullptr);
 }
 
 void OBSBasic::CtdShowFinishLoading()

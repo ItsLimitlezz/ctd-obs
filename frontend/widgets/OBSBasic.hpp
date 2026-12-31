@@ -1764,6 +1764,8 @@ public:
 	bool CtdRemoveTransition(const std::string &name, std::string &error);
 	bool CtdRenameTransition(const std::string &name, const std::string &newName, std::string &error);
 	bool CtdResetOutputs(std::string &error);
+	/* the CTD plugin's failover: program to that scene as a hard cut (proc ctd_program_cut); UI thread */
+	bool CtdCutProgram(const std::string &name, std::string &error);
 
 	/* -------------------------------------
 	 * MARK: - CTD menu (frontend/ctd/ctd-menu.cpp)

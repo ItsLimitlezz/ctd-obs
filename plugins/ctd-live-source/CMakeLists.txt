@@ -55,6 +55,8 @@ target_sources(
     src/obs/discovery.c
     src/obs/issues.c
     src/obs/failover-core.c
+    src/obs/failure-picture.c
+    src/obs/failure-probe.c
     src/obs/failover-settings.c
     src/obs/failover.c
     src/obs/keep-live-core.c

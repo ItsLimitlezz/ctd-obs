@@ -2,9 +2,10 @@
  * Auto-failover on dead feeds: the OBS side. See failover.h; the rules (and their tests) are failover-core.c.
  *
  * Threads:
- *   - "ctd-failover" checks twice a second: it reads the state of every camera (CTD Live Source, CTD Relay Feed), and
- *     its picture for the ones that match pictures, once for both canvases; which watched sources each scene of each
- *     canvas shows; and each canvas's program scene. Then it asks the rules what to do. Only this thread touches `state`. Inside
+ *   - "ctd-failover" checks twice a second, and at once when a failure picture appears: it reads the state of every
+ *     camera (CTD Live Source, CTD Relay Feed, capture cards and other devices), and its picture for the ones that
+ *     match pictures, once for both canvases; which watched sources each scene of each canvas shows; and each canvas's
+ *     program scene. Then it asks the rules what to do. Only this thread touches `state`. Inside
  *     obs_enum_sources (OBS's global sources lock) it only takes a reference to each camera; their state is
  *     read after the lock is released. While failover is off for both canvases it reads no feeds at all, only what
  *     is on program (for the issues).
@@ -13,10 +14,13 @@
  *     its own switch (proc ctd_vertical_failover_switch, which is the canvas dock's SwitchScene), so it uses the
  *     vertical canvas's transition. The task looks at that canvas's program again first: if the operator cut
  *     somewhere else after the check, or the request is stale, nothing is switched or announced.
- *   - `config`, the status, the on-program lists and the linked scenes are shared, under `lock`. The lock is never
+ *   - OBS's graphics thread looks for failure pictures, on every frame of a camera that is shown (failure-probe.c). It
+ *     only wakes the thread above. A switch away from a failure picture is a hard cut (ctd_program_cut in CTD OBS's
+ *     frontend, `cut` of the vertical canvas's switch): a fade would keep the picture on air for as long as it runs.
+ *   - `config`, `pictures`, the status, the on-program lists and the linked scenes are shared, under `lock`. The lock is never
  *     held while calling into libobs.
  *
- * A CTD Relay Feed plays only while something shows it. Hidden, CTD Relay's own list says whether its camera sends. The
+ * A CTD Relay Feed plays only while something shows it, and a capture card can be set to. Hidden, CTD Relay's own list says whether its camera sends. The
  * ones the rules are about to need (fo_keep_playing) are kept playing with a show reference of this file's own, taken
  * and given back by the thread (`kept`; weak references, so a source that is removed is not held).
  *
@@ -36,6 +40,7 @@
 
 #include "failover.h"
 #include "failover-settings.h"
+#include "failure-probe.h"
 #include "ws-vendor.h"
 #include "../multistream.h"
 
@@ -47,7 +52,6 @@
 #include <util/platform.h>
 #include <util/threading.h>
 
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -58,8 +62,23 @@
 #define SAVE_KEY "ctd-failover"
 #define LIVE_SOURCE_ID "ctd_live_source"
 #define RELAY_SOURCE_ID "ctd_relay_feed_source"
-#define KEEP_PLAYING_MAX 16  /* CTD Relay Feeds kept playing for the failover at once */
+#define KEEP_PLAYING_MAX 16  /* cameras kept playing for the failover at once */
 #define KEEP_PLAYING_MS 5000 /* and how long after they were last needed */
+
+/* Capture cards, webcams and network cameras of OBS's own and DistroAV's sources: they have no CTD engine that says
+ * how they are, so their picture is all there is to go by. */
+static const char *const DEVICE_SOURCE_IDS[] = {
+	"dshow_input",            /* Windows */
+	"av_capture_input",       /* macOS, and the two below */
+	"macos-avcapture",
+	"macos-avcapture-fast",
+	"v4l2_input",             /* Linux, and the one below */
+	"pipewire-camera-source",
+	"decklink-input",
+	"aja_source",
+	"ndi_source",
+};
+
 #define VERTICAL_CANVAS "Vertical"
 #define VERTICAL_CANVAS_LEGACY "Aitum Vertical" /* until the vertical canvas renames it, as it loads */
 
@@ -70,6 +89,8 @@ struct sampled {
 	long frozen_ms;
 	bool has_grid;
 	uint8_t grid[FO_GRID_BYTES];
+	bool failure_picture;
+	bool can_match;
 };
 
 struct scene_view {
@@ -87,7 +108,8 @@ struct scene_link {
 static struct {
 	pthread_mutex_t lock;
 	pthread_t thread;
-	os_event_t *stop;
+	os_event_t *wake; /* check now, or stop when `stopping` */
+	volatile long stopping;
 	bool running;
 	bool lock_ready;       /* the lock outlives a failed start: readers may still come */
 	volatile long reset;   /* forget what was seen and wait out the start-up grace */
@@ -100,6 +122,7 @@ static struct {
 
 	/* under lock */
 	struct fo_config config;
+	struct fp_store pictures; /* every camera's failure pictures */
 	struct failover_status status;
 	size_t on_program_count[FO_CANVASES];
 	char on_program[FO_CANVASES][FO_MAX_SOURCES][FO_NAME_MAX];
@@ -113,6 +136,7 @@ static struct {
 	/* the thread's own */
 	struct fo_state state;
 	struct fo_config tick_config; /* too big for a stack */
+	struct fp_store tick_pictures;
 	struct {
 		obs_weak_source_t *source;
 		uint64_t until_ms;
@@ -139,19 +163,26 @@ static void save_cb(obs_data_t *save_data, bool saving, void *unused)
 	static struct fo_config scratch; /* UI thread only; too big for a stack */
 	if (saving) {
 		failover_get_config(&scratch);
-		if (failover_config_is_default(&scratch))
+		struct fp_store pictures;
+		failover_get_pictures(&pictures);
+		if (failover_config_is_default(&scratch) && !pictures.count)
 			return; /* untouched: no block in the collection, and the defaults on load */
 		obs_data_t *data = failover_config_to_data(&scratch);
+		failover_pictures_to_data(&pictures, data);
+		fp_store_free(&pictures);
 		obs_data_set_obj(save_data, SAVE_KEY, data);
 		obs_data_release(data);
 		return;
 	}
 	obs_data_t *data = obs_data_get_obj(save_data, SAVE_KEY);
 	failover_config_from_data(&scratch, data);
+	struct fp_store pictures = {0};
+	failover_pictures_from_data(&pictures, data);
 	obs_data_release(data);
 	pthread_mutex_lock(&fo.lock);
 	fo.config = scratch;
 	pthread_mutex_unlock(&fo.lock);
+	failover_set_pictures(&pictures);
 	os_atomic_set_long(&fo.reset, 1);
 }
 
@@ -174,6 +205,29 @@ void failover_set_config(const struct fo_config *in)
 	fo.config = *in;
 	fo_config_sanitize(&fo.config);
 	pthread_mutex_unlock(&fo.lock);
+}
+
+void failover_get_pictures(struct fp_store *out)
+{
+	memset(out, 0, sizeof(*out));
+	if (!fo.lock_ready)
+		return;
+	pthread_mutex_lock(&fo.lock);
+	fp_store_copy(out, &fo.pictures);
+	pthread_mutex_unlock(&fo.lock);
+}
+
+void failover_set_pictures(struct fp_store *in)
+{
+	struct fp_store old = *in;
+	if (fo.lock_ready) {
+		pthread_mutex_lock(&fo.lock);
+		old = fo.pictures;
+		fo.pictures = *in;
+		pthread_mutex_unlock(&fo.lock);
+	}
+	fp_store_free(&old);
+	memset(in, 0, sizeof(*in));
 }
 
 void failover_get_status(struct failover_status *out)
@@ -414,9 +468,19 @@ static bool is_relay_source(obs_source_t *source)
 	return id && strcmp(id, RELAY_SOURCE_ID) == 0;
 }
 
-static bool is_camera(obs_source_t *source)
+bool failover_is_device(obs_source_t *source)
 {
-	return is_live_source(source) || is_relay_source(source);
+	const char *id = obs_source_get_unversioned_id(source);
+	for (size_t i = 0; id && i < sizeof(DEVICE_SOURCE_IDS) / sizeof(*DEVICE_SOURCE_IDS); i++) {
+		if (strcmp(id, DEVICE_SOURCE_IDS[i]) == 0)
+			return true;
+	}
+	return false;
+}
+
+bool failover_is_camera(obs_source_t *source)
+{
+	return is_live_source(source) || is_relay_source(source) || failover_is_device(source);
 }
 
 static bool read_grid(obs_source_t *source, uint8_t grid[FO_GRID_BYTES])
@@ -433,6 +497,9 @@ struct collected {
 	DARRAY(obs_source_t *) sources; /* references taken under OBS's sources lock, read after it */
 	DARRAY(struct sampled) samples;
 	const struct fo_config *config;
+	const struct fp_store *pictures;
+	/* What the frame-by-frame look says is used. `look`: where it says nothing (failover is off), look now. */
+	bool look;
 };
 
 /* one canvas's scenes; the main canvas's with their links to the vertical canvas, from the UI thread's list */
@@ -446,12 +513,52 @@ struct collected_scenes {
 static bool collect_source(void *param, obs_source_t *source)
 {
 	struct collected *all = param;
-	if (!is_camera(source))
+	if (!failover_is_camera(source))
 		return true;
 	obs_source_t *ref = obs_source_get_ref(source);
 	if (ref)
 		da_push_back(all->sources, &ref);
 	return true;
+}
+
+/* The camera's failure pictures, bars and frozen picture, as far as the rules ask for them. */
+static void sample_picture(struct collected *all, obs_source_t *source, struct sampled *s, bool device)
+{
+	const struct fp_camera *camera = fp_store_find(all->pictures, s->name);
+	struct fo_rule rule;
+	if (!fo_rule_for(all->config, s->name, &rule))
+		return;
+	s->can_match = camera != NULL;
+	if (!s->has_signal || s->assumed || (!camera && !(device && (rule.on_bars || rule.on_frozen))))
+		return;
+	struct fp_seen seen = {0};
+	bool known = failure_probe_seen(source, &seen);
+	if (!known && all->look) {
+		uint8_t picture[FP_BYTES];
+		known = failure_probe_look(source, picture, seen.luma);
+		for (size_t i = 0; known && camera && i < camera->count; i++)
+			seen.matches = seen.matches || fp_matches(camera->pictures[i], picture);
+	}
+	if (!known)
+		return;
+	s->failure_picture = seen.matches;
+	if (!device)
+		return; /* the engine knows the rest better */
+	s->frozen_ms = seen.frozen_ms;
+	s->has_grid = true;
+	memcpy(s->grid, seen.luma, sizeof(s->grid));
+}
+
+/* A capture card or another device: all there is to see is whether it has a picture, and what is on it. */
+static void sample_device(struct collected *all, obs_source_t *source)
+{
+	struct sampled *s = da_push_back_new(all->samples);
+	snprintf(s->name, sizeof(s->name), "%s", obs_source_get_name(source));
+	const bool picture = obs_source_get_width(source) && obs_source_get_height(source);
+	/* one that is set to switch off while nothing shows it has no picture then, and is taken to be fine */
+	s->assumed = !picture && !obs_source_showing(source);
+	s->has_signal = picture || s->assumed;
+	sample_picture(all, source, s, true);
 }
 
 /* after the lock: the feed's state, and its picture when a rule looks at pictures */
@@ -460,6 +567,10 @@ static void sample_source(struct collected *all, obs_source_t *source)
 	const char *name = obs_source_get_name(source);
 	if (!name || !*name)
 		return;
+	if (failover_is_device(source)) {
+		sample_device(all, source);
+		return;
+	}
 	calldata_t cd = {0};
 	if (proc_handler_call(obs_source_get_proc_handler(source), "get_feed", &cd)) {
 		obs_data_t *json = obs_data_create_from_json(calldata_string(&cd, "json"));
@@ -490,6 +601,7 @@ static void sample_source(struct collected *all, obs_source_t *source)
 				if (live && fo_rule_for(all->config, s->name, &rule) &&
 				    (rule.on_bars || rule.has_reference))
 					s->has_grid = read_grid(source, s->grid);
+				sample_picture(all, source, s, false);
 			}
 			obs_data_release(json);
 		}
@@ -525,7 +637,7 @@ static bool walk_item(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 		}
 		return true;
 	}
-	if (!is_camera(source))
+	if (!failover_is_camera(source))
 		return true;
 	const char *name = obs_source_get_name(source);
 	if (!name || !*name)
@@ -615,10 +727,11 @@ static void vertical_program_scene(obs_canvas_t *canvas, char *out, size_t size)
 	program_of(canvas ? obs_canvas_get_channel(canvas, 0) : NULL, out, size, NULL);
 }
 
-bool failover_capture_picture(const char *source_name, uint8_t out[FO_GRID_BYTES])
+bool failover_capture_picture(const char *source_name, uint8_t out[FP_BYTES])
 {
+	uint8_t luma[FO_GRID_BYTES];
 	obs_source_t *source = obs_get_source_by_name(source_name ? source_name : "");
-	const bool ok = source && is_camera(source) && read_grid(source, out);
+	const bool ok = source && failover_is_camera(source) && failure_probe_look(source, out, luma);
 	obs_source_release(source);
 	return ok;
 }
@@ -643,26 +756,44 @@ void failover_scenes(enum fo_canvas canvas,
 	free_scenes(&all);
 }
 
+static struct fo_sample to_rules(const struct sampled *s)
+{
+	const struct fo_sample sample = {
+		.source = s->name,
+		.has_signal = s->has_signal,
+		.frozen_ms = s->frozen_ms,
+		.grid = s->has_grid ? s->grid : NULL,
+		.assumed = s->assumed,
+		.failure_picture = s->failure_picture,
+		.can_match = s->can_match,
+	};
+	return sample;
+}
+
 void failover_cameras(void (*found)(void *param, const struct failover_camera *camera), void *param)
 {
 	struct fo_config *config = bmalloc(sizeof(*config)); /* too big for a stack */
 	failover_get_config(config);
+	struct fp_store pictures;
+	failover_get_pictures(&pictures);
 	struct collected all;
 	da_init(all.sources);
 	da_init(all.samples);
 	all.config = config;
+	all.pictures = &pictures;
+	all.look = true;
 	obs_enum_sources(collect_source, &all);
 	for (size_t i = 0; i < all.sources.num; i++) {
 		obs_source_t *source = all.sources.array[i];
 		struct failover_camera camera = {0};
 		snprintf(camera.name, sizeof(camera.name), "%s", obs_source_get_name(source));
 		camera.relay = is_relay_source(source);
+		camera.device = failover_is_device(source);
 		const size_t before = all.samples.num;
 		sample_source(&all, source);
 		if (all.samples.num > before) {
 			const struct sampled *s = &all.samples.array[before];
-			const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms,
-							 s->has_grid ? s->grid : NULL, s->assumed};
+			const struct fo_sample sample = to_rules(s);
 			camera.reason = fo_classify(config, &sample);
 			camera.health = !s->has_signal || camera.reason != FO_OK ? FAILOVER_CAMERA_DOWN
 					: s->assumed                             ? FAILOVER_CAMERA_READY
@@ -674,6 +805,7 @@ void failover_cameras(void (*found)(void *param, const struct failover_camera *c
 	}
 	da_free(all.sources);
 	da_free(all.samples);
+	fp_store_free(&pictures);
 	bfree(config);
 }
 
@@ -698,7 +830,7 @@ static void stop_keeping_all(void)
 		stop_keeping(fo.kept_count - 1);
 }
 
-/* the CTD Relay Feeds among these play from now on until a few seconds after they were last asked for */
+/* These play from now on until a few seconds after they were last asked for. A CTD Live Source plays all the time. */
 static void keep_playing(const char *const *names, size_t count, uint64_t now)
 {
 	for (size_t i = 0; i < count; i++) {
@@ -706,7 +838,8 @@ static void keep_playing(const char *const *names, size_t count, uint64_t now)
 		size_t at = 0;
 		while (source && at < fo.kept_count && !obs_weak_source_references_source(fo.kept[at].source, source))
 			at++;
-		if (source && at == fo.kept_count && at < KEEP_PLAYING_MAX && is_relay_source(source)) {
+		if (source && at == fo.kept_count && at < KEEP_PLAYING_MAX && failover_is_camera(source) &&
+		    !is_live_source(source)) {
 			obs_source_inc_showing(source);
 			fo.kept[at].source = obs_source_get_weak_source(source);
 			fo.kept_count++;
@@ -853,8 +986,27 @@ static bool link_as_decided(const struct fo_decision *d, obs_source_t *scene)
 	return false;
 }
 
+/* A hard cut: CTD OBS's frontend sets the scene without its transition. false: it can't right now (Studio Mode, while a
+ * transition runs). */
+static bool cut_main(obs_source_t *scene)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "scene", obs_source_get_name(scene));
+	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_program_cut", &cd);
+	const bool cut = called && calldata_bool(&cd, "success");
+	if (called && !cut)
+		blog(LOG_INFO, "[CTD] failover: not cutting program to \"%s\": %s", obs_source_get_name(scene),
+		     calldata_string(&cd, "error"));
+	calldata_free(&cd);
+	if (!called) {
+		obs_frontend_set_current_scene(scene); /* not CTD OBS's own frontend: with its transition, then */
+		return true;
+	}
+	return cut;
+}
+
 /* Main: through the frontend, so it is the operator's own kind of cut (current transition; in Studio Mode program
- * moves and preview stays). */
+ * moves and preview stays), except when a failure picture is on air: then a hard cut. */
 static enum switched switch_main(const struct switch_request *request)
 {
 	const struct fo_decision *d = &request->decision;
@@ -864,8 +1016,10 @@ static enum switched switch_main(const struct switch_request *request)
 	enum switched result = SWITCH_SKIPPED;
 	if (still_wanted(request, program, scene && obs_source_is_scene(scene)))
 		result = link_as_decided(d, scene) ? SWITCH_MADE : SWITCH_HELD;
-	if (result == SWITCH_MADE)
+	if (result == SWITCH_MADE && !d->cut)
 		obs_frontend_set_current_scene(scene);
+	else if (result == SWITCH_MADE && !cut_main(scene))
+		result = SWITCH_HELD; /* decided again at the next check */
 	obs_source_release(scene);
 	return result;
 }
@@ -891,6 +1045,7 @@ static bool switch_vertical(const struct switch_request *request)
 		return false;
 	calldata_t cd = {0};
 	calldata_set_string(&cd, "scene", d->to);
+	calldata_set_bool(&cd, "cut", d->cut);
 	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_vertical_failover_switch", &cd);
 	switched = called && calldata_bool(&cd, "switched");
 	calldata_free(&cd);
@@ -942,11 +1097,33 @@ static void scenes_for_rules(const struct collected_scenes *all, const char *pro
 	}
 }
 
+/* The graphics thread is told which cameras to look at, and what for. */
+static void watch_pictures(const struct collected *all)
+{
+	DARRAY(struct fp_watch) list;
+	da_init(list);
+	for (size_t i = 0; i < all->sources.num; i++) {
+		obs_source_t *source = all->sources.array[i];
+		const char *name = obs_source_get_name(source);
+		struct fo_rule rule;
+		if (!name || !fo_rule_for(all->config, name, &rule))
+			continue;
+		const struct fp_watch watch = {source, fp_store_find(all->pictures, name)};
+		if (watch.camera || (failover_is_device(source) && (rule.on_bars || rule.on_frozen)))
+			da_push_back(list, &watch);
+	}
+	failure_probe_watch(list.array, list.num);
+	da_free(list);
+}
+
 static void check(void)
 {
 	const uint64_t now = now_ms();
 	pthread_mutex_lock(&fo.lock);
 	fo.tick_config = fo.config;
+	fp_store_free(&fo.tick_pictures);
+	if (fo_config_enabled(&fo.tick_config))
+		fp_store_copy(&fo.tick_pictures, &fo.pictures);
 	pthread_mutex_unlock(&fo.lock);
 	if (os_atomic_set_long(&fo.reset, 0)) {
 		fo_state_init(&fo.state);
@@ -963,6 +1140,8 @@ static void check(void)
 	da_init(all.sources);
 	da_init(all.samples);
 	all.config = &fo.tick_config;
+	all.pictures = &fo.tick_pictures;
+	all.look = false;
 	/* off for both canvases: no feed is read (and the timers start over, so turning it on never acts before a full
 	 * wait). On for either: every feed is read once, for both. */
 	const bool enabled = fo_config_enabled(&fo.tick_config);
@@ -970,12 +1149,14 @@ static void check(void)
 	if (enabled) {
 		obs_enum_sources(collect_source, &all);
 		live_sources = all.sources.num;
+		watch_pictures(&all);
 		for (size_t i = 0; i < all.sources.num; i++) {
 			sample_source(&all, all.sources.array[i]);
 			obs_source_release(all.sources.array[i]);
 		}
 		da_free(all.sources);
 	} else {
+		failure_probe_watch(NULL, 0);
 		obs_enum_sources(count_live_source, &live_sources); /* a count only: no refs, no scene walk */
 	}
 
@@ -1027,9 +1208,7 @@ static void check(void)
 	DARRAY(struct fo_sample) samples;
 	da_init(samples);
 	for (size_t i = 0; i < all.samples.num; i++) {
-		const struct sampled *s = &all.samples.array[i];
-		const struct fo_sample sample = {s->name, s->has_signal, s->frozen_ms, s->has_grid ? s->grid : NULL,
-						 s->assumed};
+		const struct fo_sample sample = to_rules(&all.samples.array[i]);
 		da_push_back(samples, &sample);
 	}
 	struct fo_scene *rule_scenes[FO_CANVASES];
@@ -1087,11 +1266,20 @@ static void check(void)
 	da_free(all.samples);
 }
 
+/* graphics thread: a failure picture has appeared on a camera */
+static void picture_found(void)
+{
+	os_event_signal(fo.wake);
+}
+
 static void *failover_thread(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	os_set_thread_name("ctd-failover");
-	while (os_event_timedwait(fo.stop, CHECK_EVERY_MS) == ETIMEDOUT) {
+	for (;;) {
+		os_event_timedwait(fo.wake, CHECK_EVERY_MS);
+		if (os_atomic_load_long(&fo.stopping))
+			break;
 		if (!os_atomic_load_long(&fo.closing))
 			check();
 		else
@@ -1140,15 +1328,18 @@ void failover_start(void)
 		os_atomic_set_long(&fo.held[canvas], 0);
 	}
 	os_atomic_set_long(&fo.links_asked, 0);
-	if (os_event_init(&fo.stop, OS_EVENT_TYPE_MANUAL) != 0)
+	os_atomic_set_long(&fo.stopping, 0);
+	if (os_event_init(&fo.wake, OS_EVENT_TYPE_AUTO) != 0)
 		return;
 	obs_frontend_add_event_callback(frontend_event, NULL);
 	obs_frontend_add_save_callback(save_cb, NULL);
 	fo.running = pthread_create(&fo.thread, NULL, failover_thread, NULL) == 0;
-	if (!fo.running) {
+	if (fo.running) {
+		failure_probe_start(picture_found);
+	} else {
 		obs_frontend_remove_save_callback(save_cb, NULL);
 		obs_frontend_remove_event_callback(frontend_event, NULL);
-		os_event_destroy(fo.stop);
+		os_event_destroy(fo.wake);
 	}
 }
 
@@ -1157,13 +1348,18 @@ void failover_stop(void)
 	if (!fo.running)
 		return;
 	os_atomic_set_long(&fo.closing, 1);
-	os_event_signal(fo.stop);
+	failure_probe_stop(); /* it wakes the thread, so it goes first */
+	os_atomic_set_long(&fo.stopping, 1);
+	os_event_signal(fo.wake);
 	pthread_join(fo.thread, NULL);
+	fp_store_free(&fo.tick_pictures);
 	fo.running = false;
 	stop_keeping_all();
 	want_links(false); /* a links_task still on its way finds OBS closing and publishes nothing */
 	obs_frontend_remove_save_callback(save_cb, NULL);
 	obs_frontend_remove_event_callback(frontend_event, NULL);
-	os_event_destroy(fo.stop);
+	os_event_destroy(fo.wake);
+	struct fp_store none = {0};
+	failover_set_pictures(&none);
 	/* the lock stays: a late reader (an issue being reported while the module unloads) must not find it gone */
 }

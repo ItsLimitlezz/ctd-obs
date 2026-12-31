@@ -2,6 +2,7 @@
 #include "failover-settings.h"
 
 #include <stdio.h>
+#include <string.h>
 
 /* a fallback list: [{ "name": ... }] */
 static void list_from_data(struct fo_canvas_config *list, obs_data_t *data)
@@ -133,4 +134,40 @@ bool failover_config_is_default(const struct fo_config *c)
 	       c->return_when_back == d.return_when_back && c->return_after_ms == d.return_after_ms &&
 	       c->watch_all == d.watch_all && c->canvas[FO_MAIN].scene_count == 0 &&
 	       c->canvas[FO_VERTICAL].scene_count == 0 && c->rule_count == 0;
+}
+
+void failover_pictures_from_data(struct fp_store *pictures, obs_data_t *data)
+{
+	memset(pictures, 0, sizeof(*pictures));
+	obs_data_array_t *list = data ? obs_data_get_array(data, "pictures") : NULL;
+	const size_t count = list ? obs_data_array_count(list) : 0;
+	for (size_t i = 0; i < count; i++) {
+		obs_data_t *item = obs_data_array_item(list, i);
+		uint8_t picture[FP_BYTES];
+		if (fp_from_base64(obs_data_get_string(item, "picture"), picture))
+			fp_store_add(pictures, obs_data_get_string(item, "source"), picture);
+		obs_data_release(item);
+	}
+	obs_data_array_release(list);
+}
+
+void failover_pictures_to_data(const struct fp_store *pictures, obs_data_t *data)
+{
+	if (!pictures->count)
+		return;
+	obs_data_array_t *list = obs_data_array_create();
+	for (size_t i = 0; i < pictures->count; i++) {
+		const struct fp_camera *camera = pictures->cameras[i];
+		for (size_t k = 0; k < camera->count; k++) {
+			char text[FP_BASE64_SIZE];
+			fp_to_base64(camera->pictures[k], text);
+			obs_data_t *item = obs_data_create();
+			obs_data_set_string(item, "source", camera->source);
+			obs_data_set_string(item, "picture", text);
+			obs_data_array_push_back(list, item);
+			obs_data_release(item);
+		}
+	}
+	obs_data_set_array(data, "pictures", list);
+	obs_data_array_release(list);
 }

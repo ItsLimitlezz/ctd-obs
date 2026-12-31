@@ -2,7 +2,7 @@
  * CTD ▸ Failover… (Tools ▸ CTD failover outside CTD OBS; CTD OBS F2): what to do when a feed on program dies. A choice
  * of canvas at the top, Main or Vertical, and for the chosen one: its switch, its fallback scenes in order, and each
  * feed's own scene to go to ("Go to"). The rest is the same for both canvases and stays where it is whichever is
- * chosen: per feed what counts as dead (no signal, colour bars, a saved picture, frozen), and the waits. The settings
+ * chosen: per feed what counts as dead (no signal, colour bars, its failure pictures, frozen), and the waits. The settings
  * belong to the scene collection; Save writes them into it. The rules themselves are src/obs/failover-core.c.
  */
 
@@ -17,21 +17,27 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
+#include <QImageReader>
 #include <QLabel>
 #include <QListWidget>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -97,14 +103,13 @@ const char *verticalNoteKey()
 bool collectFeed(void *param, obs_source_t *source)
 {
 	auto *names = static_cast<QStringList *>(param);
-	const char *id = obs_source_get_unversioned_id(source);
 	const char *name = obs_source_get_name(source);
-	if (id && (strcmp(id, "ctd_live_source") == 0 || strcmp(id, "ctd_relay_feed_source") == 0) && name && *name)
+	if (failover_is_camera(source) && name && *name)
 		names->append(QString::fromUtf8(name));
 	return true;
 }
 
-/* every camera (CTD Live Source with video, CTD Relay Feed), by name */
+/* every camera (CTD Live Source with video, CTD Relay Feed, capture card or other device), by name */
 QStringList feedNames()
 {
 	QStringList names;
@@ -129,6 +134,191 @@ int targetColumn(int canvas)
 	return canvas == FO_VERTICAL ? ColTargetVertical : ColTarget;
 }
 
+using Picture = std::array<uint8_t, FP_BYTES>;
+
+/* One camera's failure pictures: what it shows now, to save when it is showing its failure, and the ones saved. What
+ * is changed here is kept by the window that opened it, and saved with the rest there. */
+class PicturesDialog : public QDialog {
+public:
+	PicturesDialog(QWidget *parent, const QString &source, std::vector<Picture> &pictures, bool &old)
+		: QDialog(parent),
+		  source_(source.toUtf8()),
+		  pictures_(pictures),
+		  old_(old)
+	{
+		setWindowTitle(uiText("Failover.Pictures.Title").arg(source));
+		setWindowIcon(ctdIcon("obs-plugin-64.png"));
+		ctd::applyTheme(this);
+		auto *outer = new QVBoxLayout(this);
+		outer->addWidget(text(uiText("Failover.Pictures.Intro")));
+
+		outer->addWidget(ctd::eyebrow(uiText("Failover.Pictures.Now"), this));
+		auto *nowRow = new QHBoxLayout();
+		now_ = new QLabel(this);
+		now_->setFixedSize(FP_LOOK_WIDTH, FP_LOOK_HEIGHT);
+		now_->setAlignment(Qt::AlignCenter);
+		now_->setWordWrap(true);
+		nowRow->addWidget(now_);
+		auto *buttons = new QVBoxLayout();
+		save_ = new QPushButton(uiText("Failover.Pictures.Save"), this);
+		ctd::button(save_, ctd::Role::Primary);
+		file_ = new QPushButton(uiText("Failover.Pictures.File"), this);
+		ctd::button(file_);
+		buttons->addWidget(save_);
+		buttons->addWidget(file_);
+		buttons->addStretch(1);
+		nowRow->addLayout(buttons);
+		nowRow->addStretch(1);
+		outer->addLayout(nowRow);
+
+		outer->addWidget(ctd::eyebrow(uiText("Failover.Pictures.Saved"), this));
+		saved_ = new QVBoxLayout();
+		outer->addLayout(saved_);
+		note_ = text(QString());
+		outer->addWidget(note_);
+		outer->addStretch(1);
+
+		auto *close = new QDialogButtonBox(QDialogButtonBox::Close, this);
+		for (QAbstractButton *b : close->buttons()) {
+			if (auto *push = qobject_cast<QPushButton *>(b))
+				ctd::button(push);
+		}
+		connect(close, &QDialogButtonBox::rejected, this, &QDialog::accept);
+		outer->addWidget(close);
+
+		connect(save_, &QPushButton::clicked, this, [this] {
+			if (hasNow_)
+				add(shown_);
+		});
+		connect(file_, &QPushButton::clicked, this, [this] { addFile(); });
+		auto *look = new QTimer(this);
+		connect(look, &QTimer::timeout, this, [this] { showNow(); });
+		look->start(500);
+		showNow();
+		showSaved();
+	}
+
+private:
+	QLabel *text(const QString &words)
+	{
+		auto *label = new QLabel(words, this);
+		label->setWordWrap(true);
+		return label;
+	}
+
+	static QPixmap pixmap(const Picture &picture, int width)
+	{
+		const QImage image(picture.data(), FP_WIDTH, FP_HEIGHT, FP_WIDTH * 3, QImage::Format_RGB888);
+		return QPixmap::fromImage(
+			image.scaled(width, width * FP_HEIGHT / FP_WIDTH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+	}
+
+	void showNow()
+	{
+		hasNow_ = failover_capture_picture(source_.constData(), shown_.data());
+		if (hasNow_)
+			now_->setPixmap(pixmap(shown_, FP_LOOK_WIDTH));
+		else
+			now_->setText(uiText("Failover.Picture.None").arg(QString::fromUtf8(source_)));
+		save_->setEnabled(hasNow_ && pictures_.size() < FP_MAX);
+	}
+
+	void add(const Picture &picture)
+	{
+		for (const Picture &have : pictures_) {
+			if (have == picture)
+				return;
+		}
+		if (pictures_.size() < FP_MAX)
+			pictures_.push_back(picture);
+		showSaved();
+	}
+
+	void addFile()
+	{
+		QStringList kinds;
+		for (const QByteArray &format : QImageReader::supportedImageFormats())
+			kinds << "*." + QString::fromLatin1(format);
+		const QString path = QFileDialog::getOpenFileName(
+			this, uiText("Failover.Pictures.File"), QString(),
+			QStringLiteral("%1 (%2)").arg(uiText("Failover.Pictures.Files"), kinds.join(' ')));
+		if (path.isEmpty())
+			return;
+		const QImage image = QImage(path)
+					     .scaled(FP_LOOK_WIDTH, FP_LOOK_HEIGHT, Qt::IgnoreAspectRatio,
+						     Qt::SmoothTransformation)
+					     .convertToFormat(QImage::Format_RGB32); /* B, G, R, - in memory */
+		if (image.isNull()) {
+			note_->setText(uiText("Failover.Pictures.BadFile"));
+			return;
+		}
+		Picture picture;
+		fp_shrink(image.constBits(), static_cast<uint32_t>(image.bytesPerLine()), picture.data());
+		add(picture);
+	}
+
+	void showSaved()
+	{
+		/* a button in here can be what asked for this: it goes when its click is over */
+		if (rows_)
+			rows_->deleteLater();
+		rows_ = new QWidget(this);
+		auto *list = new QVBoxLayout(rows_);
+		list->setContentsMargins(0, 0, 0, 0);
+		if (old_)
+			addRow(list, nullptr, [this] { old_ = false; });
+		for (size_t i = 0; i < pictures_.size(); i++)
+			addRow(list, &pictures_[i], [this, i] {
+				pictures_.erase(pictures_.begin() + static_cast<std::ptrdiff_t>(i));
+			});
+		if (!old_ && pictures_.empty())
+			list->addWidget(new QLabel(uiText("Failover.Pictures.None"), rows_));
+		saved_->addWidget(rows_);
+		const bool full = pictures_.size() >= FP_MAX;
+		save_->setEnabled(hasNow_ && !full);
+		file_->setEnabled(!full);
+		note_->setText(full ? uiText("Failover.Pictures.Full").arg(FP_MAX) : QString());
+	}
+
+	void addRow(QVBoxLayout *list, const Picture *picture, std::function<void()> forget)
+	{
+		auto *row = new QHBoxLayout();
+		if (picture) {
+			auto *image = new QLabel(rows_);
+			image->setPixmap(pixmap(*picture, 128));
+			row->addWidget(image);
+		}
+		auto *remove = new QPushButton(uiText("Failover.Scenes.Remove"), rows_);
+		ctd::button(remove);
+		if (!picture || fp_is_plain(picture->data())) {
+			auto *words = new QLabel(
+				uiText(picture ? "Failover.Pictures.Plain" : "Failover.Pictures.Old"), rows_);
+			words->setWordWrap(true);
+			row->addWidget(words, 1);
+		} else {
+			row->addStretch(1);
+		}
+		row->addWidget(remove);
+		list->addLayout(row);
+		connect(remove, &QPushButton::clicked, this, [this, forget = std::move(forget)] {
+			forget();
+			showSaved();
+		});
+	}
+
+	const QByteArray source_;
+	std::vector<Picture> &pictures_;
+	bool &old_;
+	Picture shown_{};
+	bool hasNow_ = false;
+	QLabel *now_ = nullptr;
+	QPushButton *save_ = nullptr;
+	QPushButton *file_ = nullptr;
+	QVBoxLayout *saved_ = nullptr;
+	QWidget *rows_ = nullptr;
+	QLabel *note_ = nullptr;
+};
+
 class FailoverDialog : public QDialog {
 public:
 	explicit FailoverDialog(QWidget *parent) : QDialog(parent), config_(std::make_unique<struct fo_config>())
@@ -137,6 +327,7 @@ public:
 		setWindowIcon(ctdIcon("obs-plugin-64.png"));
 		ctd::applyTheme(this);
 		failover_get_config(config_.get());
+		failover_get_pictures(&pictures_);
 
 		auto *outer = new QVBoxLayout(this);
 		outer->addLayout(ctdHeader(this, "obs-plugin-64.png", uiText("Failover.Title")));
@@ -237,6 +428,8 @@ public:
 		resize(qBound(760, tableWidth, 1100), 680);
 	}
 
+	~FailoverDialog() override { fp_store_free(&pictures_); }
+
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
@@ -248,8 +441,9 @@ protected:
 private:
 	struct Row {
 		QString source;
-		bool hasPicture = false;
-		std::array<uint8_t, FO_GRID_BYTES> picture{};
+		std::vector<Picture> pictures;
+		bool oldPicture = false; /* one from before there were failure pictures */
+		std::array<uint8_t, FO_GRID_BYTES> reference{};
 		QPushButton *pictureButton = nullptr;
 		QComboBox *target[FO_CANVASES] = {nullptr, nullptr};
 	};
@@ -414,8 +608,13 @@ private:
 			const bool watched = fo_rule_for(config_.get(), feed.constData(), &rule);
 			Row row;
 			row.source = feeds[i];
-			row.hasPicture = rule.has_reference;
-			memcpy(row.picture.data(), rule.reference, FO_GRID_BYTES);
+			row.oldPicture = rule.has_reference;
+			memcpy(row.reference.data(), rule.reference, FO_GRID_BYTES);
+			const struct fp_camera *saved = fp_store_find(&pictures_, feed.constData());
+			for (size_t k = 0; saved && k < saved->count; k++) {
+				row.pictures.emplace_back();
+				memcpy(row.pictures.back().data(), saved->pictures[k], FP_BYTES);
+			}
 
 			auto *name = new QTableWidgetItem(feeds[i]);
 			name->setFlags(Qt::ItemIsEnabled);
@@ -429,11 +628,12 @@ private:
 			ctd::button(row.pictureButton);
 			/* room for either label, with the brand's padding and border around it (brand.hpp) */
 			row.pictureButton->setMinimumWidth(
-				qMax(labelWidth(row.pictureButton, uiText("Failover.Picture.Save")),
-				     labelWidth(row.pictureButton, uiText("Failover.Picture.Clear"))) +
+				qMax(labelWidth(row.pictureButton, uiText("Failover.Picture.Choose")),
+				     labelWidth(row.pictureButton, uiText("Failover.Picture.Count").arg(FP_MAX + 1))) +
 				2 * (12 + 1));
+			row.pictureButton->setToolTip(uiText("Failover.Picture.Tip"));
 			table_->setCellWidget(i, ColPicture, row.pictureButton);
-			connect(row.pictureButton, &QPushButton::clicked, this, [this, i] { togglePicture(i); });
+			connect(row.pictureButton, &QPushButton::clicked, this, [this, i] { choosePictures(i); });
 
 			/* its own scene to go to, on each canvas: scenes of that canvas only */
 			for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
@@ -467,21 +667,15 @@ private:
 	void labelPicture(int index)
 	{
 		const Row &row = rows_[static_cast<size_t>(index)];
-		row.pictureButton->setText(uiText(row.hasPicture ? "Failover.Picture.Clear" : "Failover.Picture.Save"));
-		row.pictureButton->setToolTip(uiText("Failover.Picture.Tip"));
+		const int count = static_cast<int>(row.pictures.size()) + (row.oldPicture ? 1 : 0);
+		row.pictureButton->setText(count ? uiText("Failover.Picture.Count").arg(count)
+						 : uiText("Failover.Picture.Choose"));
 	}
 
-	void togglePicture(int index)
+	void choosePictures(int index)
 	{
 		Row &row = rows_[static_cast<size_t>(index)];
-		if (row.hasPicture) {
-			row.hasPicture = false;
-		} else if (failover_capture_picture(row.source.toUtf8().constData(), row.picture.data())) {
-			row.hasPicture = true;
-		} else {
-			status_->setText(uiText("Failover.Picture.None").arg(row.source));
-			return;
-		}
+		PicturesDialog(this, row.source, row.pictures, row.oldPicture).exec();
 		labelPicture(index);
 	}
 
@@ -539,8 +733,13 @@ private:
 			rule->on_signal_lost = checked(r, ColSignal);
 			rule->on_bars = checked(r, ColBars);
 			rule->on_frozen = checked(r, ColFrozen);
-			rule->has_reference = row.hasPicture;
-			memcpy(rule->reference, row.picture.data(), FO_GRID_BYTES);
+			rule->has_reference = row.oldPicture;
+			memcpy(rule->reference, row.reference.data(), FO_GRID_BYTES);
+			/* the pictures of a feed that isn't here right now stay too */
+			const QByteArray feed = row.source.toUtf8();
+			fp_store_clear(&pictures_, feed.constData());
+			for (const Picture &picture : row.pictures)
+				fp_store_add(&pictures_, feed.constData(), picture.data());
 			for (int canvas = 0; canvas < FO_CANVASES; canvas++)
 				copyName(rule->target[canvas], row.target[canvas]->currentData().toString());
 		}
@@ -548,10 +747,12 @@ private:
 			c->rules[c->rule_count++] = kept[i];
 
 		failover_set_config(c);
+		failover_set_pictures(&pictures_);
 		obs_frontend_save(); /* into the scene collection's file */
 	}
 
 	std::unique_ptr<struct fo_config> config_; /* some tens of kilobytes: not on the stack */
+	struct fp_store pictures_ = {};
 	Canvas canvas_[FO_CANVASES];
 	std::vector<Row> rows_;
 	QButtonGroup *canvasChoice_ = nullptr;

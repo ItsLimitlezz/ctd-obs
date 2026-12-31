@@ -737,10 +737,11 @@ static void ctd_vertical_get_enabled(void *data, calldata_t *cd)
 	calldata_set_bool(cd, "enabled", ctd_vertical_on.load());
 }
 
-/* CTD: void ctd_vertical_failover_switch(in string scene, out bool switched)
+/* CTD: void ctd_vertical_failover_switch(in string scene, in bool cut, out bool switched)
  * For the CTD plugin's failover and nothing else (plugins/ctd-live-source/docs/failover.md): when a feed on this
  * canvas's program dies, it cuts the canvas to a backup scene, as it does on the main canvas. The same switch the
- * Scenes list makes (SwitchScene), so with this canvas's own transition. Only while the canvas is on, and only to a
+ * Scenes list makes (SwitchScene), so with this canvas's own transition; `cut` makes it a hard cut (a camera on air shows
+ * its failure picture, and a fade would keep it there). Only while the canvas is on, and only to a
  * scene it has; switched says whether that scene is on program now. Apps still can't switch the vertical canvas
  * (aitum_vertical_switch_scene and the switch_scene request stay refused). Runs on the UI thread: call it from there
  * (the CTD plugin does), then nothing waits. */
@@ -749,6 +750,7 @@ static void ctd_vertical_failover_switch(void *data, calldata_t *cd)
 	UNUSED_PARAMETER(data);
 	const char *name = calldata_string(cd, "scene");
 	const QString scene = QString::fromUtf8(name ? name : "");
+	const bool transition = !calldata_bool(cd, "cut");
 	bool switched = false;
 	ctd_run_on_ui_thread([&] {
 		CanvasDock *dock = ctd_vertical_dock();
@@ -756,7 +758,7 @@ static void ctd_vertical_failover_switch(void *data, calldata_t *cd)
 			return;
 		}
 		/* SwitchScene is a private slot; this is already the UI thread, so it runs here and now */
-		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene), Q_ARG(bool, true));
+		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene), Q_ARG(bool, transition));
 		switched = dock->GetScene() == scene;
 	});
 	if (switched) {
@@ -1356,7 +1358,7 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void ctd_vertical_set_enabled(in bool enabled, out bool success, out string error)",
 			 ctd_vertical_set_enabled, nullptr);
 	proc_handler_add(ph, "void ctd_vertical_get_enabled(out bool enabled)", ctd_vertical_get_enabled, nullptr);
-	proc_handler_add(ph, "void ctd_vertical_failover_switch(in string scene, out bool switched)", ctd_vertical_failover_switch,
+	proc_handler_add(ph, "void ctd_vertical_failover_switch(in string scene, in bool cut, out bool switched)", ctd_vertical_failover_switch,
 			 nullptr);
 	proc_handler_add(ph,
 			 "void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, "

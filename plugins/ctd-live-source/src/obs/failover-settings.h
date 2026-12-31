@@ -16,11 +16,16 @@
  * "vertical" and "verticalTarget" are written only when they say something (the vertical canvas's failover is on, or
  * has a list; the feed has a scene of its own there), so settings that never touched the vertical canvas are saved
  * exactly as before.
+ *
+ * Each camera's failure pictures are a list of their own, written only when there are any:
+ *     "pictures": [{ "source": "Capture card", "picture": "<64 x 36 RGB, base64>" }]
+ * "picture" in "sources" is from before: it is still read, used and kept until the operator removes it.
  */
 
 #pragma once
 
 #include "failover-core.h"
+#include "failure-picture.h"
 
 #include <obs-data.h>
 
@@ -34,6 +39,10 @@ void failover_config_from_data(struct fo_config *c, obs_data_t *data);
 obs_data_t *failover_config_to_data(const struct fo_config *c);
 /* Nothing the operator ever set: a missing block loads as exactly this, so none needs to be written. */
 bool failover_config_is_default(const struct fo_config *c);
+
+/* The failure pictures in a saved block (none for NULL), and adding them to one. */
+void failover_pictures_from_data(struct fp_store *pictures, obs_data_t *data);
+void failover_pictures_to_data(const struct fp_store *pictures, obs_data_t *data);
 
 #ifdef __cplusplus
 }

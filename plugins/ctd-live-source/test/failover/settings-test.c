@@ -387,6 +387,45 @@ static void test_a_block_from_elsewhere(void)
 	CHECK(config.canvas[FO_MAIN].scene_count == 0);
 }
 
+static void test_failure_pictures(void)
+{
+	struct fp_store pictures = {0}, again;
+	uint8_t picture[2][FP_BYTES];
+	for (int i = 0; i < FP_BYTES; i++) {
+		picture[0][i] = (uint8_t)(i * 7);
+		picture[1][i] = (uint8_t)(255 - i % 251);
+	}
+	/* none: the block stays as it was */
+	fo_config_defaults(&config);
+	obs_data_t *saved = failover_config_to_data(&config);
+	failover_pictures_to_data(&pictures, saved);
+	CHECK(!obs_data_has_user_value(saved, "pictures"));
+	obs_data_release(saved);
+
+	CHECK(fp_store_add(&pictures, "Capture card", picture[0]) && fp_store_add(&pictures, "Capture card", picture[1]));
+	CHECK(fp_store_add(&pictures, "Club cam", picture[1]));
+	saved = failover_config_to_data(&config);
+	failover_pictures_to_data(&pictures, saved);
+	/* as the file holds it, text and all */
+	obs_data_t *read = obs_data_create_from_json(obs_data_get_json(saved));
+	obs_data_release(saved);
+	failover_pictures_from_data(&again, read);
+	obs_data_release(read);
+	CHECK(again.count == 2);
+	const struct fp_camera *card = fp_store_find(&again, "Capture card");
+	CHECK(card && card->count == 2 && memcmp(card->pictures, picture, sizeof(picture)) == 0);
+	CHECK(fp_store_find(&again, "Club cam") && fp_store_find(&again, "Club cam")->count == 1);
+	fp_store_free(&again);
+	fp_store_free(&pictures);
+
+	failover_pictures_from_data(&again, NULL);
+	CHECK(!again.count);
+	read = obs_data_create_from_json("{\"pictures\":[{\"source\":\"Club cam\",\"picture\":\"AAAA\"},{},5]}");
+	failover_pictures_from_data(&again, read);
+	obs_data_release(read);
+	CHECK(!again.count);
+}
+
 int main(void)
 {
 	test_nothing_saved();
@@ -394,6 +433,7 @@ int main(void)
 	test_vertical_settings_round_trip();
 	test_vertical_only();
 	test_a_block_from_elsewhere();
+	test_failure_pictures();
 	const long leaks = bnum_allocs();
 	if (leaks) {
 		printf("FAIL: %ld allocations of libobs were not freed\n", leaks);
