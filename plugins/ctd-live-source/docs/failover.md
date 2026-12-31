@@ -110,6 +110,7 @@ follows. With failover on for the vertical canvas the rule is **the link wins**:
 
 - When main fails over to a scene that has a link, the vertical canvas goes where the link says, in one move. It makes
   no switch of its own at that moment, unless its own choice is that very scene.
+- When main leaves a failure picture with a hard cut, the vertical canvas goes to the linked scene with a hard cut too.
 - While main is on its way to a linked scene (the plugin's switch or yours, during main's transition and for a second
   after), the vertical canvas waits. The link moves it when the transition starts and again when it ends; a switch in
   between would be undone.

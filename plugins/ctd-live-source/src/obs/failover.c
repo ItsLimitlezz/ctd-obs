@@ -1007,6 +1007,18 @@ static bool cut_main(obs_source_t *scene)
 	return cut;
 }
 
+/* UI thread. false: the vertical canvas plugin has no such call */
+static bool vertical_switch(const char *scene, bool cut, bool *switched)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "scene", scene);
+	calldata_set_bool(&cd, "cut", cut);
+	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_vertical_failover_switch", &cd);
+	*switched = called && calldata_bool(&cd, "switched");
+	calldata_free(&cd);
+	return called;
+}
+
 /* Main: through the frontend, so it is the operator's own kind of cut (current transition; in Studio Mode program
  * moves and preview stays), except when a failure picture is on air: then a hard cut. */
 static enum switched switch_main(const struct switch_request *request)
@@ -1022,6 +1034,12 @@ static enum switched switch_main(const struct switch_request *request)
 		obs_frontend_set_current_scene(scene);
 	else if (result == SWITCH_MADE && !cut_main(scene))
 		result = SWITCH_HELD; /* decided again at the next check */
+	if (result == SWITCH_MADE && d->cut && *d->linked) {
+		/* The link would move the vertical canvas with its own transition, a moment from now. It goes there now
+		 * and with a hard cut too, or the failure picture stays on air there; the link then finds it done. */
+		bool switched;
+		vertical_switch(d->linked, true, &switched);
+	}
 	obs_source_release(scene);
 	return result;
 }
@@ -1045,12 +1063,7 @@ static bool switch_vertical(const struct switch_request *request)
 	obs_canvas_release(canvas);
 	if (!switched)
 		return false;
-	calldata_t cd = {0};
-	calldata_set_string(&cd, "scene", d->to);
-	calldata_set_bool(&cd, "cut", d->cut);
-	const bool called = proc_handler_call(obs_get_proc_handler(), "ctd_vertical_failover_switch", &cd);
-	switched = called && calldata_bool(&cd, "switched");
-	calldata_free(&cd);
+	const bool called = vertical_switch(d->to, d->cut, &switched);
 	if (!called)
 		blog(LOG_WARNING,
 		     "[CTD] failover: not switching the vertical canvas to \"%s\": it has no "

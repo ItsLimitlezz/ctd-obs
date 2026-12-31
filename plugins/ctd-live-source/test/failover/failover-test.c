@@ -2005,6 +2005,19 @@ static void test_failure_picture_at_once(void)
 	CHECK(run(20000) == 0);
 }
 
+static void test_failure_picture_next_to_a_dead_camera(void)
+{
+	/* one camera of the scene is without a signal, and when its wait is over the other one shows its failure
+	 * picture: a hard cut, whichever of them has been down for longer */
+	start("Wide");
+	show.pictures[3] = true;
+	show.signal[2] = false;
+	CHECK(run(2000) == 0);
+	show.failing[3] = true;
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK(show.last.reason == FO_SIGNAL_LOST && show.last.cut);
+}
+
 static void test_failure_picture_again_at_once(void)
 {
 	/* the operator goes back to the camera once it is fine, and it fails again before the next check: they did not
@@ -2119,6 +2132,7 @@ int main(void)
 	test_relay_going_back_needs_pictures();
 	test_relay_operator_wins();
 	test_failure_picture_at_once();
+	test_failure_picture_next_to_a_dead_camera();
 	test_failure_picture_again_at_once();
 	test_failure_picture_on_the_backup();
 	test_failure_picture_keeps_the_backup_ready();

@@ -465,6 +465,7 @@ int main(void)
 	vertical = obs_canvas_create("Vertical", NULL, PROGRAM);
 	obs_canvas_reset_video(vertical, &vi);
 	obs_scene_t *tall_a = obs_canvas_scene_create(vertical, "Tall A");
+	obs_scene_t *tall_b = obs_canvas_scene_create(vertical, "Tall B");
 	obs_scene_t *tall_brb = obs_canvas_scene_create(vertical, "Tall BRB");
 	obs_scene_add(tall_a, a);
 	main_fade = obs_source_create_private("ctd_test_fade", "main fade", NULL);
@@ -539,6 +540,28 @@ int main(void)
 	 * sanitizers and a busy machine are given some room. */
 	CHECK(seen[5] <= 4 && seen[9] <= 12);
 
+	step("the backup has a link: the vertical canvas is cut to the linked scene, not faded");
+	obs_data_t *link =
+		obs_data_create_from_json("{\"canvas\":[{\"width\":640,\"height\":360,\"scene\":\"Tall B\"}]}");
+	obs_source_update(obs_scene_get_source(with_b), link);
+	obs_data_release(link);
+	wait_ms(1500); /* links are read about twice a second */
+	cuts = vertical_cuts = 0;
+	show(&card_a, SLATE);
+	CHECK(wait_program("Cam B", 2000));
+	CHECK(cuts == 1 && vertical_cuts == 1 && fades == 0);
+	obs_source_t *tall = obs_transition_get_active_source(vertical_fade);
+	CHECK(tall == obs_scene_get_source(tall_b));
+	obs_source_release(tall);
+	obs_data_t *linked = obs_source_get_settings(obs_scene_get_source(with_b));
+	obs_data_erase(linked, "canvas");
+	obs_data_release(linked);
+	show(&card_a, LIVE);
+	wait_ms(FO_COOLDOWN_MS + 500);
+	operator_cuts("Cam A");
+	obs_transition_set(vertical_fade, obs_scene_get_source(tall_a));
+	wait_ms(500);
+
 	step("both cards show their slate: not from one to the other");
 	show(&card_b, SLATE);
 	wait_ms(3500);
@@ -584,7 +607,7 @@ int main(void)
 	obs_canvas_set_channel(vertical, 0, NULL);
 	obs_source_release(main_fade);
 	obs_source_release(vertical_fade);
-	obs_scene_t *const scenes[] = {with_a, with_b, brb, tall_a, tall_brb};
+	obs_scene_t *const scenes[] = {with_a, with_b, brb, tall_a, tall_b, tall_brb};
 	for (size_t i = 0; i < sizeof(scenes) / sizeof(*scenes); i++) {
 		obs_source_remove(obs_scene_get_source(scenes[i]));
 		obs_scene_release(scenes[i]);

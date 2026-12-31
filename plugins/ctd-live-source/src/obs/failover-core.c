@@ -539,7 +539,11 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 	copy_name(out->source, dead->source);
 	out->reason = dead->reason;
 	out->by_target = by_target;
-	out->cut = dead->at_once;
+	/* any failure picture on air makes it a hard cut, also when another camera there has been down for longer */
+	for (size_t i = 0; i < on_air->source_count && !out->cut; i++) {
+		const struct fo_source_state *src = find_source_const(st, on_air->sources[i]);
+		out->cut = src && src->reason != FO_OK && src->at_once;
+	}
 }
 
 /* ---------------------------------------------------------- linked scenes -- */
