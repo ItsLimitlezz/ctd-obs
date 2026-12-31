@@ -8,6 +8,8 @@
 # from there): its pictures are shown later, evenly, not as they come.
 # A fourth one's network gets 1500 ms slower after 9 s, for 9 s: OBS drops sound that late, so sound and picture have to
 # play later, and be live again after it (src/engine/far-behind.h).
+# A fifth one goes away after 5 s; a single late picture 4 s later is not the camera coming back (src/engine/signal-back.h),
+# what comes from 10.5 s on is.
 # The picture must go on: not stand still until the next keyframe, 4 s apart here.
 # Needs what supervised-e2e.sh needs (no libobs, no libcurl).
 #   test/relay-feed/e2e/clock-steps-e2e.sh
@@ -19,9 +21,10 @@ RTSP_PORT="${RTSP_PORT:-18992}"
 STEPS_PORT="${STEPS_PORT:-18993}"
 SLOW_PORT="${SLOW_PORT:-18994}"
 FAR_PORT="${FAR_PORT:-18995}"
+LATE_PORT="${LATE_PORT:-18996}"
 MEDIAMTX="${MEDIAMTX:-$(command -v mediamtx || true)}"
 [ -x "$MEDIAMTX" ] || { echo "FAIL MediaMTX not found: set MEDIAMTX or put mediamtx on the PATH"; exit 1; }
-trap 'kill ${FF:-} ${MTX:-} ${STEPS:-} ${SYNC:-} ${SLOW:-} ${SLOWER:-} ${FAR:-} ${FARTHER:-} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'kill ${FF:-} ${MTX:-} ${STEPS:-} ${SYNC:-} ${SLOW:-} ${SLOWER:-} ${FAR:-} ${FARTHER:-} ${LATE:-} ${LATER:-} 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 E="$ROOT/src/engine"
 gcc -std=gnu11 -O1 -Wall -Wextra -I"$E" -I"$ROOT/src/obs" -o "$WORK/hls-play" "$HERE/hls-play.c" "$E/engine.c" \
@@ -65,9 +68,13 @@ python3 -I "$HERE/report_steps.py" "$SLOW_PORT" "$RTSP_PORT" slow:11:300 &
 SLOWER=$!
 python3 -I "$HERE/report_steps.py" "$FAR_PORT" "$RTSP_PORT" slow:9:1500:18 &
 FARTHER=$!
+python3 -I "$HERE/report_steps.py" "$LATE_PORT" "$RTSP_PORT" late:5:9:10.5 &
+LATER=$!
 sleep 0.5
 "$WORK/hls-play" "rtsp://127.0.0.1:$FAR_PORT/cam" unused 24 >"$WORK/far.out" 2>"$WORK/far.log" &
 FAR=$!
+"$WORK/hls-play" "rtsp://127.0.0.1:$LATE_PORT/cam" unused 18 >"$WORK/late.out" 2>"$WORK/late.log" &
+LATE=$!
 "$WORK/hls-play" "rtsp://127.0.0.1:$SLOW_PORT/cam" unused 16 >"$WORK/slow.out" 2>"$WORK/slow.log" &
 SLOW=$!
 # the same camera without corrections, at the same time: lip sync, also with "fill gaps" off
@@ -111,4 +118,10 @@ unheard=$(sed -n 's/.*unheard_ms=\([0-9]*\).*/\1/p' <<<"$far")
 behind=$(sed -n 's/.*behind_ms=\([-0-9]*\).*/\1/p' <<<"$far")
 grep -q "back to live" "$WORK/far.log" && [ "${behind:-9999}" -ge -250 ] && [ "$behind" -le 250 ] && echo "ok   far behind: live again after it" || { echo "FAIL far behind: not live again (${behind:-?} ms)"; fail=1; }
 [[ "$far" == *" back=0 "* ]] && echo "ok   far behind: nothing went back in time" || { echo "FAIL far behind: a picture or sound went back in time"; fail=1; }
+wait "$LATE" || true
+echo "     player whose camera goes away: $(cat "$WORK/late.out")"
+grep -e signal -e live "$WORK/late.log" | sed 's/^/     /' || true
+grep -q "no signal for" "$WORK/late.log" && echo "ok   gone: the loss is seen" || { echo "FAIL gone: no loss seen"; fail=1; }
+back="$(sed -n 's/.*back live after \([0-9]*\)\..*/\1/p' "$WORK/late.log" | tr '\n' ' ')"
+[ "$back" = "5 " ] || [ "$back" = "6 " ] || [ "$back" = "7 " ] && echo "ok   gone: live again when it is back, not with one late picture" || { echo "FAIL gone: back live after: ${back:-never} s"; fail=1; }
 exit $fail

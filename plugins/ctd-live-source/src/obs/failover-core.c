@@ -628,6 +628,21 @@ void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_w
 	}
 }
 
+bool fo_leaves(const struct fo_state *st, const struct fo_config *c, enum fo_canvas which, const struct fo_world *w,
+	       const char *source, uint64_t now_ms)
+{
+	const struct fo_canvas_state *cs = &st->canvas[which];
+	const struct fo_scene *on_air = w->off ? NULL : find_scene(w, w->program);
+	struct fo_rule rule;
+	if (!c->canvas[which].enabled || !on_air || now_ms < cs->quiet_until_ms || same(on_air->name, cs->overridden))
+		return false;
+	bool shown = false, by_target;
+	for (size_t i = 0; i < on_air->source_count && !shown; i++)
+		shown = same(on_air->sources[i], source);
+	return shown && fo_rule_for(c, source, &rule) && rule.on_signal_lost &&
+	       pick_scene(st, c, which, w, source, &by_target);
+}
+
 static size_t keep(const char *source, const char **out, size_t count, size_t max)
 {
 	for (size_t i = 0; i < count; i++) {

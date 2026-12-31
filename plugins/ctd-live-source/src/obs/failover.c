@@ -126,6 +126,8 @@ static struct {
 	struct failover_status status;
 	size_t on_program_count[FO_CANVASES];
 	char on_program[FO_CANVASES][FO_MAX_SOURCES][FO_NAME_MAX];
+	size_t leaves_count[FO_CANVASES]; /* of those, the ones it would leave (fo_leaves) */
+	char leaves[FO_CANVASES][FO_MAX_SOURCES][FO_NAME_MAX];
 	/* The main scenes' links to the vertical canvas, as the UI thread last read them (links_task). `links_wanted`:
 	 * the checks are using them; when not, none are kept, and a task still on its way publishes nothing. */
 	struct scene_link *links;
@@ -240,6 +242,24 @@ void failover_get_status(struct failover_status *out)
 	pthread_mutex_lock(&fo.lock);
 	*out = fo.status;
 	pthread_mutex_unlock(&fo.lock);
+}
+
+#define LEAVE_WAIT_MAX_MS 10000 /* a longer wait is there to sit a loss out: viewers should see what is going on */
+#define LEAVE_MARGIN_MS   3000  /* two checks, a transition, and a busy computer */
+
+int failover_leaves_in_ms(const char *source)
+{
+	if (!fo.lock_ready)
+		return 0;
+	pthread_mutex_lock(&fo.lock);
+	bool leaves = false;
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		for (size_t i = 0; i < fo.leaves_count[canvas] && !leaves; i++)
+			leaves = strcmp(fo.leaves[canvas][i], source) == 0;
+	}
+	const int wait = fo.config.delay_ms;
+	pthread_mutex_unlock(&fo.lock);
+	return leaves && wait <= LEAVE_WAIT_MAX_MS ? wait + LEAVE_MARGIN_MS : 0;
 }
 
 bool failover_source_seen(const char *source, struct failover_seen *out)
@@ -1255,6 +1275,17 @@ static void check(void)
 	fo_observe(&fo.state, &fo.tick_config, samples.array, samples.num, now);
 	struct fo_decision decision[FO_CANVASES];
 	fo_decide(&fo.state, &fo.tick_config, world, now, decision);
+	pthread_mutex_lock(&fo.lock); /* on_program is only written by this thread */
+	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
+		size_t count = 0;
+		for (size_t i = 0; enabled && i < fo.on_program_count[canvas]; i++) {
+			const char *source = fo.on_program[canvas][i];
+			if (fo_leaves(&fo.state, &fo.tick_config, (enum fo_canvas)canvas, &world[canvas], source, now))
+				snprintf(fo.leaves[canvas][count++], FO_NAME_MAX, "%s", source);
+		}
+		fo.leaves_count[canvas] = count;
+	}
+	pthread_mutex_unlock(&fo.lock);
 	/* main's first: the UI thread makes them in this order, and a linked scene follows main's */
 	for (int canvas = 0; canvas < FO_CANVASES; canvas++) {
 		if (decision[canvas].action == FO_NONE || os_atomic_load_long(&fo.closing))
@@ -1363,10 +1394,10 @@ void failover_stop(void)
 	if (!fo.running)
 		return;
 	os_atomic_set_long(&fo.closing, 1);
-	failure_probe_stop(); /* it wakes the thread, so it goes first */
 	os_atomic_set_long(&fo.stopping, 1);
 	os_event_signal(fo.wake);
 	pthread_join(fo.thread, NULL);
+	failure_probe_stop(); /* after the thread, which uses it, and before `wake`, which it signals */
 	fp_store_free(&fo.tick_pictures);
 	fo.running = false;
 	stop_keeping_all();

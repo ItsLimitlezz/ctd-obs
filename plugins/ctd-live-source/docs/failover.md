@@ -53,6 +53,14 @@ three frames.
 - A camera that nothing shows is looked at about twice a second, so OBS doesn't cut to a backup that shows its own.
 - A picture saved by an older CTD OBS keeps working as it did, with the wait. Save it again to have it count at once.
 
+### What viewers see until the backup is on
+
+Without a failure picture a lost camera takes the wait (**Wait before switching**). In that time a CTD camera keeps its
+last picture on program; the "signal lost" card would only draw attention to a gap of a few seconds. The card still
+comes when the failover won't leave the camera: it is off, no backup works, you put the camera back on yourself, or the
+wait is longer than 10 seconds. It also comes when the backup is not on about 3 seconds after the wait. A source set to
+go see-through does that as always.
+
 ### Capture cards and other devices
 
 There is no CTD engine behind them, so their picture is all there is to go by. **No signal** means the source has no

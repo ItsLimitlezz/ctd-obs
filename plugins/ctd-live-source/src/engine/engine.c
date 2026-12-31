@@ -26,6 +26,7 @@
 #include "far-behind.h"
 #include "hw-decode.h"
 #include "ltc.h"
+#include "signal-back.h"
 #include "tc-text.h"
 
 #include <libavcodec/avcodec.h>
@@ -85,6 +86,7 @@ struct ctd_engine {
 	uint64_t stall_ns;  /* the stall threshold */
 	bool had_signal;    /* media has flowed since the worker started */
 	bool loss_applied;  /* the loss picture is up for the current gap */
+	struct signal_back back;
 	long applied_mode;  /* the loss mode it was put up with */
 
 	/* hardware decode (SPEC R19), owned by the worker */
@@ -544,6 +546,13 @@ static uint64_t lag_for_picture(struct ctd_engine *e, struct live_clock *clock)
  * the card.
  */
 
+/* A picture or a sound that is due: false while the loss picture is up and it isn't sure yet that the camera is back
+ * (signal-back.h). */
+static bool feed_is_back(struct ctd_engine *e)
+{
+	return !e->loss_applied || !e->had_signal || signal_back_media(&e->back, now_ns(e));
+}
+
 /* Every frame handed out. */
 static void note_media(struct ctd_engine *e)
 {
@@ -588,6 +597,8 @@ static void check_signal(struct ctd_engine *e)
 			if (!e->loss_applied && e->had_signal)
 				eng_log(e, CTD_LOG_INFO, "no signal for %.1f s: %s", (double)gap / 1e9,
 					loss_mode_action(mode));
+			if (!e->loss_applied)
+				signal_back_lost(&e->back);
 			e->loss_applied = true;
 			e->applied_mode = mode;
 			if (!e->audio_only && e->cb.loss)
@@ -915,6 +926,8 @@ static void hand_out_picture(struct ctd_engine *e, const AVFrame *picture, uint6
 	if (!e->cb.video)
 		return;
 	e->picture_out_ns = timestamp;
+	if (!feed_is_back(e))
+		return;
 	if (e->cb.video(e->cb.opaque, picture, timestamp)) {
 		note_media(e);
 		note_video_frame(e, picture->width, picture->height);
@@ -930,6 +943,8 @@ static void hand_out_picture(struct ctd_engine *e, const AVFrame *picture, uint6
 static void hand_out_sound(struct ctd_engine *e, const float *const planes[2], int frames, uint64_t timestamp)
 {
 	e->sound_out_ns = timestamp + (uint64_t)frames * NS_PER_S / 48000;
+	if (!feed_is_back(e))
+		return;
 	if (e->cb.audio)
 		e->cb.audio(e->cb.opaque, planes, frames, timestamp);
 	measure_audio(e, planes, frames);

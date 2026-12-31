@@ -263,6 +263,10 @@ const char *fo_decision_mode(const struct fo_decision *d);
  * time. w[FO_VERTICAL].off while the vertical canvas can't be used. */
 void fo_decide(struct fo_state *st, const struct fo_config *c, const struct fo_world w[FO_CANVASES], uint64_t now_ms,
 	       struct fo_decision out[FO_CANVASES]);
+/* That source is on the canvas's program and lost its signal: will the canvas leave it for a backup by itself when the wait
+ * is over? No while the failover is off there, the operator wants the scene as it is, or nowhere is fit to go. */
+bool fo_leaves(const struct fo_state *st, const struct fo_config *c, enum fo_canvas which, const struct fo_world *w,
+	       const char *source, uint64_t now_ms);
 /* The sources that should keep playing although nothing may show them (a CTD Relay Feed stops when it is hidden), after
  * fo_decide: the scene to go to as soon as something on program is in trouble, so it is there when the wait is over
  * and is known to work, and all the time while something on program has failure pictures, because then there is no

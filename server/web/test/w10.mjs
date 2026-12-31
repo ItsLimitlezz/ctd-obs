@@ -355,6 +355,9 @@ async function supervised(browser) {
   check(await navShown('feeds') && await navShown('vertical'), 'supervised: Feeds and Vertical stay');
   check(['StartRelayPairing', 'SetRelayServer', 'DisconnectRelay', 'SetRelayProfile'].every((t) => vend(t).length === 0),
     'supervised: never asks a changing CTD Relay request');
+  await openNav(page, 'failover');
+  await until(() => page.isVisible('#fo-main-on'));
+  check((await page.textContent('#failover')).includes('When a camera on air fails, OBS cuts to a backup'), 'supervised: failover says OBS cuts, not "video"');
   await openNav(page, 'feeds');
   const small = await targets(page);
   check(small.length === 0, `supervised: 44 px targets${small.length ? `: ${JSON.stringify(small.slice(0, 4))}` : ''}`);

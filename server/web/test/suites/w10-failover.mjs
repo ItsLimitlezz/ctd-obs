@@ -103,6 +103,11 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   check(await page.isDisabled('#fo-picture-save-1') && await page.isDisabled('#fo-picture-choose-1'), 'failover: four at most');
   await page.click('#fo-picture-remove-1-0');
   check(await until(async () => (await thumbs()) === 3) && await until(async () => (await dot(0)) === '20,200,20,255') && !(await page.isDisabled('#fo-picture-save-1')), 'failover: one can be removed');
+  check((await page.$(`${B} [data-role=pictures-off]`)) === null, 'failover: nothing to say about pictures while it is on');
+  await page.uncheck('#fo-main-on');
+  check(await until(async () => (await page.$(`${B} [data-role=pictures-off]`)) !== null), 'failover: saved pictures do nothing while it is off, and it says so');
+  await page.check('#fo-main-on');
+  check(await until(async () => (await page.$(`${B} [data-role=pictures-off]`)) === null), 'failover: until it is on again');
   await page.uncheck('#fo-watch-1');
   check(await until(() => f().cameras[1].watch === false) && await until(() => page.isDisabled('#fo-main-target-1')), 'failover: a camera that is not watched');
 
@@ -125,7 +130,12 @@ export default async function ({ page, phone, fake, check, until, sleep, openNav
   await openOnPhone();
   check(await until(async () => (await p.$$(`${F} [data-camera]`)).length === 2), 'failover: on a phone');
   await p.click('#fo-pictures-0');
+  fake.state.failover.cameras[1].watch = true;
+  await until(() => p.isVisible('#fo-pictures-1'));
+  await p.click('#fo-pictures-1');
   await sleep(300);
+  const tops = await p.$$eval(`${F} [data-camera="CTD cam B"] [data-picture]`, (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  check(tops.length === 3 && tops[0] === tops[1] && tops[2] > tops[1], 'failover: two pictures side by side on a phone');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'failover: a phone never scrolls sideways');
 
   // an engine without it
