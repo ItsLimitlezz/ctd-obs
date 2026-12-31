@@ -184,9 +184,11 @@ else
 	log "web server: plain HTTP on port ${CTD_OBS_WEB_PORT:-8080} (a private network, an SSH tunnel or your own HTTPS proxy only)"
 fi
 
-# CTD OBS, headless. Its log also goes to /config/ctd-obs/logs.
+# CTD OBS, headless. Its log also goes to /config/ctd-obs/logs. GLIBC_TUNABLES: freed memory goes back to the system
+# (ctd-obs-supervised.sh, start_obs).
 # shellcheck disable=SC2086 # CTD_OBS_ARGS is a list of arguments
-obs --ctd-headless --disable-shutdown-check ${CTD_OBS_ARGS:-} &
+GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}" \
+	obs --ctd-headless --disable-shutdown-check ${CTD_OBS_ARGS:-} &
 obs_pid=$!
 log "CTD OBS started"
 

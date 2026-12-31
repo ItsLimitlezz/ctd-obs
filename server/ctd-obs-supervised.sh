@@ -335,6 +335,11 @@ start_obs() {
 	# another container (an update makes a new one) says "in use on another computer": browser sources stay blank.
 	# Nothing else uses this data folder, so whatever lock is here now is a leftover.
 	rm -f "${data_dir}"/ctd-obs/plugin_config/obs-browser/Singleton{Lock,Socket,Cookie}
+	# Freed memory goes back to the system. A video encoder is some hundred MB in blocks of 1 to 12 MB, and it is closed
+	# and opened again whenever an output loses its connection. glibc raises its limit for separately mapped blocks at
+	# the first one that is freed, and keeps the rest for the thread that asked: about 75 MB more for every lost
+	# connection on 28 cores, until CTD OBS was killed for want of memory. A fixed limit (glibc's own 128 KB) stops that.
+	local -x GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}"
 	if [ "${CTD_OBS_LOG_STDOUT:-}" = "1" ]; then
 		# shellcheck disable=SC2086 # CTD_OBS_ARGS is a list of arguments
 		"${pdeath[@]}" "$obs_bin" --ctd-headless --disable-shutdown-check --multi ${CTD_OBS_ARGS:-} &

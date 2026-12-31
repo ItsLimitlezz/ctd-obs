@@ -9410,10 +9410,23 @@ QIcon CanvasDock::GetGroupIcon() const
 	return main_window->property("groupIcon").value<QIcon>();
 }
 
+/* CTD: does "start with the main stream" count for this start or stop of it? Always, except in supervised mode (Relay
+ * Max), where the CTD plugin starts and stops the main stream and CTD Relay's vertical output each on its own: there
+ * only when a person did it (proc ctd_supervised_follow_main, which only supervised mode has). UI thread. */
+static bool CtdFollowMain(bool start)
+{
+	calldata_t cd = {};
+	calldata_set_bool(&cd, "start", start);
+	const bool follow = !proc_handler_call(obs_get_proc_handler(), "ctd_supervised_follow_main", &cd) ||
+			    calldata_bool(&cd, "follow");
+	calldata_free(&cd);
+	return follow;
+}
+
 void CanvasDock::MainStreamStart()
 {
 	CheckReplayBuffer(true);
-	if (streamingMatchMain) {
+	if (streamingMatchMain && CtdFollowMain(true)) {
 		StartStream();
 	}
 }
@@ -9421,7 +9434,7 @@ void CanvasDock::MainStreamStart()
 void CanvasDock::MainStreamStop()
 {
 	CheckReplayBuffer();
-	if (streamingMatchMain) {
+	if (streamingMatchMain && CtdFollowMain(false)) {
 		StopStream();
 	}
 }

@@ -122,6 +122,10 @@ struct ffmpeg_output {
 	pthread_mutex_t start_stop_mutex;
 	volatile bool start_stop_thread_active;
 	bool has_connected;
+
+	/* CTD: held while an encoder's packet is taken; see take_packets() */
+	pthread_mutex_t data_mutex;
+	bool taking_packets;
 #endif
 };
 

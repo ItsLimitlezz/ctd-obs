@@ -4,6 +4,7 @@ run-name: ${{ github.ref_name }} server
 #   - standalone: server/test/e2e.py through the web server's /ws (sign-in, wrong password, the CTD plugin's vendor,
 #     scenes, screenshot, browser source, recording, log), CTD OBS Web's Playwright test against it, a stop while
 #     recording and a restart;
+#   - a forced stop of an SRT or RTMP output always ends: server/test/forced-stop-test.sh;
 #   - supervised mode (Relay Max): server/test/supervised-test.sh;
 #   - load: landscape 1080p30 + vertical 1080x1920, x264 veryfast, 60 s (server/test/measure.py), in the job summary.
 # Also CTD OBS Web's server's unit tests (Node only). The image is never pushed anywhere: publishing it is a public
@@ -23,6 +24,7 @@ on:
       - 'plugins/ctd-live-source/**'
       - 'plugins/ctd-ndi/**'
       - 'plugins/ctd-vertical-canvas/**'
+      - 'plugins/obs-ffmpeg/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   push:
@@ -39,6 +41,7 @@ on:
       - 'plugins/ctd-live-source/**'
       - 'plugins/ctd-ndi/**'
       - 'plugins/ctd-vertical-canvas/**'
+      - 'plugins/obs-ffmpeg/**'
       - 'docs/ctd/headless.md'
       - '.github/workflows/ctd-server.yaml'
   workflow_dispatch:
@@ -106,6 +109,9 @@ jobs:
           docker run --rm --entrypoint sh "$IMAGE" -c \
             'du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; head -n 7 /usr/share/doc/ctd-obs/SOURCES.txt'
           docker image inspect -f '{{json .Config.Labels}}' "$IMAGE"
+
+      - name: A forced stop of a stream always ends (server/test/forced-stop-test.sh)
+        run: server/test/forced-stop-test.sh "$IMAGE"
 
       - name: Start the container
         run: |

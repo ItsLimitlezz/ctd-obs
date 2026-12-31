@@ -607,6 +607,7 @@ void ffmpeg_mpegts_data_free(struct ffmpeg_output *stream, struct ffmpeg_data *d
 
 	if (data->last_error)
 		bfree(data->last_error);
+	bfree((char *)data->config.url);
 
 	memset(data, 0, sizeof(struct ffmpeg_data));
 }
@@ -615,6 +616,8 @@ bool ffmpeg_mpegts_data_init(struct ffmpeg_output *stream, struct ffmpeg_data *d
 {
 	memset(data, 0, sizeof(struct ffmpeg_data));
 	data->config = *config;
+	/* CTD: a copy, because the service may have another address by the time this connection is closed */
+	data->config.url = bstrdup(config->url);
 	data->num_audio_streams = config->audio_mix_count;
 
 	if (!config->url || !*config->url)
@@ -673,6 +676,7 @@ static void *ffmpeg_mpegts_create(obs_data_t *settings, obs_output_t *output)
 {
 	struct ffmpeg_output *data = bzalloc(sizeof(struct ffmpeg_output));
 	pthread_mutex_init_value(&data->write_mutex);
+	pthread_mutex_init_value(&data->data_mutex);
 	data->output = output;
 
 	if (pthread_mutex_init(&data->write_mutex, NULL) != 0)
@@ -683,6 +687,8 @@ static void *ffmpeg_mpegts_create(obs_data_t *settings, obs_output_t *output)
 		goto fail;
 	if (pthread_mutex_init(&data->start_stop_mutex, NULL) != 0)
 		goto fail;
+	if (pthread_mutex_init(&data->data_mutex, NULL) != 0)
+		goto fail;
 
 	av_log_set_callback(ffmpeg_mpegts_log_callback);
 
@@ -690,6 +696,7 @@ static void *ffmpeg_mpegts_create(obs_data_t *settings, obs_output_t *output)
 	return data;
 
 fail:
+	pthread_mutex_destroy(&data->data_mutex);
 	pthread_mutex_destroy(&data->write_mutex);
 	os_event_destroy(data->stop_event);
 	pthread_mutex_destroy(&data->start_stop_mutex);
@@ -703,17 +710,28 @@ static inline bool active(void *data)
 	return os_atomic_load_bool(&stream->running) && stream->write_thread_active;
 }
 
+/* CTD: the encoders' threads hand over packets at any time, also while the output stops, has lost its connection or
+ * starts again. They are taken only from the moment it has connected until its next stop or start. This waits for a
+ * packet that is being taken: after take_packets(stream, false), nothing but the start/stop thread and the write thread
+ * uses ff_data or adds to the queue. Never called with the write thread's or an encoder's own lock held. */
+static void take_packets(struct ffmpeg_output *stream, bool take)
+{
+	pthread_mutex_lock(&stream->data_mutex);
+	stream->taking_packets = take;
+	pthread_mutex_unlock(&stream->data_mutex);
+}
+
 static void ffmpeg_mpegts_full_stop(void *data);
 static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream);
-static void ffmpeg_mpegts_stop(void *data, uint64_t ts);
+static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal);
 
 static void ffmpeg_mpegts_destroy(void *data)
 {
 	struct ffmpeg_output *stream = data;
 
 	if (stream) {
-		/* immediately stop without draining packets */
-		ffmpeg_mpegts_stop(data, 0);
+		/* immediately stop without draining packets (CTD: one that has stopped already doesn't signal again) */
+		ffmpeg_mpegts_stop_internal(data, 0, os_atomic_load_bool(&stream->running));
 
 		/* Now wait for that stop to finish */
 		pthread_mutex_lock(&stream->start_stop_mutex);
@@ -722,6 +740,7 @@ static void ffmpeg_mpegts_destroy(void *data)
 		pthread_mutex_unlock(&stream->start_stop_mutex);
 
 		/* Clean up resources */
+		pthread_mutex_destroy(&stream->data_mutex);
 		pthread_mutex_destroy(&stream->write_mutex);
 		os_sem_destroy(stream->write_sem);
 		os_event_destroy(stream->stop_event);
@@ -765,6 +784,9 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	if (!packet)
 		return 0;
 
+	/* CTD: the packet doesn't own its data (see mpegts_write_packet), so it is freed here, whatever happens below */
+	uint8_t *buf = packet->data;
+
 	//blog(LOG_DEBUG,
 	//     "size = %d, flags = %lX, stream = %d, "
 	//     "packets queued: %lu",
@@ -779,9 +801,7 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 		}
 	}
 	stream->total_bytes += packet->size;
-	uint8_t *buf = packet->data;
 	ret = av_interleaved_write_frame(stream->ff_data.output, packet);
-	av_freep(&buf);
 
 	if (ret < 0) {
 		ffmpeg_mpegts_log_error(LOG_WARNING, &stream->ff_data, "process_packet: Error writing packet: %s",
@@ -795,10 +815,10 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	}
 end:
 	av_packet_free(&packet);
+	av_freep(&buf);
 	return ret;
 }
 
-static void ffmpeg_mpegts_stop_internal(void *data, uint64_t ts, bool signal);
 static void *write_thread(void *data)
 {
 	struct ffmpeg_output *stream = data;
@@ -1025,6 +1045,7 @@ static bool ffmpeg_mpegts_finalize(struct ffmpeg_output *stream, struct ffmpeg_c
 	}
 	stream->write_thread_active = true;
 	stream->total_bytes = 0;
+	take_packets(stream, true);
 	obs_output_begin_data_capture(stream->output, 0);
 	return true;
 }
@@ -1059,11 +1080,17 @@ fail:
 static bool start(void *data)
 {
 	struct ffmpeg_output *stream = data;
+
+	/* CTD: when a connection is lost, libobs starts the output again without a stop. What the lost one left behind goes
+	 * first: its contexts were never freed, and a packet still in the queue was written to the new stream before
+	 * that had its header, which crashed. "stopping" was set by the lost one's write thread. */
+	ffmpeg_mpegts_full_stop(stream);
+	os_atomic_set_bool(&stream->stopping, false);
+
 	if (!set_config(stream))
 		return false;
 
 	os_atomic_set_bool(&stream->running, true);
-	os_atomic_set_bool(&stream->stopping, false);
 	return true;
 }
 
@@ -1071,9 +1098,8 @@ static void ffmpeg_mpegts_full_stop(void *data)
 {
 	struct ffmpeg_output *stream = data;
 
-	if (active(stream)) {
-		ffmpeg_mpegts_deactivate(stream);
-	}
+	take_packets(stream, false);
+	ffmpeg_mpegts_deactivate(stream);
 	ffmpeg_mpegts_data_free(stream, &stream->ff_data);
 }
 
@@ -1088,19 +1114,24 @@ static void stop(void *data, bool signal, uint64_t ts)
 			stream->stop_ts = ts;
 			os_atomic_set_bool(&stream->stopping, true);
 		}
-		ffmpeg_mpegts_full_stop(stream);
 	}
+	/* CTD: also when it isn't active: a start that failed leaves its context behind */
+	ffmpeg_mpegts_full_stop(stream);
 
 	/* Based on whip-output.cpp reconnect logic, coded by tt2468. "signal" exists because we have to preserve the
 	 * "running" state across reconnect attempts. If we don't emit a signal if something calls obs_output_stop()
 	 * and it's reconnecting, you'll desync the UI, as the output will be "stopped" and not "reconnecting", but the
 	 * "stop" signal will have never been emitted.
 	 * We only clear bool 'running' if this is a user-requested stop, not a reconnect-triggered stop.
+	 *
+	 * CTD: a requested stop always signals, also when the output has stopped already or never connected (it isn't
+	 * "running"), as rtmp_stream_stop does: libobs has reset its stopping_event for this stop, and without the
+	 * signal the next obs_output_start waited for it for ever, on the UI thread.
 	 */
 
-	if (os_atomic_load_bool(&stream->running) && signal) {
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_SUCCESS);
+	if (signal) {
 		os_atomic_set_bool(&stream->running, false);
+		obs_output_signal_stop(stream->output, OBS_OUTPUT_SUCCESS);
 	}
 }
 
@@ -1179,13 +1210,17 @@ static bool ffmpeg_mpegts_start(void *data)
 	if (!obs_output_initialize_encoders(stream->output, 0))
 		return false;
 
+	take_packets(stream, false);
+
 	pthread_mutex_lock(&stream->start_stop_mutex);
 
 	if (os_atomic_load_bool(&stream->start_stop_thread_active))
 		pthread_join(stream->start_stop_thread, NULL);
 
-	if (stream->write_thread_active)
+	if (stream->write_thread_active) {
 		pthread_join(stream->write_thread, NULL);
+		stream->write_thread_active = false; /* CTD: not joined again if this start fails */
+	}
 
 	stream->audio_start_ts = 0;
 	stream->video_start_ts = 0;
@@ -1210,8 +1245,10 @@ static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream)
 
 	pthread_mutex_lock(&stream->write_mutex);
 
-	for (size_t i = 0; i < stream->packets.num; i++)
+	for (size_t i = 0; i < stream->packets.num; i++) {
+		av_freep(&stream->packets.array[i]->data); /* CTD: it isn't the packet's own */
 		av_packet_free(stream->packets.array + i);
+	}
 
 	da_free(stream->packets);
 
@@ -1324,49 +1361,60 @@ static bool write_header(struct ffmpeg_output *stream, struct ffmpeg_data *data)
 	return true;
 }
 
-static void ffmpeg_mpegts_data(void *data, struct encoder_packet *packet)
+/* With data_mutex held. Returns false when the output has to stop; "code" is then what to signal, if anything. */
+static bool take_packet(struct ffmpeg_output *stream, struct encoder_packet *packet, int *code)
 {
-	struct ffmpeg_output *stream = data;
 	struct ffmpeg_data *ff_data = &stream->ff_data;
-	int code;
 	if (!stream->got_headers) {
 		if (get_extradata(stream)) {
 			stream->got_headers = true;
 		} else {
 			warn("Failed to retrieve headers");
-			code = OBS_OUTPUT_INVALID_STREAM;
-			goto fail;
+			*code = OBS_OUTPUT_INVALID_STREAM;
+			return false;
 		}
 		if (!write_header(stream, ff_data)) {
 			error("Failed to write headers");
-			code = OBS_OUTPUT_INVALID_STREAM;
-			goto fail;
+			*code = OBS_OUTPUT_INVALID_STREAM;
+			return false;
 		}
 		av_dump_format(ff_data->output, 0, NULL, 1);
 		ff_data->initialized = true;
 	}
 
 	if (!active(stream))
-		return;
+		return true;
 
 	/* encoder failure */
 	if (!packet) {
-		obs_output_signal_stop(stream->output, OBS_OUTPUT_ENCODE_ERROR);
-		ffmpeg_mpegts_stop_internal(stream, 0, false);
-		return;
+		*code = OBS_OUTPUT_ENCODE_ERROR;
+		return false;
 	}
 
 	if (stopping(stream)) {
-		if (packet->sys_dts_usec >= (int64_t)stream->stop_ts) {
-			ffmpeg_mpegts_stop_internal(stream, 0, false);
-			return;
-		}
+		if (packet->sys_dts_usec >= (int64_t)stream->stop_ts)
+			return false;
 	}
 
 	mpegts_write_packet(stream, packet);
-	return;
-fail:
-	obs_output_signal_stop(stream->output, code);
+	return true;
+}
+
+static void ffmpeg_mpegts_data(void *data, struct encoder_packet *packet)
+{
+	struct ffmpeg_output *stream = data;
+	int code = OBS_OUTPUT_SUCCESS;
+
+	pthread_mutex_lock(&stream->data_mutex);
+	const bool go_on = !stream->taking_packets || take_packet(stream, packet, &code);
+	if (!go_on)
+		stream->taking_packets = false; /* one stop is enough */
+	pthread_mutex_unlock(&stream->data_mutex);
+
+	if (go_on)
+		return;
+	if (code != OBS_OUTPUT_SUCCESS)
+		obs_output_signal_stop(stream->output, code);
 	ffmpeg_mpegts_stop_internal(stream, 0, false);
 }
 
