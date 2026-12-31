@@ -15,7 +15,7 @@ Not legal advice; Juan decides how CTD sells it.
 | **CTD OBS Web** (page and its server, `server/web`, `server/web-server`) | GPL-2.0-or-later (part of ctd-obs) | the ctd-obs commit |
 | Chakra Petch font (bundled in CTD OBS Web, `server/web/assets/fonts`) | SIL Open Font License 1.1 (`OFL.txt` next to it) | github.com/m4rc1e/Chakra-Petch |
 | **Relay Pro** (Relay + Overlay) | AGPL-3.0 | its own repository; a **separate program** |
-| FFmpeg, x264, Qt 6, Mesa, Xvfb, CEF (browser source), Node.js, `ws`, Caddy (standalone image only), and the rest of the Ubuntu packages | each its own (GPL, LGPL, MIT, BSD, Apache-2.0, MPL-2.0) | Ubuntu's source archive at the exact package versions listed in the image; CEF from the CEF build named in `buildspec.json` |
+| FFmpeg, x264, Qt 6, Mesa, Xvfb, CEF (browser source), Node.js, `ws`, Caddy (standalone image only), and the rest of the Ubuntu packages | each its own (GPL, LGPL, MIT, BSD, Apache-2.0, MPL-2.0) | Ubuntu's source archive at the exact package versions listed in the image; CEF from the CEF build named in `buildspec.json`; its licence and the credits of what is in it are in `LICENSE.cef` and `CREDITS.cef.html.gz` |
 
 ## Why one image is fine
 

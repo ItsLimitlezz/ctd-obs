@@ -107,7 +107,7 @@ jobs:
         run: |
           docker image ls "$IMAGE"
           docker run --rm --entrypoint sh "$IMAGE" -c \
-            'du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; head -n 7 /usr/share/doc/ctd-obs/SOURCES.txt'
+            'set -e; du -sh /opt/ctd-obs; ls /usr/share/doc/ctd-obs; cd /usr/share/doc/ctd-obs; test -s LICENSE.cef; test -s CREDITS.cef.html.gz; head -n 7 /usr/share/doc/ctd-obs/SOURCES.txt'
           docker image inspect -f '{{json .Config.Labels}}' "$IMAGE"
 
       - name: A forced stop of a stream always ends (server/test/forced-stop-test.sh)
