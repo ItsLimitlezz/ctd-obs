@@ -155,7 +155,8 @@
   padding: 0;
 }
 .fo-picture-list > li {
-  flex: 0 1 11rem;
+  flex: 1 1 9rem;
+  max-width: 11rem;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

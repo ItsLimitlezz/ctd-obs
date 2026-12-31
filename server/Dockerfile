@@ -151,6 +151,7 @@ RUN set -e; dest=/opt/ctd-obs/share/ctd-obs-server; mkdir -p "$dest"; \
     install -m 0644 /tmp/server/Caddyfile "$dest/Caddyfile"; \
     n="$dest/notices"; mkdir -p "$n/server" "$n/plugins/ctd-live-source" "$n/plugins/ctd-vertical-canvas"; \
     cp /tmp/server/NOTICES.md "$n/server/"; cp /src/COPYING "$n/"; \
+    mkdir -p "$n/cef"; cp /deps/cef/LICENSE.txt "$n/cef/"; gzip -9nc /deps/cef/CREDITS.html > "$n/cef/CREDITS.html.gz"; \
     for f in COPYING LICENSE LICENSE.md; do \
       [ -f "/src/plugins/ctd-live-source/$f" ] && cp "/src/plugins/ctd-live-source/$f" "$n/plugins/ctd-live-source/" || true; \
       [ -f "/src/plugins/ctd-vertical-canvas/$f" ] && cp "/src/plugins/ctd-vertical-canvas/$f" "$n/plugins/ctd-vertical-canvas/" || true; \

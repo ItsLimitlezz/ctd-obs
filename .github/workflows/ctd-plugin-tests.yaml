@@ -126,6 +126,41 @@ jobs:
       - name: Test
         run: ${{ matrix.run }}
 
+  # failover.c in CTD OBS's own libobs, with a real vertical canvas (Ubuntu's libobs has no canvases): the switches, and
+  # how many frames of a failure picture viewers see. The waits are the real ones.
+  failover-libobs:
+    name: Failover, in CTD OBS's libobs
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Packages
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends build-essential cmake ninja-build \
+            pkg-config git ca-certificates extra-cmake-modules libglib2.0-dev libcurl4-openssl-dev libavcodec-dev \
+            libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libjansson-dev \
+            libx11-dev libx11-xcb-dev libgl1-mesa-dev libgles2-mesa-dev libglvnd-dev libegl-dev libx264-dev \
+            libmbedtls-dev uthash-dev libsimde-dev uuid-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libxcb-xinerama0-dev libxcb-composite0-dev libxcb-xfixes0-dev libxinerama-dev libxss-dev libxkbcommon-dev \
+            libxcomposite-dev libxdamage-dev libfontconfig-dev libfreetype6-dev libspeexdsp-dev libudev-dev libva-dev \
+            libpci-dev libdrm-dev nlohmann-json3-dev libqrcodegencpp-dev libssl-dev xvfb xauth libgl1-mesa-dri libegl-mesa0
+        working-directory: /
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: libobs
+        run: |
+          cmake -S ../.. -B /tmp/libobs -G Ninja -DOBS_VERSION_OVERRIDE=33.0.1 -DOBS_BUILD_NUMBER=1 -DENABLE_FRONTEND=OFF \
+            -DENABLE_SCRIPTING=OFF -DENABLE_CORE_MODULES=OFF -DENABLE_WAYLAND=OFF -DENABLE_PULSEAUDIO=OFF \
+            -DCMAKE_BUILD_TYPE=Debug
+          ninja -C /tmp/libobs libobs libobs-opengl
+      - name: Failover
+        run: test/failover/obs/failover-obs-test.sh /tmp/libobs /tmp/failover
+      - name: Failure pictures
+        if: success() || failure()
+        run: TEST=failure-picture test/failover/obs/failover-obs-test.sh /tmp/libobs /tmp/pictures
+
   hw-decode:
     name: Hardware decoding (${{ matrix.os }})
     strategy:

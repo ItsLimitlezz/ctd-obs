@@ -784,6 +784,7 @@ int main(int argc, char **argv)
 	CHECK(failover_source_seen("DJ cam", &seen));
 	CHECK(seen.on_main && !seen.on_vertical);
 	CHECK_STR(seen.scene, "DJ");
+	CHECK(!failover_leaves_in_ms("DJ cam") && !failover_leaves_in_ms("Club cam"));
 
 	step("the collection loads: both on, each canvas with a fallback list of its own that names a \"BRB\"");
 	load_settings("{\"enabled\":true,\"delayMs\":500,\"returnWhenBack\":true,\"returnAfterMs\":1000,"
@@ -843,6 +844,7 @@ int main(int argc, char **argv)
 	da_resize(events, 0);
 	relay_events = 0;
 	vertical_moves = main_cuts = 0;
+	CHECK(failover_leaves_in_ms("DJ cam") == 3500 && !failover_leaves_in_ms("Club cam"));
 	os_atomic_set_long(&dj_cam.live, 0);
 	CHECK(wait_for(main_shows, "BRB", 8000));
 	CHECK(wait_for(vertical_shows, "Tall club", 8000)); /* first in its list, and its feed is fine */

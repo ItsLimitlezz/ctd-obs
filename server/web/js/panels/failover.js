@@ -3,7 +3,7 @@
 // saved at once. Vendor requests: GetFailover, SetFailover (docs/api.md "Failover"); a backup is always a scene, so the
 // lists say which cameras a scene shows. What a camera or capture card shows when it fails is saved as a small picture of
 // 64 x 36 dots (GetFailoverPicture): the plugin compares exactly that, so it is what is shown here too.
-import { engine, sourceLabels } from '../core/words.js';
+import { engine, sourceLabels, words } from '../core/words.js';
 
 const HEALTH = {
   live: ['ok', 'Receiving'],
@@ -147,7 +147,8 @@ export const panel = {
       return h('details', { class: 'fo-pictures', open: picturesOpen.has(cam.source), ontoggle: (e) => { picturesOpen[e.target.open ? 'add' : 'delete'](cam.source); } },
         h('summary', { id: `fo-pictures-${i}` }, saved.length ? t('Failure pictures ({n})', { n: saved.length }) : t('What does it look like when it fails?')),
         h('div', { class: 'stack' },
-          h('p', { class: 'dim' }, t('Unplug it, wait for its “no signal” screen, and save it. When that is on air again, {engine} cuts away at once, without a wait or a fade. If it goes black first, save both.', { engine: engine() })),
+          h('p', { class: 'dim' }, t('Unplug it, wait for its “no signal” screen, and save it. When that is on air again, {obs} cuts away at once, without a wait or a fade. If it goes black first, save both.', { obs: words.heading() })),
+          saved.length && !state.enabled && !state.vertical.enabled ? h('p', { class: 'ctd-warn-text', 'data-role': 'pictures-off' }, t('Failover is off, so this does nothing yet. Turn it on at the top.')) : null,
           saved.length ? h('ul', { class: 'fo-picture-list' }, saved.map(one)) : null,
           full ? h('p', { class: 'dim' }, t('That is as many as a camera can have. Remove one to save another.')) : null,
           h('div', { class: 'row' },
@@ -241,7 +242,7 @@ export const panel = {
           tabs: CANVASES.map((c) => ({ id: `fo-${c.id}`, label: c.id === 'main' ? t('Main') : t('Vertical'), render: (into) => into.append(drawCanvas(c)) })) }).el
         : drawCanvas(CANVASES[0]);
       box.replaceChildren(
-        h('p', { class: 'dim' }, t('When a camera on air fails, {engine} cuts to a backup. Cutting back yourself always wins.', { engine: engine() })),
+        h('p', { class: 'dim' }, t('When a camera on air fails, {obs} cuts to a backup. Cutting back yourself always wins.', { obs: words.heading() })),
         body, drawMore(), h('p', { class: 'dim', 'data-role': 'last', 'aria-live': 'polite' }));
       health();
       if (focus) document.getElementById(focus)?.focus();

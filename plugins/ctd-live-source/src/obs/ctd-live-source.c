@@ -25,7 +25,9 @@
 #include "../api/mediamtx-api.h"
 #include "../api/poller.h"
 #include "../multistream.h"
+#include "failover.h"
 #include "loss-card.h"
+#include "loss-hold.h"
 #include "picture-format.h"
 #include "loss-video.h"
 #include "issues.h"
@@ -161,6 +163,7 @@ struct ctd_source {
 	/* the loss picture, drawn on the engine's thread */
 	bool card_waiting;     /* the card says "waiting" rather than "lost" */
 	uint64_t card_sent_ns; /* when the built-in card last went to OBS (0: not up) */
+	struct loss_hold hold; /* the failover is about to leave this camera: no card yet */
 	/* the last picture size, so the card fills the same space; saved with the source so it survives restarts */
 	volatile long video_cx;
 	volatile long video_cy;
@@ -357,6 +360,15 @@ static void engine_audio(void *opaque, const float *const planes[2], int frames,
 	obs_source_output_audio(ctx->source, &out);
 }
 
+/* the card would go up: not while the failover is about to leave this camera */
+static bool card_can_wait(struct ctd_source *ctx)
+{
+	char *name = source_name(ctx);
+	const int ms = ctx->hold.asked ? 0 : failover_leaves_in_ms(name);
+	bfree(name);
+	return loss_hold_card(&ctx->hold, ms, os_gettime_ns());
+}
+
 /* SPEC R11: the engine says the hold time has passed (or the mode changed, or the card needs drawing again) */
 static void engine_loss(void *opaque, enum ctd_loss_mode mode, bool waiting)
 {
@@ -371,7 +383,8 @@ static void engine_loss(void *opaque, enum ctd_loss_mode mode, bool waiting)
 		loss_video_stop(ctx->card_video);
 		break; /* the last frame stays up */
 	default:
-		show_card(ctx, waiting);
+		if (waiting || !card_can_wait(ctx))
+			show_card(ctx, waiting);
 		break;
 	}
 }
@@ -425,6 +438,8 @@ static void engine_tick(void *opaque)
 	const uint64_t now = os_gettime_ns();
 	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS)
 		show_card(ctx, ctx->card_waiting); /* the same picture again, already built */
+	if (loss_hold_over(&ctx->hold, now) && os_atomic_load_long(&ctx->loss_mode) == CTD_LOSS_CARD)
+		show_card(ctx, false);
 	if (ctx->last_state == CTD_FEED_LIVE && now - ctx->stats_sent_ns >= FEED_STATS_EVERY_NS) {
 		ctx->stats_sent_ns = now;
 		post_feed_stats(ctx);
@@ -447,6 +462,7 @@ static void engine_state(void *opaque, enum ctd_feed_state state)
 	if (previous != state)
 		obs_data_set_string(data, "previous", ctd_feed_state_name(previous));
 	if (state == CTD_FEED_LIVE) {
+		loss_hold_live(&ctx->hold);
 		if (ctx->left_live_ns)
 			obs_data_set_int(data, "gapMs", (long long)((now - ctx->left_live_ns) / 1000000));
 		ctx->left_live_ns = 0;

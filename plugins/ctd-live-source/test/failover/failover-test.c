@@ -1965,6 +1965,49 @@ static void test_relay_operator_wins(void)
 	CHECK(run(300000) == 0);
 }
 
+/* ------------------------------------------- what a lost camera shows meanwhile -- */
+
+/* fo_leaves for the show as it is now */
+static bool leaves(enum fo_canvas canvas, const char *source)
+{
+	struct fo_world world[FO_CANVASES];
+	struct fo_decision d[FO_CANVASES];
+	look(world, d);
+	return fo_leaves(&show.state, &show.config, canvas, &world[canvas], source, show.now);
+}
+
+static void test_will_leave(void)
+{
+	start_both("Club", "V DJ");
+	run(1000);
+	CHECK(leaves(FO_MAIN, "Club cam")); /* known before anything happens */
+	CHECK(!leaves(FO_MAIN, "DJ cam"));  /* not on program there */
+	CHECK(leaves(FO_VERTICAL, "DJ cam") && !leaves(FO_VERTICAL, "Club cam"));
+	show.signal[0] = false;
+	CHECK(run(1000) == 0 && leaves(FO_MAIN, "Club cam")); /* while the wait runs */
+	/* the operator goes back to it as it is: they want it */
+	CHECK(run(2000) == 1);
+	run(4000);
+	cut("Club");
+	run(1000);
+	CHECK(!leaves(FO_MAIN, "Club cam"));
+	/* nowhere to go */
+	start("Club");
+	fallback("DJ", NULL, NULL);
+	show.signal[1] = false;
+	run(1000);
+	CHECK(!leaves(FO_MAIN, "Club cam"));
+	/* off, or a lost signal doesn't count for this camera */
+	start("Club");
+	show.config.canvas[FO_MAIN].enabled = false;
+	run(1000);
+	CHECK(!leaves(FO_MAIN, "Club cam"));
+	start("Club");
+	rule("Club cam")->on_signal_lost = false;
+	run(1000);
+	CHECK(!leaves(FO_MAIN, "Club cam"));
+}
+
 /* ------------------------------------------------------- failure pictures -- */
 
 static void test_failure_picture_at_once(void)
@@ -2131,6 +2174,7 @@ int main(void)
 	test_relay_going_back();
 	test_relay_going_back_needs_pictures();
 	test_relay_operator_wins();
+	test_will_leave();
 	test_failure_picture_at_once();
 	test_failure_picture_next_to_a_dead_camera();
 	test_failure_picture_again_at_once();

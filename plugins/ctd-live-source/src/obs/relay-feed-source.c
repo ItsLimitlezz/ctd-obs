@@ -39,7 +39,9 @@
 #include "../http-client.h"
 #include "../multistream.h"
 #include "../supervised-core.h"
+#include "failover.h"
 #include "loss-card.h"
+#include "loss-hold.h"
 #include "picture-format.h"
 #include "relay-feed-core.h"
 #include "sync-groups.h"
@@ -98,7 +100,8 @@ struct rf_source {
 	struct loss_card card;
 	enum rf_state card_state;
 	uint64_t card_sent_ns;
-	uint64_t live_ns; /* when the state last became live */
+	struct loss_hold hold; /* the failover is about to leave this camera: no card yet */
+	uint64_t live_ns;      /* when the state last became live */
 	unsigned probe_failures;
 	struct rf_lane lane; /* RTSP or HLS */
 	long online_seen;    /* ms_feeds_online() last looked at */
@@ -422,18 +425,24 @@ static void engine_audio(void *opaque, const float *const planes[2], int frames,
 static void engine_loss(void *opaque, enum ctd_loss_mode mode, bool waiting)
 {
 	UNUSED_PARAMETER(mode);
-	UNUSED_PARAMETER(waiting);
 	struct rf_source *ctx = opaque;
 	/* it was live and went quiet: say so (a state from the last probe stays) */
 	if (get_state(ctx) == RF_STATE_LIVE)
 		set_state(ctx, RF_STATE_RECONNECTING, NULL);
-	show_card(ctx);
+	pthread_mutex_lock(&ctx->mutex);
+	char *name = bstrdup(ctx->name ? ctx->name : "");
+	pthread_mutex_unlock(&ctx->mutex);
+	const int ms = waiting || ctx->hold.asked ? 0 : failover_leaves_in_ms(name);
+	bfree(name);
+	if (waiting || !loss_hold_card(&ctx->hold, ms, os_gettime_ns()))
+		show_card(ctx);
 }
 
 static void engine_state(void *opaque, enum ctd_feed_state state)
 {
 	struct rf_source *ctx = opaque;
 	if (state == CTD_FEED_LIVE) {
+		loss_hold_live(&ctx->hold);
 		ctx->probe_failures = 0;
 		set_state(ctx, RF_STATE_LIVE, NULL);
 	}
@@ -463,6 +472,8 @@ static void engine_tick(void *opaque)
 	const uint64_t now = os_gettime_ns();
 	if (ctx->card_sent_ns && now - ctx->card_sent_ns > CARD_RESEND_NS &&
 	    rf_card_wanted(get_state(ctx), (now - ctx->live_ns) / 1000000))
+		show_card(ctx);
+	if (loss_hold_over(&ctx->hold, now) && get_state(ctx) != RF_STATE_LIVE)
 		show_card(ctx);
 	/* the connection changed (paired, reconnected, a permission approved): ask again now, not at the next retry */
 	const long generation = ms_access_generation();
@@ -680,6 +691,7 @@ static void *worker_thread(void *opaque)
 			continue;
 		}
 		ctx->probe_failures = 0;
+		loss_hold_live(&ctx->hold);
 		memset(&ctx->lane, 0, sizeof(ctx->lane));
 		ctx->online_seen = ms_feeds_online();
 		const int cap_mb = delay_cap_mb(ctx); /* ctx->mutex is never taken inside engine_mutex */

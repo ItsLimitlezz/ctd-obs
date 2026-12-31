@@ -99,6 +99,11 @@ struct failover_seen {
  * thread. */
 bool failover_source_seen(const char *source, struct failover_seen *out);
 
+/* A camera has just lost its signal: how long until the failover has certainly left it for a backup, its transition
+ * included; 0 when it won't (off, nowhere to go, not on program) or only after a long wait. For what the camera's
+ * source shows until then. Any thread. */
+int failover_leaves_in_ms(const char *source);
+
 #ifdef __cplusplus
 }
 #endif

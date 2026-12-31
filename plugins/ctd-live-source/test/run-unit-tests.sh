@@ -8,7 +8,7 @@ build="${1:-build-tests}"
 [ $# -gt 0 ] && shift
 tests=("$@")
 [ ${#tests[@]} -gt 0 ] || tests=(clock-steps discovery failover far-behind keep-live lip-sync nextcloud overlay-scenes overlay-source overlays-dock producer
-  props-schema relay-encoder relay-feed show supervised sync uplink)
+  props-schema relay-encoder relay-feed show signal-back supervised sync uplink)
 failed=()
 for name in "${tests[@]}"; do
   echo "::group::$name"

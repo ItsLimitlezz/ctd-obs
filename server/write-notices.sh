@@ -20,6 +20,12 @@ done
 for f in LICENSE COPYING LICENSE.md; do
   [ -f "$src/plugins/ctd-vertical-canvas/$f" ] && cp "$src/plugins/ctd-vertical-canvas/$f" "$doc/COPYING.vertical-canvas" && break
 done
+# CEF (the browser source): its licence asks for its notice next to the binary; the credits are Chromium's parts (20 MB,
+# so packed)
+if [ -f "$src/cef/LICENSE.txt" ]; then
+  cp "$src/cef/LICENSE.txt" "$doc/LICENSE.cef"
+  cp "$src/cef/CREDITS.html.gz" "$doc/CREDITS.cef.html.gz"
+fi
 
 cat > "$doc/SOURCES.txt" << EOF
 CTD OBS in this image is free software under the GNU General Public License, version 2 or (at your option) later.
