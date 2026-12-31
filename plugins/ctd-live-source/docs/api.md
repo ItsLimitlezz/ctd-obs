@@ -434,25 +434,30 @@ window's (**CTD ▸ Failover…**).
  "vertical": {"enabled": false, "scenes": [], "state": "ready"},
  "delayMs": 2000, "frozenMs": 10000, "returnWhenBack": false, "returnAfterMs": 5000,
  "cameras": [{"source": "Stage camera (Relay)", "kind": "relay", "health": "live", "reason": "", "watch": true,
-              "signalLost": true, "bars": true, "frozen": false, "picture": false, "target": "Wide", "verticalTarget": ""}],
+              "signalLost": true, "bars": true, "frozen": false, "picture": true,
+              "pictures": [{"id": "5f3a90c1", "plain": false}], "target": "Wide", "verticalTarget": ""}],
  "allScenes": [{"name": "Wide", "cameras": [{"name": "Wide camera (Relay)"}]}, {"name": "BRB", "cameras": []}],
  "allVerticalScenes": [], "program": "Stage", "verticalProgram": "", "last": "", "lastAtMs": 0}
 ```
 
 - `enabled` and `scenes` are the main canvas's, `vertical` holds the vertical canvas's. `vertical.state` is `ready`,
   `missing`, `off` or `no-scenes`; nothing is switched there unless it is `ready`.
-- `cameras` are the CTD Live (`kind: "live"`) and CTD Relay Feed (`"relay"`) sources. `health` is `live` (its picture is
+- `cameras` are the CTD Live (`kind: "live"`) and CTD Relay Feed (`"relay"`) sources, and capture cards and other
+  camera devices (`"device"`). `health` is `live` (its picture is
   there), `ready` (a CTD Relay camera nothing shows, taken to be fine), `down` or `off` (disconnected on purpose).
   `reason` says why it is `down`: `signal-lost`, `color-bars`, `image-match` or `frozen-picture`.
-- `watch`, `signalLost`, `bars` and `frozen` are its triggers, `picture` whether a "no input" picture is saved,
+- `pictures` are its failure pictures: what it shows when it fails. `plain`: one colour all over, which a live shot
+  could look like. `id` `old` is one saved by an older CTD OBS: it takes the wait, and there is nothing to show of it.
+- `watch`, `signalLost`, `bars` and `frozen` are its triggers, `picture` whether it has any failure picture,
   `target` and `verticalTarget` its own backup scene on each canvas (empty: the first of `scenes` that works).
 - `allScenes` and `allVerticalScenes`: every scene, and the cameras it shows.
-- `last` and `lastAtMs` (Unix time): the last switch as a sentence, and when. Empty and 0 when there was none.
+- `last` and `lastAtMs` (Unix time in ms): the last switch as a sentence, and when. Empty and 0 when there was none.
 
 **`SetFailover`** — any part of the above, the rest stays as it is: `enabled`, `scenes`, `vertical` (`enabled`,
 `scenes`), `delayMs` (0 to 60000), `frozenMs` (1000 to 600000), `returnWhenBack`, `returnAfterMs` (0 to 600000) and
-`cameras`, each with its `source` and what changes. A camera's `picture` is `"save"` (what it shows now means "no
-input") or `"clear"`. A list of scenes replaces the old one.
+`cameras`, each with its `source` and what changes. A camera's `picture` is `"save"` (what it shows now becomes one of
+its failure pictures, four at most) or `"clear"` (all of them go). `addPicture` adds one made elsewhere: 64 × 36 RGB
+pixels, row by row from the top left, base64. `removePicture` takes an `id`. A list of scenes replaces the old one.
 
 ```json
 {"cameras": [{"source": "Stage camera (Relay)", "target": "Wide"}]}
@@ -460,6 +465,9 @@ input") or `"clear"`. A list of scenes replaces the old one.
 
 Answers like `GetFailover` and saves the scene collection. If anything in it is wrong, nothing is changed and the answer
 is `{"ok": false, "error": "…"}`.
+
+**`GetFailoverPicture`** `{source, id}`: one failure picture, exactly as it is compared:
+`{"ok": true, "width": 64, "height": 36, "rgb": "<base64>"}`.
 
 ### Properties schema (CTD OBS Web)
 

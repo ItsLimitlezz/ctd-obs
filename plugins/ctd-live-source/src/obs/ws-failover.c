@@ -7,6 +7,7 @@
 #include <obs-frontend-api.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SECONDS_MAX_MS 600000 /* as the window's fields: "frozen means" and "go back" up to ten minutes */
@@ -53,8 +54,16 @@ static void set_scenes(obs_data_t *response, const char *key, enum fo_canvas can
 
 struct cameras {
 	const struct fo_config *config;
+	const struct fp_store *pictures;
 	obs_data_array_t *list;
 };
+
+#define OLD_PICTURE "old" /* the one saved before there were failure pictures: there is nothing to show of it */
+
+static void name_picture(char id[16], const uint8_t picture[FP_BYTES])
+{
+	snprintf(id, 16, "%08x", (unsigned)fp_id(picture));
+}
 
 static void add_camera(void *param, const struct failover_camera *camera)
 {
@@ -65,7 +74,7 @@ static void add_camera(void *param, const struct failover_camera *camera)
 	const bool watched = fo_rule_for(all->config, camera->name, &rule);
 	obs_data_t *item = obs_data_create();
 	obs_data_set_string(item, "source", camera->name);
-	obs_data_set_string(item, "kind", camera->relay ? "relay" : "live");
+	obs_data_set_string(item, "kind", camera->relay ? "relay" : camera->device ? "device" : "live");
 	obs_data_set_string(item, "health", health[camera->health]);
 	obs_data_set_string(item, "reason",
 			    camera->health != FAILOVER_CAMERA_DOWN ? ""
@@ -75,7 +84,24 @@ static void add_camera(void *param, const struct failover_camera *camera)
 	obs_data_set_bool(item, "signalLost", rule.on_signal_lost);
 	obs_data_set_bool(item, "bars", rule.on_bars);
 	obs_data_set_bool(item, "frozen", rule.on_frozen);
-	obs_data_set_bool(item, "picture", rule.has_reference);
+	const struct fp_camera *saved = fp_store_find(all->pictures, camera->name);
+	obs_data_array_t *pictures = obs_data_array_create();
+	if (rule.has_reference) {
+		obs_data_t *old = obs_data_create();
+		obs_data_set_string(old, "id", OLD_PICTURE);
+		push(pictures, old);
+	}
+	for (size_t i = 0; saved && i < saved->count; i++) {
+		char id[16];
+		obs_data_t *picture = obs_data_create();
+		name_picture(id, saved->pictures[i]);
+		obs_data_set_string(picture, "id", id);
+		obs_data_set_bool(picture, "plain", fp_is_plain(saved->pictures[i]));
+		push(pictures, picture);
+	}
+	obs_data_set_bool(item, "picture", obs_data_array_count(pictures) > 0);
+	obs_data_set_array(item, "pictures", pictures);
+	obs_data_array_release(pictures);
 	obs_data_set_string(item, "target", rule.target[FO_MAIN]);
 	obs_data_set_string(item, "verticalTarget", rule.target[FO_VERTICAL]);
 	push(all->list, item);
@@ -107,8 +133,11 @@ static void answer(obs_data_t *response)
 	obs_data_set_bool(response, "returnWhenBack", config->return_when_back);
 	obs_data_set_int(response, "returnAfterMs", config->return_after_ms);
 
-	struct cameras cameras = {config, obs_data_array_create()};
+	struct fp_store pictures;
+	failover_get_pictures(&pictures);
+	struct cameras cameras = {config, &pictures, obs_data_array_create()};
 	failover_cameras(add_camera, &cameras);
+	fp_store_free(&pictures);
 	obs_data_set_array(response, "cameras", cameras.list);
 	obs_data_array_release(cameras.list);
 	set_scenes(response, "allScenes", FO_MAIN);
@@ -129,6 +158,34 @@ static void get_failover(obs_data_t *request, obs_data_t *response, void *param)
 	UNUSED_PARAMETER(request);
 	UNUSED_PARAMETER(param);
 	answer(response);
+}
+
+/* ------------------------------------------------- GetFailoverPicture -- */
+
+static void get_failover_picture(obs_data_t *request, obs_data_t *response, void *param)
+{
+	UNUSED_PARAMETER(param);
+	struct fp_store pictures;
+	failover_get_pictures(&pictures);
+	const struct fp_camera *camera = fp_store_find(&pictures, obs_data_get_string(request, "source"));
+	bool found = false;
+	for (size_t i = 0; camera && i < camera->count && !found; i++) {
+		char id[16];
+		name_picture(id, camera->pictures[i]);
+		if (strcmp(id, obs_data_get_string(request, "id")) != 0)
+			continue;
+		char text[FP_BASE64_SIZE];
+		fp_to_base64(camera->pictures[i], text);
+		obs_data_set_int(response, "width", FP_WIDTH);
+		obs_data_set_int(response, "height", FP_HEIGHT);
+		obs_data_set_string(response, "rgb", text);
+		found = true;
+	}
+	fp_store_free(&pictures);
+	if (found)
+		obs_data_set_bool(response, "ok", true);
+	else
+		fail(response, "no such picture");
 }
 
 /* -------------------------------------------------------- SetFailover -- */
@@ -178,7 +235,7 @@ static const char *read_ms(int *ms, obs_data_t *data, const char *key, int low, 
 	return NULL;
 }
 
-static const char *read_camera(struct fo_config *c, obs_data_t *data)
+static const char *read_camera(struct fo_config *c, struct fp_store *pictures, obs_data_t *data)
 {
 	const char *source = obs_data_get_string(data, "source");
 	struct fo_rule *rule = NULL;
@@ -206,16 +263,30 @@ static const char *read_camera(struct fo_config *c, obs_data_t *data)
 		    !copy(rule->target[canvas], obs_data_get_string(data, targets[canvas])))
 			return "a scene's name is at most 159 bytes";
 	}
-	const char *picture = obs_data_get_string(data, "picture");
-	if (strcmp(picture, "save") == 0) {
-		if (!failover_capture_picture(source, rule->reference))
+	const char *change = obs_data_get_string(data, "picture");
+	uint8_t picture[FP_BYTES];
+	if (strcmp(change, "save") == 0) {
+		if (!failover_capture_picture(source, picture))
 			return "this camera has no picture right now";
-		rule->has_reference = true;
-	} else if (strcmp(picture, "clear") == 0) {
+		if (!fp_store_add(pictures, source, picture))
+			return "a camera can have 4 failure pictures: remove one first";
+	} else if (strcmp(change, "clear") == 0) {
 		rule->has_reference = false;
-	} else if (*picture) {
+		fp_store_clear(pictures, source);
+	} else if (*change) {
 		return "picture is \"save\" or \"clear\"";
 	}
+	if (has(data, "addPicture")) {
+		if (!fp_from_base64(obs_data_get_string(data, "addPicture"), picture))
+			return "addPicture is 64 x 36 RGB pixels, base64";
+		if (!fp_store_add(pictures, source, picture))
+			return "a camera can have 4 failure pictures: remove one first";
+	}
+	const char *gone = obs_data_get_string(data, "removePicture");
+	if (strcmp(gone, OLD_PICTURE) == 0)
+		rule->has_reference = false;
+	else if (*gone)
+		fp_store_remove(pictures, source, (uint32_t)strtoul(gone, NULL, 16)); /* already gone: fine */
 	return NULL;
 }
 
@@ -231,6 +302,8 @@ static void set_task(void *param)
 	obs_data_t *request = call->request;
 	struct fo_config *c = bmalloc(sizeof(*c));
 	failover_get_config(c);
+	struct fp_store pictures;
+	failover_get_pictures(&pictures);
 	const char *error = read_canvas(&c->canvas[FO_MAIN], request);
 	obs_data_t *vertical = obs_data_get_obj(request, "vertical");
 	if (!error && vertical)
@@ -249,14 +322,16 @@ static void set_task(void *param)
 	obs_data_array_t *cameras = obs_data_get_array(request, "cameras");
 	for (size_t i = 0; cameras && !error && i < obs_data_array_count(cameras); i++) {
 		obs_data_t *camera = obs_data_array_item(cameras, i);
-		error = read_camera(c, camera);
+		error = read_camera(c, &pictures, camera);
 		obs_data_release(camera);
 	}
 	obs_data_array_release(cameras);
 	if (!error) {
 		failover_set_config(c);
+		failover_set_pictures(&pictures);
 		obs_frontend_save(); /* into the scene collection's file */
 	}
+	fp_store_free(&pictures);
 	bfree(c);
 	call->error = error;
 }
@@ -274,5 +349,6 @@ static void set_failover(obs_data_t *request, obs_data_t *response, void *param)
 
 bool ws_failover_register(bool (*reg)(const char *type, ws_failover_request_fn fn))
 {
-	return reg("GetFailover", get_failover) && reg("SetFailover", set_failover);
+	return reg("GetFailover", get_failover) && reg("GetFailoverPicture", get_failover_picture) &&
+	       reg("SetFailover", set_failover);
 }

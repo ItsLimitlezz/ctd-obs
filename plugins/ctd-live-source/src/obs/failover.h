@@ -1,6 +1,7 @@
 /*
- * Auto-failover on dead feeds (CTD OBS F2): when a camera (a CTD Live Source or a CTD Relay Feed) that is visible on the
- * program scene goes down (no signal, colour bars, a saved picture, or frozen if asked), program moves to another
+ * Auto-failover on dead feeds (CTD OBS F2): when a camera (a CTD Live Source, a CTD Relay Feed, a capture card or another
+ * camera device) that is visible on the program scene goes down (no signal, colour bars, one of its failure pictures, or
+ * frozen if asked), program moves to another
  * scene: that camera's own scene, or the first scene of the fallback list that shows no down camera. The rules are
  * failover-core.c (and its tests); this is the OBS side.
  *
@@ -15,6 +16,9 @@
 #pragma once
 
 #include "failover-core.h"
+#include "failure-picture.h"
+
+#include <obs.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,8 +32,18 @@ void failover_stop(void);
 void failover_get_config(struct fo_config *out);
 void failover_set_config(const struct fo_config *in);
 
-/* The latest picture of a camera, to save as "this is what its dead feed looks like". UI thread. */
-bool failover_capture_picture(const char *source, uint8_t out[FO_GRID_BYTES]);
+/* Every camera's failure pictures, part of the same settings: a copy the caller frees (fp_store_free), and replacing
+ * them (what is in `in` is taken over, and `in` left empty). */
+void failover_get_pictures(struct fp_store *out);
+void failover_set_pictures(struct fp_store *in);
+
+/* What a camera shows now, to save as "this is what it looks like when it fails". UI thread. */
+bool failover_capture_picture(const char *source, uint8_t out[FP_BYTES]);
+
+/* Is it something the failover watches at all? A device is a capture card, webcam or network camera without a CTD
+ * engine behind it. */
+bool failover_is_camera(obs_source_t *source);
+bool failover_is_device(obs_source_t *source);
 
 struct failover_status {
 	char program[FO_NAME_MAX];          /* the main canvas's program scene */
@@ -65,7 +79,8 @@ enum failover_health {
 };
 struct failover_camera {
 	char name[FO_NAME_MAX];
-	bool relay; /* a CTD Relay Feed */
+	bool relay;  /* a CTD Relay Feed */
+	bool device; /* a capture card or another device */
 	enum failover_health health;
 	enum fo_reason reason; /* FO_OK with FAILOVER_CAMERA_DOWN: no signal, on a camera that isn't watched for it */
 };

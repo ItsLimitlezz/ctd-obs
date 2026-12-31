@@ -161,6 +161,8 @@ struct show {
 	bool signal[SOURCES];
 	long frozen[SOURCES];
 	const uint8_t *grid[SOURCES];
+	bool pictures[SOURCES]; /* it has failure pictures */
+	bool failing[SOURCES];  /* and one is on it */
 	/* cameras from CTD Relay (CTD Relay Feeds), which play only while something shows them */
 	bool relay[SOURCES];
 	int online[SOURCES];           /* what CTD Relay says: 1, 0, or -1 for not known */
@@ -327,8 +329,10 @@ static void sample_relay(int i, struct fo_sample *s)
 	const bool live = showing && show.signal[i] && since >= show.starts_ms;
 	show.played[i] = show.played[i] || live;
 	fo_sample_relay(s, showing, live, showing && !show.played[i] ? 1 + (long)since : 0, show.online[i]);
-	if (!live)
+	if (!live) {
 		s->grid = NULL;
+		s->failure_picture = false; /* nobody can see it */
+	}
 }
 
 /* what the plugin reads this tick, and what it decides; nothing is switched yet */
@@ -349,6 +353,8 @@ static void look(struct fo_world world[FO_CANVASES], struct fo_decision d[FO_CAN
 		samples[count].frozen_ms = show.frozen[i];
 		samples[count].grid = show.grid[i];
 		samples[count].assumed = false;
+		samples[count].can_match = show.pictures[i];
+		samples[count].failure_picture = show.failing[i];
 		if (show.relay[i])
 			sample_relay(i, &samples[count]);
 		count++;
@@ -693,7 +699,7 @@ static void test_switch_still_on_its_way(void)
 	show.signal[0] = false;
 	run(2000);
 	show.now += 500;
-	struct fo_sample s = {"Club cam", false, 0, NULL, false};
+	struct fo_sample s = {.source = "Club cam"};
 	fo_observe(&show.state, &show.config, &s, 1, show.now);
 	struct fo_world world[FO_CANVASES] = {{"Club", SCENES, SCENE_COUNT, false, false}, {"", NULL, 0, false, true}};
 	struct fo_decision d[FO_CANVASES];
@@ -1959,6 +1965,129 @@ static void test_relay_operator_wins(void)
 	CHECK(run(300000) == 0);
 }
 
+/* ------------------------------------------------------- failure pictures -- */
+
+static void test_failure_picture_at_once(void)
+{
+	/* the very check that sees it switches, whatever the wait, and as a hard cut */
+	start_both("Club", "V Club");
+	show.config.delay_ms = 60000;
+	show.pictures[0] = true;
+	CHECK(run(5000) == 0);
+	show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	CHECK(show.last.reason == FO_IMAGE_MATCH && show.last.cut);
+	CHECK(show.vlast.cut);
+
+	/* no signal still takes the wait and the transition, on the same camera */
+	start("Club");
+	show.pictures[0] = true;
+	show.signal[0] = false;
+	CHECK(run(2000) == 0);
+	CHECK(run(500) == 1);
+	CHECK(show.last.reason == FO_SIGNAL_LOST && !show.last.cut);
+	/* and so does a picture saved by an earlier version */
+	uint8_t slate[FO_GRID_BYTES];
+	picture(slate, 5);
+	start("Club");
+	rule("Club cam")->has_reference = true;
+	memcpy(rule("Club cam")->reference, slate, sizeof(slate));
+	show.grid[0] = slate;
+	CHECK(run(2000) == 0);
+	CHECK(run(500) == 1);
+	CHECK(show.last.reason == FO_IMAGE_MATCH && !show.last.cut);
+	/* a camera that isn't watched may show what it likes */
+	start("Club");
+	rule("Club cam")->watch = false;
+	show.pictures[0] = show.failing[0] = true;
+	CHECK(run(20000) == 0);
+}
+
+static void test_failure_picture_next_to_a_dead_camera(void)
+{
+	/* one camera of the scene is without a signal, and when its wait is over the other one shows its failure
+	 * picture: a hard cut, whichever of them has been down for longer */
+	start("Wide");
+	show.pictures[3] = true;
+	show.signal[2] = false;
+	CHECK(run(2000) == 0);
+	show.failing[3] = true;
+	CHECK(tick(500) == FO_SWITCH);
+	CHECK(show.last.reason == FO_SIGNAL_LOST && show.last.cut);
+}
+
+static void test_failure_picture_again_at_once(void)
+{
+	/* the operator goes back to the camera once it is fine, and it fails again before the next check: they did not
+	 * choose a failed camera, so it is left again at once */
+	start_both("Club", "V Club");
+	show.pictures[0] = show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	show.failing[0] = false;
+	CHECK(run(4000) == 0);
+	cut("Club");
+	vcut("V Club");
+	show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	/* it still shows the failure picture when they go back: that is their choice */
+	CHECK(run(4000) == 0);
+	cut("Club");
+	vcut("V Club");
+	CHECK(run(20000) == 0);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V Club");
+}
+
+static void test_failure_picture_on_the_backup(void)
+{
+	/* one switcher died and every card behind it shows its slate: not from one slate to the next */
+	start("Club");
+	fallback("DJ", "BRB", NULL);
+	show.pictures[0] = show.pictures[1] = true;
+	show.failing[0] = show.failing[1] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	/* going back is the operator's choice as ever, and takes a healthy camera */
+	show.config.return_when_back = true;
+	CHECK(run(60000) == 0);
+	show.failing[0] = false;
+	CHECK(run(5000) == 0);
+	CHECK(run(1000) == 1);
+	CHECK_STR(show.program, "Club");
+	CHECK(!show.last.cut);
+	/* they put it on air themselves, slate and all */
+	show.failing[0] = true;
+	run(5000);
+	CHECK_STR(show.program, "BRB");
+	cut("Club");
+	CHECK(run(60000) == 0);
+}
+
+static void test_failure_picture_keeps_the_backup_ready(void)
+{
+	/* there is no wait to start a hidden CTD Relay camera in, so the backup plays all along */
+	start("Club");
+	show.vertical_off = true;
+	show.starts_ms = 1500;
+	show.pictures[0] = true;
+	for (int i = 0; i < SOURCES; i++) {
+		show.relay[i] = true;
+		show.online[i] = 1;
+	}
+	fallback("DJ", "Wide", NULL);
+	run(10000);
+	CHECK(show.played[1]);
+	CHECK(!show.kept_until[2] && !show.kept_until[3]); /* only the one it would go to */
+	show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	CHECK_STR(show.program, "DJ");
+	CHECK(show.played[1]);
+}
+
 int main(void)
 
 {
@@ -2002,6 +2131,11 @@ int main(void)
 	test_relay_going_back();
 	test_relay_going_back_needs_pictures();
 	test_relay_operator_wins();
+	test_failure_picture_at_once();
+	test_failure_picture_next_to_a_dead_camera();
+	test_failure_picture_again_at_once();
+	test_failure_picture_on_the_backup();
+	test_failure_picture_keeps_the_backup_ready();
 	if (failures) {
 		printf("%d check(s) failed\n", failures);
 		return 1;

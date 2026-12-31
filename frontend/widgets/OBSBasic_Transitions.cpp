@@ -408,6 +408,35 @@ cleanup:
 	}
 }
 
+/* CTD: proc ctd_program_cut (frontend/ctd/ctd-show-api.cpp), for the CTD plugin's failover: a camera on program shows
+ * its failure picture, and a fade would keep that on air for as long as it runs. As obs_frontend_set_current_scene,
+ * with `force`, which sets the scene without a transition (in Studio Mode preview stays where it is). */
+bool OBSBasic::CtdCutProgram(const std::string &name, std::string &error)
+{
+	OBSSourceAutoRelease scene = obs_get_source_by_name(name.c_str());
+	if (!ctdShowReady || disableSaving) {
+		error = "busy: a scene collection is loading";
+		return false;
+	}
+	if (!scene || !obs_source_is_scene(scene)) {
+		error = "no such scene";
+		return false;
+	}
+	if (!IsPreviewProgramMode()) {
+		SetCurrentScene(OBSSource(scene), true);
+		return true;
+	}
+	/* TransitionToScene starts nothing in Studio Mode while a transition runs, but takes the scene for program */
+	OBSSourceAutoRelease transition = obs_get_output_source(0);
+	const float t = transition ? obs_transition_get_time(transition) : 1.0f;
+	if (t > 0.0f && t < 1.0f) {
+		error = "busy: a transition is running";
+		return false;
+	}
+	TransitionToScene(OBSSource(scene), true);
+	return true;
+}
+
 static inline void SetComboTransition(QComboBox *combo, obs_source_t *tr)
 {
 	int idx = combo->findData(QVariant::fromValue<OBSSource>(tr));

@@ -229,6 +229,8 @@ enum fo_reason fo_classify(const struct fo_config *c, const struct fo_sample *s)
 		return FO_OK;
 	if (!s->has_signal)
 		return rule.on_signal_lost ? FO_SIGNAL_LOST : FO_OK; /* its last picture says nothing now */
+	if (s->failure_picture)
+		return FO_IMAGE_MATCH;
 	if (s->grid) {
 		if (rule.has_reference && fo_grid_matches(s->grid, rule.reference, c->tolerance))
 			return FO_IMAGE_MATCH;
@@ -309,7 +311,9 @@ void fo_observe(struct fo_state *st, const struct fo_config *c, const struct fo_
 			copy_name(src->source, s->source);
 		}
 		src->seen = true;
+		src->can_match = s->can_match;
 		src->reason = fo_classify(c, s);
+		src->at_once = src->reason == FO_IMAGE_MATCH && s->failure_picture;
 		if (src->reason == FO_OK) {
 			src->down_since_ms = 0;
 			if (s->assumed)
@@ -345,6 +349,8 @@ bool fo_source_is_down(const struct fo_state *st, const struct fo_config *c, con
 	const struct fo_source_state *src = find_source_const(st, source);
 	if (!src || src->reason == FO_OK || !src->down_since_ms)
 		return false;
+	if (src->at_once)
+		return true;
 	return now_ms >= src->down_since_ms && now_ms - src->down_since_ms >= (uint64_t)c->delay_ms;
 }
 
@@ -405,11 +411,13 @@ static const struct fo_source_state *down_on(const struct fo_state *st, const st
 }
 
 /* The canvas's program scene changed without the plugin: the operator did it. */
-static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs, const char *program)
+static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs, const char *program, uint64_t now_ms)
 {
 	if (cs->active) {
-		/* back to the scene the plugin left, its source still down: they want it; stand down for it */
-		if (same(program, cs->from) && fo_source_reason(st, cs->source) != FO_OK)
+		/* back to the scene the plugin left, its source still down: they want it; stand down for it. Not when it
+		 * is down only since this very check: it was fine when they went there, and has failed again since. */
+		const struct fo_source_state *src = find_source_const(st, cs->source);
+		if (same(program, cs->from) && src && src->reason != FO_OK && src->down_since_ms < now_ms)
 			copy_name(cs->overridden, program);
 		/* anywhere else than where the plugin went: the show moved on, there is nothing to go back to */
 		if (!same(program, cs->to))
@@ -477,7 +485,7 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 			stand_easy(cs);
 			copy_name(cs->program, program);
 		} else {
-			operator_moved(st, cs, program);
+			operator_moved(st, cs, program, now_ms);
 		}
 	}
 	if (!cc->enabled) {
@@ -531,6 +539,11 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 	copy_name(out->source, dead->source);
 	out->reason = dead->reason;
 	out->by_target = by_target;
+	/* any failure picture on air makes it a hard cut, also when another camera there has been down for longer */
+	for (size_t i = 0; i < on_air->source_count && !out->cut; i++) {
+		const struct fo_source_state *src = find_source_const(st, on_air->sources[i]);
+		out->cut = src && src->reason != FO_OK && src->at_once;
+	}
 }
 
 /* ---------------------------------------------------------- linked scenes -- */
@@ -636,7 +649,8 @@ size_t fo_keep_playing(const struct fo_state *st, const struct fo_config *c, con
 			continue;
 		const struct fo_scene *on_air = find_scene(&w[which], w[which].program);
 		for (size_t i = 0; on_air && i < on_air->source_count; i++) {
-			if (fo_source_reason(st, on_air->sources[i]) == FO_OK || same(cs->overridden, on_air->name))
+			const struct fo_source_state *src = find_source_const(st, on_air->sources[i]);
+			if (!src || (src->reason == FO_OK && !src->can_match) || same(cs->overridden, on_air->name))
 				continue;
 			bool by_target;
 			const struct fo_scene *next =

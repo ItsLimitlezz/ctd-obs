@@ -14,17 +14,51 @@ fallback scenes and, per feed, its own **Go to**. What counts as a dead feed and
 
 ## What counts as a dead feed
 
-A feed is a **CTD Live Source** with video, or a **CTD Relay Feed**: a camera from CTD Relay, which is what every
-camera in Relay Max is. Per feed, any of:
+A feed is a **CTD Live Source** with video, a **CTD Relay Feed** (a camera from CTD Relay, which is what every camera in
+Relay Max is), or a **capture card or other camera device** on this computer: OBS's Video Capture Device on Windows,
+macOS and Linux, Blackmagic, AJA and PipeWire cameras, and DistroAV's NDI source. Per feed, any of:
 
 | Trigger | Means | Default |
 | --- | --- | --- |
 | No signal | The source has no picture: no signal, reconnecting, or never connected. A source you disconnected on purpose is not watched. | on |
 | Colour bars | The encoder still sends, but it sends bars (SMPTE, EBU, or the HD pattern with grey pillars). | on |
-| A saved picture | The feed shows a picture you saved with **Save what it shows now**, such as a camera's "no input" slate. | off until you save one |
+| A failure picture | The feed shows one of the pictures you saved as what it looks like when it fails, such as a capture card's "no signal" screen. OBS cuts away at once: see below. | off until you save one |
 | Frozen | Frames keep arriving but the picture has not changed for the time you set (10 s). | off |
 
-The feed must stay dead for the **wait** (2 s) before anything happens, so a one-second drop is not a switch.
+The feed must stay dead for the **wait** (2 s) before anything happens, so a one-second drop is not a switch. A failure
+picture is the exception: it never waits.
+
+### Failure pictures
+
+Every capture card fails in its own way: one goes blue, one black, one shows a "no signal" screen. So you show OBS what
+yours looks like:
+
+1. Unplug the camera from the card (or switch it off) and wait for the screen it shows then.
+2. **Choose…** in the feeds table (in the browser: **What does it look like when it fails?** under the camera), then
+   save what it shows now. A picture file works too, for example a screenshot.
+3. If it goes black for a moment first and shows its screen later, save both. Each feed can have four.
+
+From then on OBS compares that feed with them on **every video frame** while it is shown. When one is on program, OBS
+knows it one frame later and makes a **hard cut**: no wait, and no fade, which would keep the failed picture on air for
+as long as it runs. Measured in a real libobs at 60 frames a second, viewers see the failed picture for about two or
+three frames.
+
+- Nearly the whole picture has to look the same (96 in 100 of its 64 x 36 dots, in colour). Compression and a small
+  clock don't matter; a big logo that moves around is not recognised.
+- One plain colour also matches a live shot that looks exactly like it. Black is compared more strictly than the rest,
+  so a dark room is not black, but a lens with its cap on is. The window says so for a plain picture.
+- Because there is no wait to start one in, the backup camera is kept playing all the time while a feed with a failure
+  picture is on program: for a CTD Relay camera that is one more player on Relay.
+- Pictures are taken after the source's own filters. If you add a colour filter to it later, save them again.
+- A camera that nothing shows is looked at about twice a second, so OBS doesn't cut to a backup that shows its own.
+- A picture saved by an older CTD OBS keeps working as it did, with the wait. Save it again to have it count at once.
+
+### Capture cards and other devices
+
+There is no CTD engine behind them, so their picture is all there is to go by. **No signal** means the source has no
+picture at all, which is what an unplugged USB card gives; a card whose HDMI cable is out usually keeps sending, so save
+a failure picture for it, or turn on **Frozen**. A card that is set to switch off while it isn't shown is taken to be
+fine then, and is started before OBS needs it.
 
 ### Cameras from CTD Relay
 
@@ -76,6 +110,7 @@ follows. With failover on for the vertical canvas the rule is **the link wins**:
 
 - When main fails over to a scene that has a link, the vertical canvas goes where the link says, in one move. It makes
   no switch of its own at that moment, unless its own choice is that very scene.
+- When main leaves a failure picture with a hard cut, the vertical canvas goes to the linked scene with a hard cut too.
 - While main is on its way to a linked scene (the plugin's switch or yours, during main's transition and for a second
   after), the vertical canvas waits. The link moves it when the transition starts and again when it ends; a switch in
   between would be undone.
@@ -131,15 +166,15 @@ is on program too: its issue has `onProgram` true, `canvas` `vertical` and the v
   cut of yours.
 - A CTD OBS from before the vertical canvas had a failover opens these settings and runs main's part as set. It does
   not know the vertical canvas's part, and if you save the scene collection from it, that part is gone.
-- CTD Live Sources and CTD Relay Feeds only. Other sources (capture cards, media files, browser sources) are not
-  watched.
+- Cameras only: CTD Live Sources, CTD Relay Feeds, and the capture devices named above. Media files (also a stream
+  opened in a Media Source), browser sources and screen captures are not watched.
+- After a switch the next one is at least 3 s away, also when the backup shows a failure picture in that time.
+- In Studio Mode a cut away from a failure picture waits for a transition that is still running.
 - With a wait shorter than a CTD Relay camera takes to start (a few seconds over HLS), the backup can come up black or
   with its waiting text for a moment.
-- Bars, a saved picture and a frozen picture can only be seen while a CTD Relay camera plays. A hidden one that sends
+- Bars, a failure picture and a frozen picture can only be seen while a CTD Relay camera plays. A hidden one that sends
   bars looks fine until it is on program; then it counts as dead like any other.
 - Relay's list can be up to a minute old for the cameras of a profile other than the one this OBS sends to.
-- Pictures are compared on brightness in a 16 × 16 grid, which is enough to recognise bars or a slate, not to tell
-  two similar camera shots apart.
 
 ## For developers
 
@@ -151,6 +186,12 @@ can't switch that canvas). The vertical canvas is the libobs canvas named `Verti
 looked up in it, and main's only in the main canvas. The window is `src/ui/failover-dialog.cpp`. The browser's panel is
 `server/web/js/panels/failover.js`, over the vendor requests `GetFailover` and `SetFailover` (`src/obs/ws-failover.c`,
 [api.md](api.md#failover)).
+
+Failure pictures are matched and kept by `src/obs/failure-picture.c` (pure C) and looked for by `src/obs/failure-probe.c` on
+OBS's graphics thread: each frame it draws the camera at 256 × 144 on the graphics card and reads that back one frame
+later, so nothing waits for the card. A match wakes the failover thread, which decides as always; the decision says
+`cut`, and main's switch then goes through CTD OBS's proc `ctd_program_cut` (`obs_frontend_set_current_scene` where that
+doesn't exist) and the vertical canvas's through `cut` of `ctd_vertical_failover_switch`.
 
 What Relay says about a hidden camera is turned into a sample by `fo_sample_relay`, and one that is only taken to be fine
 is marked `assumed`: good enough to go to, never to go back to. `fo_keep_playing` names the cameras the rules are about
@@ -172,8 +213,12 @@ canvas's keys were added to the ones main had; they are only written once they a
   "scenes": [{ "name": "Wide" }, { "name": "BRB" }],
   "vertical": { "enabled": true, "scenes": [{ "name": "Tall BRB" }] },
   "sources": [{ "source": "Club cam", "watch": true, "signalLost": true, "bars": true, "frozen": false,
-                "picture": "<512 hex digits, when saved>", "target": "DJ", "verticalTarget": "Tall DJ" }] }
+                "target": "DJ", "verticalTarget": "Tall DJ" }],
+  "pictures": [{ "source": "Club cam", "picture": "<64 x 36 RGB, base64>" }] }
 ```
+
+`pictures` holds the failure pictures and is only written when there are any. A source's own `picture` (512 hex digits,
+brightness only) is from an older CTD OBS; it is kept until you remove it.
 
 `enabled`, `scenes` and `target` are main's; `vertical.enabled`, `vertical.scenes` and `verticalTarget` are the
 vertical canvas's.
@@ -183,5 +228,7 @@ Tests, all under `test/failover`:
 | What | Needs | Run |
 | --- | --- | --- |
 | The rules (`ctd-failover-tests`): every rule per canvas, both canvases at once, scenes with the same name, linked scenes | a C compiler | `test/run-unit-tests.sh build-tests failover` (CI, every platform) |
+| Failure pictures (`ctd-failure-picture-tests`): slates through a bad encoder, live shots, black and nearly black | a C compiler | with the rules |
 | The settings (`ctd-failover-settings-tests`): old settings load and save unchanged, an older CTD OBS still reads main's part | any libobs (dev) | see `test/failover/CMakeLists.txt` (CI, Ubuntu) |
 | The OBS side (`ctd-failover-obs-test`): `failover.c` in a real libobs with a real `Vertical` canvas, real transitions and linked scenes, links edited on the UI thread while the checks run, CTD Relay cameras that play only while shown; the feeds, the frontend and the vertical canvas plugin are stand-ins | this repository's libobs, built | `test/failover/obs/failover-obs-test.sh <libobs build folder>` (by hand, about three minutes); with `SANITIZE=thread` and a libobs built with the same sanitizer it also sees what the plugin's thread does inside libobs |
+| Failure pictures in OBS (`ctd-failure-picture-obs-test`): capture cards (stand-ins) that show their "no signal" screen on program, and how many frames of it go on air | this repository's libobs, built | `TEST=failure-picture test/failover/obs/failover-obs-test.sh <libobs build folder>` (by hand, about a minute and a half) |
