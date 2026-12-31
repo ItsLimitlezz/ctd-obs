@@ -448,8 +448,8 @@ void OBSBasic::CtdShowRegisterProcs()
 			 "out string error)",
 			 procTransitionRename, nullptr);
 	proc_handler_add(ph, "void ctd_reset_outputs(out bool success, out string error)", procResetOutputs, nullptr);
-	proc_handler_add(ph, "void ctd_program_cut(in string scene, out bool success, out string error)", procProgramCut,
-			 nullptr);
+	proc_handler_add(ph, "void ctd_program_cut(in string scene, out bool success, out string error)",
+			 procProgramCut, nullptr);
 }
 
 void OBSBasic::CtdShowFinishLoading()

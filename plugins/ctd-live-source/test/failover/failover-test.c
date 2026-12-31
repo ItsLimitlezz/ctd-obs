@@ -2005,6 +2005,30 @@ static void test_failure_picture_at_once(void)
 	CHECK(run(20000) == 0);
 }
 
+static void test_failure_picture_again_at_once(void)
+{
+	/* the operator goes back to the camera once it is fine, and it fails again before the next check: they did not
+	 * choose a failed camera, so it is left again at once */
+	start_both("Club", "V Club");
+	show.pictures[0] = show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	show.failing[0] = false;
+	CHECK(run(4000) == 0);
+	cut("Club");
+	vcut("V Club");
+	show.failing[0] = true;
+	CHECK(tick(33) == FO_SWITCH);
+	CHECK_STR(show.program, "BRB");
+	CHECK_STR(show.vertical, "V Logo");
+	/* it still shows the failure picture when they go back: that is their choice */
+	CHECK(run(4000) == 0);
+	cut("Club");
+	vcut("V Club");
+	CHECK(run(20000) == 0);
+	CHECK_STR(show.program, "Club");
+	CHECK_STR(show.vertical, "V Club");
+}
+
 static void test_failure_picture_on_the_backup(void)
 {
 	/* one switcher died and every card behind it shows its slate: not from one slate to the next */
@@ -2095,6 +2119,7 @@ int main(void)
 	test_relay_going_back_needs_pictures();
 	test_relay_operator_wins();
 	test_failure_picture_at_once();
+	test_failure_picture_again_at_once();
 	test_failure_picture_on_the_backup();
 	test_failure_picture_keeps_the_backup_ready();
 	if (failures) {

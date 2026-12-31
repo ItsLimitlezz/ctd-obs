@@ -50,8 +50,11 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR AND NOT WIN32)
     add_executable(ctd-failover-settings-tests EXCLUDE_FROM_ALL)
     target_sources(
       ctd-failover-settings-tests
-      PRIVATE settings-test.c "${_ctd_fo_src}/failover-core.c" "${_ctd_fo_src}/failover-settings.c"
-              "${_ctd_fo_src}/failure-picture.c"
+      PRIVATE
+        settings-test.c
+        "${_ctd_fo_src}/failover-core.c"
+        "${_ctd_fo_src}/failover-settings.c"
+        "${_ctd_fo_src}/failure-picture.c"
     )
     target_include_directories(ctd-failover-settings-tests PRIVATE "${_ctd_fo_src}")
     target_link_libraries(ctd-failover-settings-tests PRIVATE PkgConfig::CTD_FO_LIBOBS)

@@ -88,10 +88,10 @@ static uint32_t card_height(void *data)
 	return os_atomic_load_long(&((struct card *)data)->shows) == NOTHING ? 0 : 720;
 }
 
-static void box(float x, float y, uint32_t w, uint32_t h, uint32_t abgr)
+static void box(float x, float y, uint32_t w, uint32_t h, uint32_t argb)
 {
 	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-	gs_effect_set_color(gs_effect_get_param_by_name(solid, "color"), abgr);
+	gs_effect_set_color(gs_effect_get_param_by_name(solid, "color"), argb);
 	gs_matrix_push();
 	gs_matrix_translate3f(x, y, 0.0f);
 	while (gs_effect_loop(solid, "Solid"))
@@ -105,7 +105,7 @@ static void card_render(void *data, gs_effect_t *effect)
 	struct card *card = data;
 	const long shows = os_atomic_load_long(&card->shows);
 	if (shows == SLATE) { /* a box with a line of text in it, on blue */
-		box(0, 0, 1280, 720, 0xFFA02010);
+		box(0, 0, 1280, 720, 0xFF1020A0);
 		box(350, 250, 580, 220, 0xFF141414);
 		box(400, 330, 480, 60, 0xFFF0F0F0);
 		return;
@@ -188,6 +188,24 @@ static void fade_video(void *data, gs_effect_t *effect)
 {
 	UNUSED_PARAMETER(effect);
 	obs_transition_video_render(data, fade_draw);
+}
+
+static float fade_mix_a(void *data, float t)
+{
+	UNUSED_PARAMETER(data);
+	return 1.0f - t;
+}
+
+static float fade_mix_b(void *data, float t)
+{
+	UNUSED_PARAMETER(data);
+	return t;
+}
+
+static bool fade_audio(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio, uint32_t mixers,
+		       size_t channels, size_t sample_rate)
+{
+	return obs_transition_audio_render(data, ts_out, audio, mixers, channels, sample_rate, fade_mix_a, fade_mix_b);
 }
 
 void obs_frontend_set_current_scene(obs_source_t *scene)
@@ -430,6 +448,7 @@ int main(void)
 		.create = fade_create,
 		.destroy = nothing,
 		.video_render = fade_video,
+		.audio_render = fade_audio,
 	};
 	obs_register_source(&fade_info);
 	proc_handler_t *ph = obs_get_proc_handler();

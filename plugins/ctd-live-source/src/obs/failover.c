@@ -68,11 +68,11 @@
 /* Capture cards, webcams and network cameras of OBS's own and DistroAV's sources: they have no CTD engine that says
  * how they are, so their picture is all there is to go by. */
 static const char *const DEVICE_SOURCE_IDS[] = {
-	"dshow_input",            /* Windows */
-	"av_capture_input",       /* macOS, and the two below */
+	"dshow_input",      /* Windows */
+	"av_capture_input", /* macOS, and the two below */
 	"macos-avcapture",
 	"macos-avcapture-fast",
-	"v4l2_input",             /* Linux, and the one below */
+	"v4l2_input", /* Linux, and the one below */
 	"pipewire-camera-source",
 	"decklink-input",
 	"aja_source",
@@ -151,7 +151,9 @@ static uint64_t now_ms(void)
 
 static int64_t epoch_ms(void)
 {
-	return (int64_t)time(NULL) * 1000;
+	struct timespec now;
+	timespec_get(&now, TIME_UTC);
+	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
 /* ------------------------------------------------------------- settings -- */

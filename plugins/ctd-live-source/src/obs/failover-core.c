@@ -411,11 +411,13 @@ static const struct fo_source_state *down_on(const struct fo_state *st, const st
 }
 
 /* The canvas's program scene changed without the plugin: the operator did it. */
-static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs, const char *program)
+static void operator_moved(const struct fo_state *st, struct fo_canvas_state *cs, const char *program, uint64_t now_ms)
 {
 	if (cs->active) {
-		/* back to the scene the plugin left, its source still down: they want it; stand down for it */
-		if (same(program, cs->from) && fo_source_reason(st, cs->source) != FO_OK)
+		/* back to the scene the plugin left, its source still down: they want it; stand down for it. Not when it
+		 * is down only since this very check: it was fine when they went there, and has failed again since. */
+		const struct fo_source_state *src = find_source_const(st, cs->source);
+		if (same(program, cs->from) && src && src->reason != FO_OK && src->down_since_ms < now_ms)
 			copy_name(cs->overridden, program);
 		/* anywhere else than where the plugin went: the show moved on, there is nothing to go back to */
 		if (!same(program, cs->to))
@@ -483,7 +485,7 @@ static void decide_canvas(struct fo_state *st, const struct fo_config *c, enum f
 			stand_easy(cs);
 			copy_name(cs->program, program);
 		} else {
-			operator_moved(st, cs, program);
+			operator_moved(st, cs, program, now_ms);
 		}
 	}
 	if (!cc->enabled) {

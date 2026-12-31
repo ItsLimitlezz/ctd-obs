@@ -55,7 +55,7 @@ struct fp_store {
 	size_t count;
 };
 
-void fp_store_free(struct fp_store *s); /* what is in it, not `s` itself */
+void fp_store_free(struct fp_store *s);                               /* what is in it, not `s` itself */
 bool fp_store_copy(struct fp_store *to, const struct fp_store *from); /* `to` is overwritten, not freed */
 /* NULL: that camera has none. Good until the store changes. */
 const struct fp_camera *fp_store_find(const struct fp_store *s, const char *source);

@@ -758,7 +758,8 @@ static void ctd_vertical_failover_switch(void *data, calldata_t *cd)
 			return;
 		}
 		/* SwitchScene is a private slot; this is already the UI thread, so it runs here and now */
-		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene), Q_ARG(bool, transition));
+		QMetaObject::invokeMethod(dock, "SwitchScene", Qt::DirectConnection, Q_ARG(QString, scene),
+					  Q_ARG(bool, transition));
 		switched = dock->GetScene() == scene;
 	});
 	if (switched) {
@@ -1358,8 +1359,8 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void ctd_vertical_set_enabled(in bool enabled, out bool success, out string error)",
 			 ctd_vertical_set_enabled, nullptr);
 	proc_handler_add(ph, "void ctd_vertical_get_enabled(out bool enabled)", ctd_vertical_get_enabled, nullptr);
-	proc_handler_add(ph, "void ctd_vertical_failover_switch(in string scene, in bool cut, out bool switched)", ctd_vertical_failover_switch,
-			 nullptr);
+	proc_handler_add(ph, "void ctd_vertical_failover_switch(in string scene, in bool cut, out bool switched)",
+			 ctd_vertical_failover_switch, nullptr);
 	proc_handler_add(ph,
 			 "void ctd_vertical_set_video(in int width, in int height, in int fps, in int bitrate, "
 			 "in int keyint_sec, out bool success, out string error)",

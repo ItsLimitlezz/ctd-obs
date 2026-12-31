@@ -209,8 +209,8 @@ private:
 	static QPixmap pixmap(const Picture &picture, int width)
 	{
 		const QImage image(picture.data(), FP_WIDTH, FP_HEIGHT, FP_WIDTH * 3, QImage::Format_RGB888);
-		return QPixmap::fromImage(
-			image.scaled(width, width * FP_HEIGHT / FP_WIDTH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+		return QPixmap::fromImage(image.scaled(width, width * FP_HEIGHT / FP_WIDTH, Qt::IgnoreAspectRatio,
+						       Qt::SmoothTransformation));
 	}
 
 	void showNow()
@@ -244,10 +244,10 @@ private:
 			QStringLiteral("%1 (%2)").arg(uiText("Failover.Pictures.Files"), kinds.join(' ')));
 		if (path.isEmpty())
 			return;
-		const QImage image = QImage(path)
-					     .scaled(FP_LOOK_WIDTH, FP_LOOK_HEIGHT, Qt::IgnoreAspectRatio,
-						     Qt::SmoothTransformation)
-					     .convertToFormat(QImage::Format_RGB32); /* B, G, R, - in memory */
+		const QImage image =
+			QImage(path)
+				.scaled(FP_LOOK_WIDTH, FP_LOOK_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+				.convertToFormat(QImage::Format_RGB32); /* B, G, R, - in memory */
 		if (image.isNull()) {
 			note_->setText(uiText("Failover.Pictures.BadFile"));
 			return;
@@ -268,9 +268,8 @@ private:
 		if (old_)
 			addRow(list, nullptr, [this] { old_ = false; });
 		for (size_t i = 0; i < pictures_.size(); i++)
-			addRow(list, &pictures_[i], [this, i] {
-				pictures_.erase(pictures_.begin() + static_cast<std::ptrdiff_t>(i));
-			});
+			addRow(list, &pictures_[i],
+			       [this, i] { pictures_.erase(pictures_.begin() + static_cast<std::ptrdiff_t>(i)); });
 		if (!old_ && pictures_.empty())
 			list->addWidget(new QLabel(uiText("Failover.Pictures.None"), rows_));
 		saved_->addWidget(rows_);
@@ -291,8 +290,8 @@ private:
 		auto *remove = new QPushButton(uiText("Failover.Scenes.Remove"), rows_);
 		ctd::button(remove);
 		if (!picture || fp_is_plain(picture->data())) {
-			auto *words = new QLabel(
-				uiText(picture ? "Failover.Pictures.Plain" : "Failover.Pictures.Old"), rows_);
+			auto *words = new QLabel(uiText(picture ? "Failover.Pictures.Plain" : "Failover.Pictures.Old"),
+						 rows_);
 			words->setWordWrap(true);
 			row->addWidget(words, 1);
 		} else {

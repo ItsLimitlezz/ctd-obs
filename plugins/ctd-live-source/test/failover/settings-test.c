@@ -402,7 +402,8 @@ static void test_failure_pictures(void)
 	CHECK(!obs_data_has_user_value(saved, "pictures"));
 	obs_data_release(saved);
 
-	CHECK(fp_store_add(&pictures, "Capture card", picture[0]) && fp_store_add(&pictures, "Capture card", picture[1]));
+	CHECK(fp_store_add(&pictures, "Capture card", picture[0]) &&
+	      fp_store_add(&pictures, "Capture card", picture[1]));
 	CHECK(fp_store_add(&pictures, "Club cam", picture[1]));
 	saved = failover_config_to_data(&config);
 	failover_pictures_to_data(&pictures, saved);

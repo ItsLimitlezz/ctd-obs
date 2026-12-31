@@ -11,7 +11,8 @@ void fp_shrink(const uint8_t *bgra, uint32_t linesize, uint8_t out[FP_BYTES])
 		for (int x = 0; x < FP_WIDTH; x++) {
 			unsigned sum[3] = {0, 0, 0};
 			for (int row = 0; row < scale; row++) {
-				const uint8_t *p = bgra + (size_t)(y * scale + row) * linesize + (size_t)(x * scale) * 4;
+				const uint8_t *p =
+					bgra + (size_t)(y * scale + row) * linesize + (size_t)(x * scale) * 4;
 				for (int i = 0; i < scale; i++, p += 4) {
 					sum[0] += p[2];
 					sum[1] += p[1];
@@ -19,7 +20,8 @@ void fp_shrink(const uint8_t *bgra, uint32_t linesize, uint8_t out[FP_BYTES])
 				}
 			}
 			for (int c = 0; c < 3; c++)
-				*out++ = (uint8_t)((sum[c] + (unsigned)(scale * scale) / 2) / (unsigned)(scale * scale));
+				*out++ =
+					(uint8_t)((sum[c] + (unsigned)(scale * scale) / 2) / (unsigned)(scale * scale));
 		}
 	}
 }

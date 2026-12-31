@@ -451,7 +451,7 @@ window's (**CTD ▸ Failover…**).
 - `watch`, `signalLost`, `bars` and `frozen` are its triggers, `picture` whether it has any failure picture,
   `target` and `verticalTarget` its own backup scene on each canvas (empty: the first of `scenes` that works).
 - `allScenes` and `allVerticalScenes`: every scene, and the cameras it shows.
-- `last` and `lastAtMs` (Unix time): the last switch as a sentence, and when. Empty and 0 when there was none.
+- `last` and `lastAtMs` (Unix time in ms): the last switch as a sentence, and when. Empty and 0 when there was none.
 
 **`SetFailover`** — any part of the above, the rest stays as it is: `enabled`, `scenes`, `vertical` (`enabled`,
 `scenes`), `delayMs` (0 to 60000), `frozenMs` (1000 to 600000), `returnWhenBack`, `returnAfterMs` (0 to 600000) and

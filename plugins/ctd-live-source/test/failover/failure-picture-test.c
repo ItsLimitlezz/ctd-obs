@@ -68,8 +68,8 @@ static void shot(unsigned which)
 	seed = which;
 	background(60, 50, 55);
 	for (int i = 0; i < 40; i++)
-		fill(128 + noise(128), 72 + noise(72), 30 + noise(20), 40 + noise(30), 128 + noise(120), 110 + noise(100),
-		     100 + noise(90));
+		fill(128 + noise(128), 72 + noise(72), 30 + noise(20), 40 + noise(30), 128 + noise(120),
+		     110 + noise(100), 100 + noise(90));
 	rough(6);
 }
 
@@ -82,7 +82,7 @@ static void test_shrink(void)
 {
 	uint8_t cells[FP_BYTES];
 	background(10, 20, 30);
-	fill(4, 0, 4, 4, 200, 100, 50); /* the second cell */
+	fill(4, 0, 4, 4, 200, 100, 50);  /* the second cell */
 	fill(0, 4, 2, 4, 210, 220, 230); /* half of the first cell of the second row */
 	see(cells);
 	CHECK(cells[0] == 10 && cells[1] == 20 && cells[2] == 30);
